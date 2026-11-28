@@ -32,7 +32,7 @@ const LW_DATE_TIPS = {
   planned:
     "When you expect to pay it. It isn't printed in any waiver. If this payment's waivers aren't all signed 10 days before this date, a task opens on the Tasks board, due on it. Once the date has passed, it's also the default Paid on date. It isn't linked to the Schedule tab: move it yourself if the work slips.",
   through:
-    "The last day of work this payment pays for. The waivers print it as \"Covers work through\": the contractor gives up lien rights for work done up to this date. Usually the day the paid stage was finished, on or before the payment. Set it before you send: a waiver already sent keeps the date it went out with. Left empty, the waivers use the paid date, or the planned date until it's paid.",
+    "The last day of work this payment pays for. The waivers print it as \"Covers work through\": the contractor gives up lien rights for work done up to this date. Usually the day the paid stage was finished, on or before the payment. Set it before you send: if you change it after a waiver went out, that waiver is marked to be sent again. Left empty, the waivers use the paid date, or the planned date until it's paid.",
   paidOn:
     "The day the money actually went out, which can differ from the planned date. The payment is recorded as paid on this date, and so is its Expenses line if you add one below. If Work through is empty, the unconditional waiver on this payment covers work up to this date.",
 };
@@ -153,13 +153,27 @@ function lwRequired(L) {
 function lwView(L) {
   const byKey = {};
   (L.waivers || []).forEach((w) => w.status !== "void" && (byKey[w.key] = w));
+  const pays = L.payments || [];
   return lwRequired(L).map((r) => {
     const w = byKey[r.key] || null;
-    const changed = !!w && Math.round(num(w.amount)) !== Math.round(r.amount);
+    const chAmount = !!w && Math.round(num(w.amount)) !== Math.round(r.amount);
+    // v80: Work through typed on the payment differs from the date the waiver went out with. Only a date typed in
+    // the field counts: the paid or planned date standing in for an empty field doesn't (marking a payment paid
+    // must not unsettle the waivers signed before it). Final waivers don't print the date.
+    const typed = LW_KINDS[r.kind].final ? "" : (pays.find((p) => p.id === r.about) || {}).through || "";
+    const chDate = !!w && w.through != null && !!typed && typed !== w.through;
+    const changed = chAmount || chDate;
     const st = !w ? "none" : w.status;
-    return { ...r, w, st, changed, ok: (st === "signed" || st === "complete") && !changed };
+    return { ...r, w, st, changed, chAmount, chDate, ok: (st === "signed" || st === "complete") && !changed };
   });
 }
+// what no longer matches the waiver that went out, e.g. "for $17,000 through 11/28: the amount and Work through changed"
+const lwWhatChanged = (r) => (r.chAmount && r.chDate ? "the amount and Work through changed" : r.chDate ? "Work through changed" : "the amount changed");
+const lwWas = (r) => {
+  const w = r.w || {};
+  const as = [r.chAmount ? `for ${fmt(num(w.amount))}` : "", r.chDate ? (w.through ? `through ${fmtDateShort(w.through)}` : "with no work-through date") : ""].filter(Boolean).join(" ");
+  return `${as}: ${lwWhatChanged(r)}`;
+};
 const lwPayNeeds = (V, p) => {
   const before = V.filter((r) => r.payment === p.id && r.when === "before");
   return { before, miss: before.filter((r) => !r.ok) };
@@ -681,8 +695,8 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const statusOf = (r) => {
     const w = r.w;
     if (r.st === "none") return <span className="lw-st none">Not requested</span>;
-    if (r.st === "sent") return <span className={"lw-st sent" + (r.changed ? " bad" : "")}>{r.changed ? `Sent for ${fmt(num(w.amount))}: the amount changed` : `Sent ${fmtDateShort(String(w.sentAt).slice(0, 10))}`}</span>;
-    return <span className={"lw-st done" + (r.changed ? " bad" : "")}>{r.changed ? `Signed for ${fmt(num(w.amount))}: the amount changed` : `Signed ${fmtDateShort(String(w.signedAt).slice(0, 10))}${w.via === "paper" ? " (uploaded)" : ""}`}</span>;
+    if (r.st === "sent") return <span className={"lw-st sent" + (r.changed ? " bad" : "")}>{r.changed ? `Sent ${lwWas(r)}` : `Sent ${fmtDateShort(String(w.sentAt).slice(0, 10))}`}</span>;
+    return <span className={"lw-st done" + (r.changed ? " bad" : "")}>{r.changed ? `Signed ${lwWas(r)}` : `Signed ${fmtDateShort(String(w.signedAt).slice(0, 10))}${w.via === "paper" ? " (uploaded)" : ""}`}</span>;
   };
   const wRow = (r) => {
     const p = partyOf(r.party);
@@ -1113,7 +1127,7 @@ function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, onPaid, onClose })
             {miss.map((r) => (
               <li key={r.key}>
                 {lwName(partyOf(r.party))}: {LW_KINDS[r.kind].short.toLowerCase()}, {fmt(r.amount)}
-                {r.changed ? " (amount changed)" : ""}
+                {r.changed ? ` (${lwWhatChanged(r)})` : ""}
               </li>
             ))}
           </ul>

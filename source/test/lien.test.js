@@ -85,6 +85,26 @@ let V = lwView({ ...L, waivers: [{ id: "w1", key: "cp|gc|p1", kind: "cp", party:
 assert(V.find((r) => r.key === "cp|gc|p1").ok, "a signed waiver for the amount: done");
 V = lwView({ ...L, waivers: [{ id: "w1", key: "cp|gc|p1", kind: "cp", party: "gc", amount: 17000, status: "complete" }] });
 assert(!V.find((r) => r.key === "cp|gc|p1").ok && V.find((r) => r.key === "cp|gc|p1").changed, "signed for a different amount: not done, flagged");
+// v80: Work through changed after the waiver went out
+const vr = (Lx, key) => lwView(Lx).find((r) => r.key === key);
+const signedW = (key, kind, amount, through) => ({ id: "w-" + key, key, kind, party: "gc", amount, through, status: "complete" });
+let x = vr({ ...L, waivers: [signedW("cp|gc|p1", "cp", 18000, "2026-11-09")] }, "cp|gc|p1");
+assert(x.ok && !x.changed, "signed through the date typed in Work through: done");
+x = vr({ ...L, waivers: [signedW("cp|gc|p1", "cp", 18000, "2026-11-05")] }, "cp|gc|p1");
+assert(!x.ok && x.changed && x.chDate && !x.chAmount, "Work through changed since it was signed: not done, flagged as a date change");
+x = vr({ ...L, waivers: [signedW("cp|gc|p1", "cp", 17000, "2026-11-05")] }, "cp|gc|p1");
+assert(!x.ok && x.chDate && x.chAmount, "both changed: both flagged");
+x = vr({ ...L, waivers: [signedW("cp|gc|p2", "cp", 24000, "2026-12-01")] }, "cp|gc|p2");
+const xPaid = vr({ ...L, payments: L.payments.map((p) => (p.id === "p2" ? { ...p, paidOn: "2026-12-03" } : p)), waivers: [signedW("cp|gc|p2", "cp", 24000, "2026-12-01")] }, "cp|gc|p2");
+assert(x.ok && xPaid.ok && !xPaid.changed, "Work through left empty: the planned date it went out with, then the paid date standing in, never flag it");
+x = vr({ ...L, payments: L.payments.map((p) => (p.id === "p2" ? { ...p, through: "2026-11-28" } : p)), waivers: [signedW("cp|gc|p2", "cp", 24000, "")] }, "cp|gc|p2");
+assert(!x.ok && x.chDate, "sent with no work-through date, and one typed since: flagged");
+x = vr({ ...L, waivers: [{ id: "old", key: "cp|gc|p1", kind: "cp", party: "gc", amount: 18000, status: "complete" }] }, "cp|gc|p1");
+assert(x.ok, "a waiver saved without its date (older files): not flagged");
+x = vr({ ...L, payments: L.payments.map((p) => (p.id === "p3" ? { ...p, through: "2026-12-19" } : p)), waivers: [signedW("cf|gc|p3", "cf", 24000, "2026-12-20")] }, "cf|gc|p3");
+assert(x.ok, "a final waiver doesn't print the date: not flagged");
+x = vr({ ...L, payments: L.payments.map((p) => (p.id === "p1" ? { ...p, through: "2026-11-12" } : p)), waivers: [{ ...signedW("up|el|p1", "up", 6000, "2026-11-09"), party: "el" }] }, "up|el|p1");
+assert(!x.ok && x.chDate && x.payment === "p2", "a sub's unconditional on payment 1, needed before payment 2: payment 1's Work through is what counts");
 
 console.log("2. The documents");
 const doc = lwDoc(L, R.find((r) => r.key === "up|el|p1"), { address: "4623 Carrollton Ave, Indianapolis, IN 46205", state: "IN" });
@@ -203,7 +223,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   const tPlanned = tipOf(pay(0).querySelector('[aria-label="Planned date"]')),
     tThrough = tipOf(pay(0).querySelector('[aria-label="Work through"]'));
   assert(/expect to pay/.test(tPlanned) && /isn't printed in any waiver/.test(tPlanned) && /10 days before/.test(tPlanned) && /Tasks board/.test(tPlanned), "hovering Planned explains it: when you expect to pay, not in the waiver, the task 10 days before");
-  assert(/last day of work this payment pays for/.test(tThrough) && /Covers work through/.test(tThrough) && /before you send/.test(tThrough), "hovering Work through explains it: the date printed in the waivers, set before sending");
+  assert(/last day of work this payment pays for/.test(tThrough) && /Covers work through/.test(tThrough) && /marked to be sent again/.test(tThrough), "hovering Work through explains it: the date printed in the waivers, set before sending");
 
   console.log("6. Send for e-signature; it comes back signed");
   const k1 = keyOf(0, "cp", /Mauricio/);
@@ -220,6 +240,26 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   const filed = Object.values(drive.files).find((f) => /lien waiver — Mauricio Construction LLC — Conditional \$18,000/.test(f.name));
   assert(filed && /Signed electronically by Mauricio Lopez \(m@example\.com\)/.test(filed.content) && !/RECEIVED ON BEHALF OF THE OWNER/.test(filed.content) && /SIG/.test(pdfs[pdfs.length - 1].images.join()) && /^data:image\/png;base64,iVBOR/.test(pdfs[pdfs.length - 1].images[0]), "the signed PDF filed in Drive: Kappa's logo, the signature and the audit line, no line for the owner");
   assert(/^Signed /.test(row(k1).querySelector(".lw-st").textContent) && !/waiting/.test(row(k1).querySelector(".lw-st").textContent) && ![...LW().querySelectorAll("button")].some((b) => /Sign for Kappa/.test(b.textContent)) && /Ready to pay/.test(pay(0).textContent), "signed: done, nothing for Kappa to sign, payment 1 is ready to pay");
+  // v80: Work through changed after it was signed (it went out with the planned date standing in)
+  const stOf = () => row(k1).querySelector(".lw-st").textContent;
+  await setVal(pay(0).querySelector('[aria-label="Work through"]'), day(2));
+  assert(/^Signed through \d\d?\/\d\d?: Work through changed$/.test(stOf()) && btn("Send again", row(k1)) && !/Ready to pay/.test(pay(0).textContent), "Work through changed after signing: flagged with the date it was signed through, Send again offered, payment 1 not ready");
+  await setVal(pay(0).querySelector('[aria-label="Work through"]'), day(3));
+  assert(/^Signed \d\d?\/\d\d?$/.test(stOf()) && /Ready to pay/.test(pay(0).textContent), "set to the date it was signed through: done again");
+  await setVal(pay(0).querySelector('[aria-label="Work through"]'), day(2));
+  const n0 = calls.length;
+  await click(btn("Send again", row(k1)));
+  await settle(4);
+  const re = calls.slice(n0).find((c) => c.action === "request");
+  const us = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
+  assert(re && re.token !== req.token && Object.fromEntries(re.doc.fields)["Covers work through"] === us(day(2)) && /^Sent /.test(stOf()) && !/changed/.test(stOf()), "Send again: a new waiver through the new date goes out");
+  Object.assign(store[re.token], { status: "signed", signedAt: new Date().toISOString(), name: "Mauricio Lopez", title: "Owner", email: "m@example.com", ip: "203.0.113.7", ua: "Mobile Safari", signature: "data:image/png;base64,SIG" });
+  await click(btn("Check for signatures", LW()));
+  await sleep(30);
+  await settle(8);
+  assert(/^Signed \d\d?\/\d\d?$/.test(stOf()) && /Ready to pay/.test(pay(0).textContent), "signed again through the new date: done, ready to pay");
+  await setVal(pay(0).querySelector('[aria-label="Work through"]'), "");
+  assert(/^Signed \d\d?\/\d\d?$/.test(stOf()) && /Ready to pay/.test(pay(0).textContent), "cleared: the planned date stands in, nothing flagged");
 
   console.log("8. Pay, on paper, and paying without");
   await type(pay(0).querySelector('[aria-label="What this payment covers"]'), "Demo and framing");
