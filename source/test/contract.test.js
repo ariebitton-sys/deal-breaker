@@ -205,7 +205,7 @@ const deal = {
   await setVal(pay(2).querySelector('[aria-label="Planned for"]'), "m3");
   assert(pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m3")), "tied to another milestone: its date");
   const tip = pay(2).querySelector("label.lw-tip").getAttribute("data-tip");
-  assert(/tie it to a rehab milestone/.test(tip) && /follows the Schedule tab/.test(tip), "hovering Planned says it can follow the Schedule");
+  assert(/link it to a rehab stage/.test(tip) && /moves with the Schedule/.test(tip), "hovering Planned says it can follow the Schedule");
 
   console.log("7. The saved reading reopens for free");
   const before = t.anthropicCalls.length;

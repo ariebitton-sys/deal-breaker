@@ -222,8 +222,8 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   };
   const tPlanned = tipOf(pay(0).querySelector('[aria-label="Planned date"]')),
     tThrough = tipOf(pay(0).querySelector('[aria-label="Work through"]'));
-  assert(/expect to pay/.test(tPlanned) && /isn't printed in any waiver/.test(tPlanned) && /10 days before/.test(tPlanned) && /Tasks board/.test(tPlanned), "hovering Planned explains it: when you expect to pay, not in the waiver, the task 10 days before");
-  assert(/last day of work this payment pays for/.test(tThrough) && /Covers work through/.test(tThrough) && /marked to be sent again/.test(tThrough), "hovering Work through explains it: the date printed in the waivers, set before sending");
+  assert(/expect to pay/.test(tPlanned) && /isn't printed on the waiver/.test(tPlanned) && /10 days before/.test(tPlanned) && /reminder in Tasks/.test(tPlanned), "hovering Planned explains it: when you expect to pay, not in the waiver, the task 10 days before");
+  assert(/last day of work this payment covers/.test(tThrough) && /printed on the waiver/.test(tThrough) && /claim \(lien\) on the house/.test(tThrough) && /must be sent again/.test(tThrough), "hovering Work through explains it: the date printed in the waivers, set before sending");
 
   console.log("6. Send for e-signature; it comes back signed");
   const k1 = keyOf(0, "cp", /Mauricio/);
@@ -265,7 +265,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await type(pay(0).querySelector('[aria-label="What this payment covers"]'), "Demo and framing");
   await click(btn("Mark paid…", pay(0)));
   assert(/For: Demo and framing/.test(d.body.textContent), "the Mark paid window says what the payment covers");
-  assert(/money actually went out/.test(tipOf(d.body.querySelector('[aria-label="Paid on"]'))), "hovering Paid on explains it: the day the money actually went out");
+  assert(/actually paid/.test(tipOf(d.body.querySelector('[aria-label="Paid on"]'))), "hovering Paid on explains it: the day the money actually went out");
   assert(/Email Mauricio Construction LLC the unconditional waiver on this payment now/.test(d.body.textContent), "it offers to email the contractor's unconditional waiver at once");
   await click(btn(/^Mark paid$/, d.body));
   await sleep(1700);

@@ -27,14 +27,13 @@ const LW_ROLES = [
   ["supplier", "Supplier"],
 ];
 const LW_STATE_NAME = { IN: "Indiana", OH: "Ohio" };
-// v79: what each payment date is for, shown when the mouse rests on the field
+// v79: what each payment date is for, shown when the mouse rests on the field (v82: shorter, plain words)
 const LW_DATE_TIPS = {
   planned:
-    "When you expect to pay it. Pick a date, or tie it to a rehab milestone: the date then follows the Schedule tab (the milestone's scheduled finish, or the day it was marked done). It isn't printed in any waiver. If this payment's waivers aren't all signed 10 days before this date, a task opens on the Tasks board, due on it. Once the date has passed, it's also the default Paid on date.",
+    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, or link it to a rehab stage so it moves with the Schedule. If waivers are still missing 10 days before, you get a reminder in Tasks.",
   through:
-    "The last day of work this payment pays for. The waivers print it as \"Covers work through\": the contractor gives up lien rights for work done up to this date. Usually the day the paid stage was finished, on or before the payment. Set it before you send: if you change it after a waiver went out, that waiver is marked to be sent again. Left empty, the waivers use the paid date, or the planned date until it's paid.",
-  paidOn:
-    "The day the money actually went out, which can differ from the planned date. The payment is recorded as paid on this date, and so is its Expenses line if you add one below. If Work through is empty, the unconditional waiver on this payment covers work up to this date.",
+    "The last day of work this payment covers. It's printed on the waiver: the contractor gives up the right to put a claim (lien) on the house for work done up to this date. Usually the day that stage was finished. Change it after sending and the waiver must be sent again. Left empty, the payment date is used.",
+  paidOn: "The day you actually paid, which may differ from the planned date. The payment, and its line in Expenses, are recorded on this date.",
 };
 const LW_JSPDF = "https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js";
 const LW_SIGN_PAGE = "https://ariebitton-sys.github.io/deal-breaker/sign.html";
