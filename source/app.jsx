@@ -3824,6 +3824,30 @@ function App() {
     setDriveMsg("✓ Milestones created");
     setTimeout(() => setDriveMsg(""), 2500);
   };
+  // v81: the payment schedule from the contractor agreement → Lien waivers. Payments already paid, or with waivers
+  // sent, are never replaced; the new ones come after them.
+  const applyContract = ({ analysisId, payments, review, opts, contractor, source, docType }) => {
+    const c = contractor || {};
+    setMgmt((mm) => {
+      const L = mm.liens ? lwOf(mm) : lwStartFrom(mm, settings.lienCfg || {});
+      const keep = opts.mode === "replace" ? L.payments.filter((p) => lwLocked(L, p)) : L.payments;
+      const anyFinal = payments.some((x) => x.final);
+      const fresh = payments.map((x) => ({ id: uid(), amount: x.amount, planned: x.planned || "", ms: x.ms || "", through: "", final: !!x.final, paidOn: "", subs: [], note: x.note || "" }));
+      let parties = L.parties;
+      const gcp = parties.find((p) => p.role === "contractor");
+      if (!gcp && opts.addGc && c.company)
+        parties = [...parties, { id: uid(), role: "contractor", company: c.company, name: c.name || "", email: c.email || "", phone: c.phone || "", trade: "" }];
+      else if (gcp && opts.fillGc) parties = parties.map((p) => (p === gcp ? { ...p, email: p.email || c.email || "", phone: p.phone || c.phone || "", name: p.name || c.name || "" } : p));
+      return { ...mm, liens: { ...L, parties, payments: [...keep.map((p) => (anyFinal && p.final && !p.paidOn ? { ...p, final: false } : p)), ...fresh] } };
+    });
+    const total = payments.reduce((t, x) => t + num(x.amount), 0);
+    addLogEntry(`Added ${payments.length} payment${payments.length === 1 ? "" : "s"} from the contractor agreement${c.company ? ` (${c.company})` : ""}${total > 0 ? ` — ${fmt(total)}` : ""}`);
+    updateAnalysis(analysisId, { review, appliedAt: new Date().toISOString(), appliedBy: userEmail || "" });
+    setAiModal(null);
+    if (opts.saveDoc && source) attachSource(source, analysisId, `Contractor agreement${docType ? ` (${docType})` : ""}`);
+    setDriveMsg("✓ Payments added");
+    setTimeout(() => setDriveMsg(""), 2500);
+  };
   const applyImport = ({ analysisId, side, lines, review, price, purchaseEntry, credits, closingDate, opts, source, docType }) => {
     const date = closingDate || todayISO();
     // Flip analysis (the estimate) is never changed by a statement: only the actuals are.
@@ -4546,6 +4570,34 @@ function App() {
           }}
           onAnalyzed={saveAnalysis}
           onApply={applySow}
+          onClose={() => setAiModal(null)}
+          onOpenSettings={() => {
+            setAiModal(null);
+            setShowSettings(true);
+          }}
+        />
+      )}
+      {aiModal && aiModal.kind === "contract" && (
+        <ContractImportModal
+          initialSource={aiModal.source || null}
+          existing={aiModal.existing || null}
+          apiKey={settings.anthropicKey}
+          driveApi={driveApi}
+          ctx={(() => {
+            const Lc = lwOf(mgmt);
+            return {
+              address,
+              milestones: lwMsChoices(mgmt, todayISO()),
+              schedSet: gtIsSet(mgmt.rehab),
+              payments: Lc.payments.map((p) => ({ id: p.id, amount: num(p.amount), locked: lwLocked(Lc, p) })),
+              gc: Lc.parties.find((p) => p.role === "contractor") || null,
+              analyses: mgmt.analyses,
+              dealDocs: mgmt.docs,
+              connected: !!accessToken && !!settings.folderId,
+            };
+          })()}
+          onAnalyzed={saveAnalysis}
+          onApply={applyContract}
           onClose={() => setAiModal(null)}
           onOpenSettings={() => {
             setAiModal(null);
@@ -5407,6 +5459,7 @@ function App() {
             removeFile={lienRemove}
             actuals={actuals}
             setActuals={setActuals}
+            onReadContract={() => setAiModal({ kind: "contract" })}
           />
         ) : mode === "schedule" && GT_STAGES.includes(stage) ? (
           <GanttTab key={(loadedRef.current && loadedRef.current.id) || "new"} mgmt={mgmt} setMgmt={setMgmt} addLog={addLogEntry} userEmail={userEmail} address={address} stage={stage} />
@@ -5460,6 +5513,7 @@ function App() {
             onImportClosing={(sd, source) => setAiModal({ kind: "closing", side: sd, origin: "ledger", source: source || null })}
             onImportSow={(source) => setAiModal({ kind: "sow", origin: "ledger", source: source || null })}
             onReadInvoice={(source) => setAiModal({ kind: "invoice", source: source || null })}
+            onReadContract={(source) => setAiModal({ kind: "contract", source: source || null })}
             onOpenAnalysis={openAnalysis}
             onDeleteAnalysis={deleteAnalysis}
             onUploadDoc={(f) => uploadDealDoc(f, "")}

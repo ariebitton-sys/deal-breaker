@@ -1469,6 +1469,12 @@ body.gt-printing .gt-r,body.gt-printing .gt-bar,body.gt-printing .gt-dia{break-i
 .lw-f.inline{flex-direction:row;align-items:center;gap:6px}
 .lw-f.inline>input{padding:4px 6px}
 .lw-f.inline .fin-in{width:130px}
+/* v81: a payment's planned date can follow a rehab milestone on the Schedule */
+.lw-f.inline>select.lw-when{border:1px solid var(--line2);border-radius:7px;padding:4px 6px;font-size:13px;color:var(--ink);background:#fff;width:108px;text-overflow:ellipsis;cursor:pointer}
+.lw-f.inline>select.lw-when.on{width:156px}
+.lw-when-d{display:inline-flex;align-items:center;min-width:92px;padding:4px 7px;border:1px dashed var(--line2);border-radius:7px;background:#F9FAFB;font-size:13px;color:var(--ink);white-space:nowrap}
+.lw-when-d.none{color:var(--soft);font-style:italic}
+.lw-ms-gone{color:#B45309;margin:2px 0 6px}
 /* v79: what each payment date is for — shown below the field after a short rest, hidden while the date is being picked */
 .lw-tip{position:relative}
 .lw-tip>span:first-child{cursor:help;text-decoration:underline dotted #9CA3AF;text-underline-offset:3px}

@@ -196,6 +196,8 @@ function AnalysesList({ analyses, kinds, onOpen, onView, onDelete, empty }) {
         const meta =
           a.kind === "sow"
             ? `${(a.result && a.result.milestones && a.result.milestones.length) || 0} milestones${a.result && a.result.total ? `, ${fmt(a.result.total)}` : ""}`
+            : a.kind === "contract"
+            ? `${(a.result && a.result.payments && a.result.payments.length) || 0} payments${a.result && a.result.contract_total ? `, ${fmt(a.result.contract_total)}` : ""}${a.result && a.result.contractor ? `, ${a.result.contractor}` : ""}`
             : `${(a.result && a.result.lines && a.result.lines.length) || 0} lines${a.result && a.result.closing_date ? `, closed ${fmtDateShort(a.result.closing_date)}` : ""}`;
         return (
           <div key={a.id} className="analysis-row" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: `1px solid ${T.border}` }}>
@@ -966,6 +968,284 @@ function SowImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed, onAp
             </button>
             <button onClick={apply} disabled={!included.length} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
               Create {included.length} milestone{included.length === 1 ? "" : "s"}
+            </button>
+          </div>
+        </React.Fragment>
+      )}
+    </Modal>
+  );
+}
+
+// ---------- Contractor agreement → the payments in Lien waivers (v81) ----------
+// ctx.milestones: [{ id, label, date, done }] in Schedule order; ctx.payments: [{ id, amount, locked }] (locked: paid,
+// or waivers sent for it); ctx.gc: the general contractor already in Who can file a lien, if any.
+function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed, onApply, onClose, onOpenSettings, driveApi }) {
+  const [source, setSource] = useState(initialSource || null);
+  const [step, setStep] = useState("pick");
+  const [err, setErr] = useState("");
+  const [out, setOut] = useState(null);
+  const [rec, setRec] = useState(existing || null);
+  const [items, setItems] = useState([]);
+  const [opts, setOpts] = useState({});
+  const ms = ctx.milestones || [];
+  const msById = {};
+  ms.forEach((m) => (msById[m.id] = m));
+  const cur = ctx.payments || [];
+  const loose = cur.filter((p) => !p.locked);
+  const gc = ctx.gc || null;
+  // when each payment is planned: a printed date; else the milestone it waits for; else the agreement's own dates
+  const whenOf = (o, x) => {
+    if (x.date) return { ms: "", date: x.date };
+    if (x.ms && msById[x.ms]) return { ms: x.ms, date: "" };
+    if (x.due === "signing") return { ms: "", date: o.contract_date || "" };
+    if (x.due === "start") return { ms: "", date: o.start_date || "" };
+    if (x.due === "completion") return o.completion_date ? { ms: "", date: o.completion_date } : ms.length ? { ms: ms[ms.length - 1].id, date: "" } : { ms: "", date: "" };
+    return { ms: "", date: "" };
+  };
+  const gcMissing = (o) => (gc ? ["email", "phone"].filter((k) => !gc[k] && o[k]) : []);
+  const build = (o, review) => {
+    let its = o.payments.map((x, i) => ({ id: i, include: true, covers: x.covers, amount: x.amount, percent: x.percent, trigger: x.trigger, final: x.final, ...whenOf(o, x) }));
+    if (review && Array.isArray(review.items)) its = review.items.map((x) => ({ ...x, ms: x.ms && msById[x.ms] ? x.ms : "" }));
+    setItems(its);
+    setOpts({ mode: loose.length ? "replace" : "append", addGc: !gc && !!o.contractor, fillGc: gcMissing(o).length > 0, saveDoc: true });
+  };
+  const openRecord = (r) => {
+    setRec(r);
+    setOut(r.result);
+    build(r.result, r.review);
+    setStep("review");
+  };
+  useEffect(() => {
+    if (existing) openRecord(existing);
+    else if (initialSource && apiKey) run();
+  }, []);
+  const run = async () => {
+    if (!source) return;
+    setStep("loading");
+    setErr("");
+    try {
+      const payload = await loadPayload(source, driveApi);
+      const o = await extractContract(apiKey, payload, ms);
+      const r = onAnalyzed({
+        kind: "contract",
+        fileName: payload.name,
+        driveFileId: payload.driveSourceId || null,
+        mimeType: payload.sourceMime || payload.mediaType,
+        docType: o.document_type || "",
+        result: o,
+      });
+      setRec(r);
+      setOut(o);
+      build(o);
+      setStep("review");
+    } catch (e) {
+      setErr(e.message || String(e));
+      setStep("error");
+    }
+  };
+  const setItem = (id, k, v) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, [k]: v } : x)));
+  const setFinal = (id, v) => setItems((xs) => xs.map((x) => ({ ...x, final: x.id === id ? v : v ? false : x.final })));
+  const included = items.filter((x) => x.include);
+  const sum = included.reduce((s, x) => s + num(x.amount), 0);
+  const total = out ? out.contract_total : 0;
+  const undated = included.filter((x) => !x.ms && !x.date).length;
+  const tied = included.some((x) => x.ms);
+  const o = (k) => (v) => setOpts((p) => ({ ...p, [k]: v }));
+  const dn = houseNo(out && out.property_address),
+    an = houseNo(ctx.address);
+  const addrMismatch = dn && an && dn !== an;
+  const saved = (ctx.analyses || []).filter((a) => a.kind === "contract");
+  const missing = out ? gcMissing(out) : [];
+  const apply = () =>
+    onApply({
+      analysisId: rec && rec.id,
+      payments: included.map((x) => ({ amount: Math.max(0, num(x.amount)), note: String(x.covers || "").trim(), planned: x.ms ? "" : x.date || "", ms: x.ms || "", final: !!x.final })),
+      review: { items },
+      opts,
+      contractor: out ? { company: out.contractor, name: out.contact_name, email: out.email, phone: out.phone } : {},
+      source,
+      docType: out && out.document_type,
+    });
+  const cell = { padding: "5px 8px", verticalAlign: "top" };
+  return (
+    <Modal kicker="Lien waivers" title={step === "review" ? "Payments from the contractor agreement" : "Read the payment schedule from the contractor agreement"} onClose={step === "loading" ? () => {} : onClose} width={step === "review" ? 880 : 560}>
+      {(step === "pick" || step === "error") && (
+        <React.Fragment>
+          {saved.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <div style={subHead(T.violet)}>Already read for this deal</div>
+              <AnalysesList analyses={saved} onOpen={openRecord} />
+            </div>
+          )}
+          {!apiKey ? (
+            <ApiKeyNote onOpenSettings={onOpenSettings} />
+          ) : (
+            <React.Fragment>
+              <div style={subHead()}>The agreement</div>
+              <DocSourcePicker source={source} onSource={setSource} connected={ctx.connected} driveApi={driveApi} dealDocs={ctx.dealDocs} />
+            </React.Fragment>
+          )}
+          {step === "error" && readErrorNote(err, onOpenSettings)}
+          <Note>
+            Claude finds the payment schedule in the agreement: each payment's amount, what it covers, and when it's due. A payment due when a stage of work is finished is tied to that
+            rehab milestone, so its date follows the Schedule. You review everything before anything changes.
+          </Note>
+          <div style={{ display: "flex", gap: 9, justifyContent: "flex-end" }}>
+            <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
+              Cancel
+            </button>
+            {apiKey && (
+              <button
+                onClick={run}
+                disabled={!source}
+                style={{ ...bs(source ? T.violet : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}
+              >
+                Read the agreement
+              </button>
+            )}
+          </div>
+        </React.Fragment>
+      )}
+      {step === "loading" && (
+        <div style={{ textAlign: "center", padding: "26px 10px" }}>
+          <div className="spin" />
+          <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
+          <div style={{ fontSize: 12, color: T.txtMute, marginTop: 4 }}>Usually 20–60 seconds.</div>
+        </div>
+      )}
+      {step === "review" && out && (
+        <React.Fragment>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12.5, color: T.txtDim, marginBottom: 6 }}>
+            <Chip color={T.violet}>{out.document_type || "Contractor agreement"}</Chip>
+            {out.contractor && <b style={{ color: T.txt }}>{out.contractor}</b>}
+            <span>{out.property_address}</span>
+            <span style={{ flex: 1 }} />
+            {total > 0 && (
+              <span>
+                Contract price <b style={{ fontFamily: MONO, color: T.txt }}>{fmt(total)}</b>
+              </span>
+            )}
+          </div>
+          {rec && (
+            <div style={{ fontSize: 11, color: T.txtMute, marginBottom: 8 }}>
+              Saved reading of <b>{rec.fileName}</b>, read {fmtTs(rec.date)}
+              {rec.appliedAt ? `, last applied ${fmtTs(rec.appliedAt)}` : ""}
+            </div>
+          )}
+          {addrMismatch && <Note tone={T.red}>The agreement's address ({out.property_address}) doesn't match this deal ({ctx.address}). Check you picked the right file.</Note>}
+          {out.payment_terms && <Note>As printed: {out.payment_terms}</Note>}
+          <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4 }}>
+            <table className="ct-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+              <thead>
+                <tr style={{ background: T.inputBg, fontSize: 12, fontWeight: 500, color: T.txtMute }}>
+                  <th style={{ padding: "6px 8px", width: 28 }}></th>
+                  <th style={{ padding: "6px 8px", textAlign: "left" }}>Payment</th>
+                  <th style={{ padding: "6px 8px", textAlign: "right", width: 116 }}>Amount</th>
+                  <th style={{ padding: "6px 8px", textAlign: "left", width: 330 }}>Planned</th>
+                  <th style={{ padding: "6px 8px", width: 52 }}>Final</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((x, i) => (
+                  <tr key={x.id} data-ct={i} style={{ borderTop: `1px solid ${T.border}`, opacity: x.include ? 1 : 0.5 }}>
+                    <td style={{ ...cell, textAlign: "center", paddingTop: 10 }}>
+                      <input type="checkbox" checked={x.include} onChange={(e) => setItem(x.id, "include", e.target.checked)} aria-label={`Include payment ${i + 1}`} />
+                    </td>
+                    <td style={cell}>
+                      <input value={x.covers} onChange={(e) => setItem(x.id, "covers", e.target.value)} placeholder="What it covers" aria-label={`Payment ${i + 1}: what it covers`} style={{ ...inSt(), padding: "5px 7px", fontSize: 12.5, fontWeight: 600 }} />
+                      {(x.trigger || x.percent > 0) && (
+                        <div style={{ fontSize: 11.5, color: T.txtMute, marginTop: 3, lineHeight: 1.4 }}>
+                          {x.percent > 0 ? `${x.percent}% of the contract` : ""}
+                          {x.percent > 0 && x.trigger ? " · " : ""}
+                          {x.trigger}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ ...cell, textAlign: "right" }}>
+                      <input type="number" value={x.amount} onChange={(e) => setItem(x.id, "amount", num(e.target.value))} aria-label={`Payment ${i + 1}: amount`} style={{ ...inSt(), width: 104, padding: "5px 6px", fontSize: 12, fontFamily: MONO, textAlign: "right" }} />
+                    </td>
+                    <td style={cell}>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        {ms.length > 0 && (
+                          <select value={x.ms} onChange={(e) => setItem(x.id, "ms", e.target.value)} aria-label={`Payment ${i + 1}: planned for`} style={{ ...inSt(), padding: "5px 6px", fontSize: 12, width: x.ms ? 200 : 118, cursor: "pointer" }}>
+                            <option value="">On a date</option>
+                            {ms.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                When “{m.label}” is done
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {x.ms ? (
+                          <span className={"lw-when-d" + (msById[x.ms] && msById[x.ms].date ? "" : " none")}>{msById[x.ms] && msById[x.ms].date ? fmtDate(msById[x.ms].date) : "Set up the Schedule"}</span>
+                        ) : (
+                          <input type="date" value={x.date || ""} onChange={(e) => setItem(x.id, "date", e.target.value)} aria-label={`Payment ${i + 1}: planned date`} style={{ ...inSt(), padding: "4px 6px", fontSize: 12, width: 140 }} />
+                        )}
+                      </div>
+                    </td>
+                    <td style={{ ...cell, textAlign: "center", paddingTop: 10 }}>
+                      <input type="checkbox" checked={!!x.final} onChange={(e) => setFinal(x.id, e.target.checked)} aria-label={`Payment ${i + 1}: final`} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ background: T.inputBg, borderRadius: 4, padding: "8px 14px", margin: "10px 0" }}>
+            <MiniRow label={`${included.length} payments selected`} value={fmt(sum)} strong color={T.violet} />
+            {total > 0 && Math.abs(total - sum) >= 1 && <MiniRow label="Difference from the contract price" value={(sum - total > 0 ? "+" : "") + fmt(sum - total)} color={T.amber} />}
+          </div>
+          {undated > 0 && (
+            <Note tone={T.amber}>
+              {undated === 1 ? "1 payment has" : `${undated} payments have`} no planned date: pick one{ms.length ? " or a milestone it waits for" : ""}, or fill it in later on the tab.
+            </Note>
+          )}
+          {tied && !ctx.schedSet && <Note>The Schedule isn't set up yet: a payment tied to a milestone gets its date once it is (or when the milestone is marked done).</Note>}
+          <div style={subHead(T.violet)}>Apply to Lien waivers</div>
+          {cur.length > 0 &&
+            (loose.length > 0 ? (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 6px" }}>
+                {[
+                  ["replace", `Replace the ${loose.length === 1 ? "payment" : `${loose.length} payments`} with nothing sent yet`],
+                  ["append", "Add after the current payments"],
+                ].map(([k, l]) => (
+                  <button
+                    key={k}
+                    onClick={() => setOpts((p) => ({ ...p, mode: k }))}
+                    style={{
+                      ...smallBtn(opts.mode === k ? `${T.violet}1c` : T.glass, opts.mode === k ? T.violet : T.txtDim),
+                      border: `1px solid ${opts.mode === k ? T.violet : T.border}`,
+                      fontWeight: opts.mode === k ? 800 : 600,
+                    }}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+            ) : null)}
+          {cur.length > loose.length && (
+            <Note>
+              {cur.length - loose.length === 1 ? "1 payment is" : `${cur.length - loose.length} payments are`} paid or {cur.length - loose.length === 1 ? "has" : "have"} waivers sent: {cur.length - loose.length === 1 ? "it stays" : "they stay"} as{" "}
+              {cur.length - loose.length === 1 ? "it is" : "they are"}, and these come after.
+            </Note>
+          )}
+          {!gc && out.contractor && (
+            <CheckRow checked={opts.addGc} onChange={o("addGc")}>
+              Add {out.contractor} as the general contractor in Who can file a lien{out.email ? ` (${out.email})` : ""}
+            </CheckRow>
+          )}
+          {gc && missing.length > 0 && (
+            <CheckRow checked={opts.fillGc} onChange={o("fillGc")}>
+              Fill in {lwName(gc)}'s {missing.join(" and ")} from the agreement ({missing.map((k) => out[k]).join(", ")})
+            </CheckRow>
+          )}
+          <SaveDocOption source={source} existing={rec} opts={opts} o={o} connected={ctx.connected} dealDocs={ctx.dealDocs} />
+          <div style={{ display: "flex", gap: 9, justifyContent: "flex-end", marginTop: 6 }}>
+            <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
+              Close
+            </button>
+            <button onClick={apply} disabled={!included.length} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
+              Add {included.length} payment{included.length === 1 ? "" : "s"}
             </button>
           </div>
         </React.Fragment>

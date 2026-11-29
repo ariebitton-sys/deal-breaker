@@ -1296,6 +1296,125 @@ async function extractSow(apiKey, payload) {
   return out;
 }
 
+// ---------- Contractor agreement → the payment schedule for Lien waivers (v81) ----------
+const CONTRACT_DUE = ["date", "milestone", "signing", "start", "completion", "other"];
+const CONTRACT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["document_type", "contractor", "contact_name", "email", "phone", "property_address", "contract_date", "contract_total", "start_date", "completion_date", "payment_terms", "payments"],
+  properties: {
+    document_type: { type: "string" },
+    contractor: { type: "string" },
+    contact_name: { type: "string" },
+    email: { type: "string" },
+    phone: { type: "string" },
+    property_address: { type: "string" },
+    contract_date: { type: "string" },
+    contract_total: { type: "number" },
+    start_date: { type: "string" },
+    completion_date: { type: "string" },
+    payment_terms: { type: "string" },
+    payments: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["covers", "amount", "percent", "due", "date", "milestone", "trigger", "final"],
+        properties: {
+          covers: { type: "string" },
+          amount: { type: "number" },
+          percent: { type: "number" },
+          due: { type: "string", enum: CONTRACT_DUE },
+          date: { type: "string" },
+          milestone: { type: "string" },
+          trigger: { type: "string" },
+          final: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+const contractPrompt = (labels) => `You are reading an agreement between a real estate investor (the owner) and a general contractor for the rehab of a single-family house: a construction or contractor agreement, or a signed bid with a payment schedule.
+
+Find the PAYMENT SCHEDULE: every payment the owner makes to the contractor (deposit, draws, progress payments, retainage, final payment), in order. For each payment:
+- covers: what the payment is for, short (max 80 characters), e.g. "Deposit", "Demo, framing and rough plumbing", "Final payment after punch list".
+- amount: the dollar amount as printed; 0 when only a percentage is given.
+- percent: the percentage of the contract price as printed; 0 when none.
+- due: "date" when a calendar date is printed for it; "milestone" when it is due once a stage of the work is finished (e.g. "upon completion of rough-ins"); "signing" at signing of the agreement; "start" when work starts; "completion" at completion of all the work, final inspection or punch list; "other" for anything else.
+- date: YYYY-MM-DD when a calendar date is printed for this payment; otherwise "". Never compute a date from a duration.
+- milestone: for "milestone" or "completion", the rehab milestone below that the payment waits for, copied exactly as written in the list; "" when none clearly matches.
+- trigger: the condition as printed, condensed (max 120 characters).
+- final: true only for the last payment of the contract (final payment, completion payment or retainage release).
+Never invent payments, amounts or dates.
+
+${labels.length ? `Rehab milestones on this deal:\n${labels.map((l) => "- " + l).join("\n")}` : "This deal has no rehab milestones yet: leave milestone empty."}
+
+contract_total: the contract price (0 if not shown). contract_date: the date the agreement is dated or signed (YYYY-MM-DD, "" if none). start_date, completion_date: the work start and completion dates as printed (YYYY-MM-DD; "" if none or if only a duration is given).
+contractor: the contractor's company name. contact_name: the contractor's signer or contact person. email, phone: the contractor's ("" when not shown).
+property_address: as printed. payment_terms: the payment schedule as printed, condensed to one or two sentences ("" if none). document_type: a short name of the document.
+Return only the JSON object.`;
+// a real calendar day as YYYY-MM-DD, else "" (Feb 30 isn't one, though Date.parse rolls it over to March 2)
+const isoDay = (s) => {
+  const v = String(s || "").trim();
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? v : "";
+};
+// what the model returned → payments ready for review. ms: the deal's rehab milestones ({ id, label })
+function normContract(out, ms) {
+  const list = (ms || []).filter((x) => x && x.label);
+  const byLabel = (s) => {
+    const k = String(s || "").trim().toLowerCase();
+    return (k && list.find((x) => String(x.label).trim().toLowerCase() === k)) || null;
+  };
+  const total = Math.max(0, num(out.contract_total));
+  let pays = (Array.isArray(out.payments) ? out.payments : [])
+    .map((x) => {
+      const percent = Math.max(0, num(x.percent));
+      let amount = Math.max(0, Math.round(num(x.amount) * 100) / 100);
+      // a percentage of the contract price: in dollars, to the dollar
+      if (!amount && percent && total) amount = Math.round((total * percent) / 100);
+      const m = byLabel(x.milestone);
+      return {
+        covers: String(x.covers || "").trim().slice(0, 120),
+        amount,
+        percent,
+        due: CONTRACT_DUE.includes(x.due) ? x.due : "other",
+        date: isoDay(x.date),
+        ms: m ? m.id : "",
+        trigger: String(x.trigger || "").trim().slice(0, 200),
+        final: !!x.final,
+      };
+    })
+    .filter((x) => x.amount > 0 || x.covers || x.trigger);
+  // one final payment at most: the last one the document marks
+  const lastFinal = pays.map((x) => x.final).lastIndexOf(true);
+  pays = pays.map((x, i) => ({ ...x, final: i === lastFinal }));
+  const email = String(out.email || "").trim();
+  return {
+    document_type: String(out.document_type || "").trim(),
+    contractor: String(out.contractor || "").trim(),
+    contact_name: String(out.contact_name || "").trim(),
+    email: /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) ? email : "",
+    phone: String(out.phone || "").trim(),
+    property_address: String(out.property_address || "").trim(),
+    contract_date: isoDay(out.contract_date),
+    contract_total: total,
+    start_date: isoDay(out.start_date),
+    completion_date: isoDay(out.completion_date),
+    payment_terms: String(out.payment_terms || "").trim(),
+    payments: pays,
+  };
+}
+async function extractContract(apiKey, payload, ms) {
+  const list = (ms || []).filter((x) => x && x.label);
+  const out = await callClaudeDocWithFallback(apiKey, payload, contractPrompt(list.map((x) => x.label)), CONTRACT_SCHEMA);
+  const o = normContract(out || {}, list);
+  if (!o.payments.length) throw new Error("No payment schedule found in this document. If the payments are in a separate agreement, read that one");
+  return o;
+}
+
 // ---------- Saved AI analyses (kept on the deal so they can be reopened for free) ----------
-const ANALYSIS_LABEL = { closing_buy: "Purchase closing statement", closing_sell: "Sale closing statement", sow: "Scope of work" };
-const analysisKey = (a) => (a.kind === "sow" ? "sow" : `closing_${a.side}`);
+const ANALYSIS_LABEL = { closing_buy: "Purchase closing statement", closing_sell: "Sale closing statement", sow: "Scope of work", contract: "Contractor agreement" };
+const analysisKey = (a) => (a.kind === "closing" ? `closing_${a.side}` : a.kind);

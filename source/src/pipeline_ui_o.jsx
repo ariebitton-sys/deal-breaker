@@ -30,7 +30,7 @@ const LW_STATE_NAME = { IN: "Indiana", OH: "Ohio" };
 // v79: what each payment date is for, shown when the mouse rests on the field
 const LW_DATE_TIPS = {
   planned:
-    "When you expect to pay it. It isn't printed in any waiver. If this payment's waivers aren't all signed 10 days before this date, a task opens on the Tasks board, due on it. Once the date has passed, it's also the default Paid on date. It isn't linked to the Schedule tab: move it yourself if the work slips.",
+    "When you expect to pay it. Pick a date, or tie it to a rehab milestone: the date then follows the Schedule tab (the milestone's scheduled finish, or the day it was marked done). It isn't printed in any waiver. If this payment's waivers aren't all signed 10 days before this date, a task opens on the Tasks board, due on it. Once the date has passed, it's also the default Paid on date.",
   through:
     "The last day of work this payment pays for. The waivers print it as \"Covers work through\": the contractor gives up lien rights for work done up to this date. Usually the day the paid stage was finished, on or before the payment. Set it before you send: if you change it after a waiver went out, that waiver is marked to be sent again. Left empty, the waivers use the paid date, or the planned date until it's paid.",
   paidOn:
@@ -40,6 +40,61 @@ const LW_JSPDF = "https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js";
 const LW_SIGN_PAGE = "https://ariebitton-sys.github.io/deal-breaker/sign.html";
 const lwEmpty = () => ({ owner: "", county: "", threshold: LW_THRESHOLD, signer: null, parties: [], payments: [], waivers: [] });
 const lwOf = (mg) => ({ ...lwEmpty(), ...((mg && mg.liens) || {}) });
+// v81: a payment tied to a rehab milestone (p.ms) takes its planned date from the Schedule tab: the day the
+// milestone was marked done, else its scheduled finish. Until the Schedule is set up its dates are only defaults,
+// so a tied payment has no date yet. Everything that reads Planned reads it through lwResolve.
+function lwMsDates(mg, t) {
+  const r = (mg && mg.rehab) || {};
+  const out = {};
+  if (!(r.milestones || []).length) return out;
+  const set = gtIsSet(r);
+  schedOf(mg, t || todayISO()).tasks.forEach((k) => {
+    const doneOn = k.done ? String(k.x.doneAt || "").slice(0, 10) : "";
+    out[k.id] = { label: k.label, done: k.done, date: doneOn || (set ? k.end : "") };
+  });
+  return out;
+}
+// the milestones a payment can wait for, in Schedule order, with the date a tied payment would take
+function lwMsChoices(mg, t) {
+  const D = lwMsDates(mg, t);
+  const known = ((mg && mg.rehab && mg.rehab.milestones) || []).filter((x) => x.label);
+  if (!known.length) return [];
+  const order = schedOf(mg, t || todayISO()).tasks.map((k) => k.id);
+  const byId = {};
+  known.forEach((x) => (byId[x.id] = x));
+  return [...order.filter((id) => byId[id]), ...known.map((x) => x.id).filter((id) => !order.includes(id))].map((id) => ({
+    id,
+    label: byId[id].label,
+    date: (D[id] && D[id].date) || "",
+    done: !!(D[id] && D[id].done),
+  }));
+}
+// the tab's first state, from the team's lien settings and the deal's contractor contact
+function lwStartFrom(mg, C) {
+  const gcContact = ((mg && mg.contacts) || []).find((c) => c.role === "Contractor" && (c.name || c.company));
+  return {
+    ...lwEmpty(),
+    owner: C.owner || "",
+    threshold: C.threshold != null && C.threshold !== "" ? num(C.threshold) : LW_THRESHOLD,
+    signer: C.signer && C.signer.name ? { ...C.signer } : null,
+    parties: gcContact ? [{ id: uid(), role: "contractor", company: gcContact.company || gcContact.name || "", name: gcContact.company ? gcContact.name || "" : "", email: gcContact.email || "", phone: gcContact.phone || "", trade: "" }] : [],
+  };
+}
+// a payment that can't be replaced: paid, or with waivers sent or signed for it
+const lwLocked = (L, p) => !!p.paidOn || (L.waivers || []).some((w) => (w.payment === p.id || w.about === p.id) && w.status !== "void");
+function lwResolve(L, mg, t) {
+  if (!(L.payments || []).some((p) => p.ms)) return L;
+  const D = lwMsDates(mg, t);
+  return {
+    ...L,
+    payments: L.payments.map((p) => {
+      if (!p.ms) return p;
+      const d = D[p.ms];
+      // the milestone was removed: the date typed before it was tied stands
+      return d ? { ...p, planned: d.date, msLabel: d.label, msDone: d.done } : { ...p, msGone: true };
+    }),
+  };
+}
 const lwState = (address) => {
   const m = String(address || "").match(/,\s*([A-Z]{2})\s+\d{5}/);
   return m ? m[1] : "";
@@ -373,8 +428,9 @@ async function lwApi(cfg, action, body) {
 
 // ---------- tasks for the Tasks board ----------
 function lwTasks(mg, st, t) {
-  const L = mg && mg.liens;
-  if (!L || !LW_STAGES.includes(st) || !(L.payments || []).length) return [];
+  if (!(mg && mg.liens)) return [];
+  const L = lwResolve(lwOf(mg), mg, t);
+  if (!LW_STAGES.includes(st) || !(L.payments || []).length) return [];
   const V = lwView(L);
   const out = [];
   const base = { ck: "liens", note: "", url: "", ut: "", custom: false, carried: false };
@@ -402,12 +458,13 @@ function lwTasks(mg, st, t) {
 }
 
 // ---------- the tab ----------
-function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals }) {
+function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals, onReadContract }) {
   const t0 = todayISO();
   const C = cfg || {};
   const esign = !!(C.url && C.key);
   const started = !!mgmt.liens;
-  const L = lwOf(mgmt);
+  const L = lwResolve(lwOf(mgmt), mgmt, t0);
+  const msList = lwMsChoices(mgmt, t0);
   const st = lwState(address);
   const V = lwView(L);
   const parties = L.parties || [];
@@ -433,17 +490,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   }, [msg]);
 
   const start = () => {
-    const gcContact = (mgmt.contacts || []).find((c) => c.role === "Contractor" && (c.name || c.company));
-    setMgmt((mm) => ({
-      ...mm,
-      liens: {
-        ...lwEmpty(),
-        owner: C.owner || "",
-        threshold: C.threshold != null && C.threshold !== "" ? num(C.threshold) : LW_THRESHOLD,
-        signer: C.signer && C.signer.name ? { ...C.signer } : null,
-        parties: gcContact ? [{ id: uid(), role: "contractor", company: gcContact.company || gcContact.name || "", name: gcContact.company ? gcContact.name || "" : "", email: gcContact.email || "", phone: gcContact.phone || "", trade: "" }] : [],
-      },
-    }));
+    setMgmt((mm) => ({ ...mm, liens: lwStartFrom(mm, C) }));
     addLog("Lien waivers set up");
   };
 
@@ -464,6 +511,9 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   // ---------- payments ----------
   const setPay = (id, patch) =>
     setL((cur) => ({ payments: cur.payments.map((p) => (p.id === id ? { ...p, ...patch } : patch.final ? { ...p, final: false } : p)) }));
+  // tie a payment to a rehab milestone (its date then follows the Schedule), or back to a date: the date it had
+  // from the milestone stays, so nothing jumps
+  const tieMs = (p, id) => setPay(p.id, id ? { ms: id } : { ms: "", planned: p.planned || "" });
   const addPay = () =>
     setL((cur) => ({ payments: [...cur.payments, { id: uid(), amount: 0, planned: "", through: "", final: false, paidOn: "", subs: [] }] }));
   const delPay = (id) => {
@@ -895,6 +945,11 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
             <p>In order. For each payment, list who the contractor paid from it: they waive before the next one.</p>
           </div>
           <div className="lw-card-acts">
+            {onReadContract && (
+              <button style={btnGhost()} onClick={onReadContract} title="Read the payment schedule from the contractor agreement with AI. You review it before anything changes.">
+                <Icon name="file" size={14} /> Read contract
+              </button>
+            )}
             <button style={btnGhost()} onClick={addPay}>
               <Icon name="plus" size={14} /> Payment
             </button>
@@ -918,7 +973,23 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
                 </label>
                 <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.planned}>
                   <span>Planned</span>
-                  <input type="date" value={p.planned || ""} onChange={(e) => setPay(p.id, { planned: e.target.value })} aria-label="Planned date" />
+                  {msList.length > 0 && (
+                    <select className={"lw-when" + (p.ms && !p.msGone ? " on" : "")} value={p.ms && !p.msGone ? p.ms : ""} onChange={(e) => tieMs(p, e.target.value)} aria-label="Planned for">
+                      <option value="">On a date</option>
+                      {msList.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          When “{m.label}” is done
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {p.ms && !p.msGone ? (
+                    <span className={"lw-when-d" + (p.planned ? "" : " none")} aria-label="Planned date" title={p.msDone ? "The day the milestone was marked done" : "The milestone's finish on the Schedule tab"}>
+                      {p.planned ? fmtDate(p.planned) : "Set up the Schedule"}
+                    </span>
+                  ) : (
+                    <input type="date" value={p.planned || ""} onChange={(e) => setPay(p.id, { planned: e.target.value, ...(p.ms ? { ms: "" } : {}) })} aria-label="Planned date" />
+                  )}
                 </label>
                 <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.through}>
                   <span>Work through</span>
@@ -941,6 +1012,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
                   <Icon name="trash" size={14} />
                 </button>
               </div>
+              {p.msGone && <p className="lw-hint lw-ms-gone">The rehab milestone this payment was tied to was removed, so its planned date no longer follows the Schedule. Pick a date or another milestone.</p>}
               <label className="lw-f inline lw-pay-note">
                 <span>What it covers</span>
                 <FinText value={p.note || ""} onCommit={(v) => setNote(p, v)} placeholder="e.g. Demo, framing and rough plumbing" aria-label="What this payment covers" />

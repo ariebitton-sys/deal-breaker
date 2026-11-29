@@ -13,9 +13,13 @@ const DOC_KINDS = [
   ["sell", "Sale HUD-1", "closing statement of the sale"],
   ["sow", "Scope of work", "contractor bid or SOW"],
   ["invoice", "Invoice or receipt", "logged as one expense"],
+  ["contract", "Contractor agreement", "its payment schedule goes to Lien waivers"],
 ];
+// the contractor agreement only means something once Lien waivers can be used (from Under contract on)
+const docKindsFor = (stage) => DOC_KINDS.filter(([k]) => k !== "contract" || LW_STAGES.includes(stage));
 function guessDocKind(name, stage) {
   const n = String(name || "").toLowerCase();
+  if (LW_STAGES.includes(stage) && /((contractor|construction|rehab|renovation|remodel|subcontract)[\s_-]*(agreement|contract)|(draw|payment)[\s_-]*schedule)/.test(n)) return "contract";
   if (/(^|[^a-z])(sow|scope|bid|proposal|estimate)([^a-z]|$)/.test(n)) return "sow";
   if (/(invoice|receipt|(^|[^a-z])inv[\s_-]?\d|(^|[^a-z])bill([^a-z]|$)|(^|[^a-z])draw([^a-z]|$))/.test(n)) return "invoice";
   if (/(hud|alta|settlement|closing|(^|[^a-z])cd([^a-z]|$)|statement)/.test(n)) return /(sale|sold|seller|sell)/.test(n) || ["market", "sold"].includes(stage) ? "sell" : "buy";
@@ -141,14 +145,14 @@ function SourcePill({ src, onClick }) {
     </button>
   );
 }
-function DocTypeChooser({ name, guess, onPick, onCancel }) {
+function DocTypeChooser({ name, guess, onPick, onCancel, stage }) {
   return (
     <div className="xd-choose" role="dialog" aria-label="What is this document?">
       <span className="xd-choose-k">
         Read <b>{name}</b> as
       </span>
       <div className="xd-choose-opts">
-        {DOC_KINDS.map(([k, l, sub]) => (
+        {docKindsFor(stage).map(([k, l, sub]) => (
           <button key={k} className={"xd-choose-opt" + (k === guess ? " on" : "")} onClick={() => onPick(k)} title={sub}>
             {l}
             {k === guess && <em>suggested</em>}
@@ -235,7 +239,7 @@ function DocDropzone({ stage, src, analysesCount, onRead, onOpenSource, onShowDo
           </button>
         )}
       </div>
-      {pending && <DocTypeChooser name={pending.file.name} guess={pending.guess} onPick={pick} onCancel={() => setPending(null)} />}
+      {pending && <DocTypeChooser name={pending.file.name} guess={pending.guess} onPick={pick} onCancel={() => setPending(null)} stage={stage} />}
     </section>
   );
 }
@@ -1251,6 +1255,7 @@ function ExpensesDocs(p) {
   const read = (k, source) => {
     if (k === "buy" || k === "sell") p.onImportClosing(k, source);
     else if (k === "sow") p.onImportSow(source);
+    else if (k === "contract" && p.onReadContract) p.onReadContract(source);
     else p.onReadInvoice(source);
   };
   const showDocs = () => {
