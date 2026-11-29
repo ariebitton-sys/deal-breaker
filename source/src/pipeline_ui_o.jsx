@@ -27,10 +27,12 @@ const LW_ROLES = [
   ["supplier", "Supplier"],
 ];
 const LW_STATE_NAME = { IN: "Indiana", OH: "Ohio" };
+// v84: the Tasks reminder for a payment's waivers opens this many days before its planned date (was 10)
+const LW_REMIND_DAYS = 3;
 // v79: what each payment date is for, shown when the mouse rests on the field (v82: shorter, plain words)
 const LW_DATE_TIPS = {
   planned:
-    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, or link it to a rehab stage so it moves with the Schedule. If waivers are still missing 10 days before, you get a reminder in Tasks.",
+    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, or link it to a rehab stage so it moves with the Schedule. If waivers are still missing 3 days before, you get a reminder in Tasks.",
   through:
     "The last day of work this payment covers. It's printed on the waiver: the contractor gives up the right to put a claim (lien) on the house for work done up to this date. Usually the day that stage was finished. Change it after sending and the waiver must be sent again. Left empty, the payment date is used.",
   paidOn: "The day you actually paid, which may differ from the planned date. The payment, and its line in Expenses, are recorded on this date.",
@@ -440,8 +442,8 @@ function lwTasks(mg, st, t) {
     if (p.paidOn) return;
     const { before, miss } = lwPayNeeds(V, p);
     if (!miss.length) return;
-    if (p.planned ? p.planned > addDaysISO(t, 10) : p !== next) return;
-    out.push({ ...base, id: "lw-pay-" + p.id, lw: "pay", label: `Lien waivers before payment ${i + 1}: ${miss.length} of ${before.length} not signed`, due: p.planned || "", dueSet: !!p.planned, at: p.planned ? addDaysISO(p.planned, -10) : t });
+    if (p.planned ? p.planned > addDaysISO(t, LW_REMIND_DAYS) : p !== next) return;
+    out.push({ ...base, id: "lw-pay-" + p.id, lw: "pay", label: `Lien waivers before payment ${i + 1}: ${miss.length} of ${before.length} not signed`, due: p.planned || "", dueSet: !!p.planned, at: p.planned ? addDaysISO(p.planned, -LW_REMIND_DAYS) : t });
   });
   // the last payment so far is paid: its unconditional waiver has no next payment to wait for
   const last = L.payments[L.payments.length - 1];

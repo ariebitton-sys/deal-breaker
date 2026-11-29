@@ -121,9 +121,11 @@ assert(pdf.texts.includes("/s/ Dana Volt") && pdf.texts.some((x) => /Signed elec
 
 console.log("3. Tasks");
 const mg = { liens: { ...L, waivers: [{ id: "w9", key: "cp|gc|p1", kind: "cp", party: "gc", amount: 18000, status: "signed", signedAt: "2026-11-08T10:00:00Z" }] } };
-let tk = lwTasks({ liens: L }, "rehab", "2026-11-05");
-assert(tk.some((x) => x.id === "lw-pay-p1" && x.due === "2026-11-10" && /before payment 1: 1 of 1 not signed/.test(x.label)) && !tk.some((x) => x.id === "lw-pay-p2"), "a payment within 10 days with a waiver missing: a task; the later one waits");
-tk = lwTasks(mg, "rehab", "2026-11-05");
+let tk = lwTasks({ liens: L }, "rehab", "2026-11-06");
+assert(!tk.some((x) => x.id === "lw-pay-p1"), "4 days before the payment: no task yet (v84: 3 days, was 10)");
+tk = lwTasks({ liens: L }, "rehab", "2026-11-07");
+assert(tk.some((x) => x.id === "lw-pay-p1" && x.due === "2026-11-10" && x.at === "2026-11-07" && /before payment 1: 1 of 1 not signed/.test(x.label)) && !tk.some((x) => x.id === "lw-pay-p2"), "3 days before, with a waiver missing: a task; the later one waits");
+tk = lwTasks(mg, "rehab", "2026-11-07");
 assert(!tk.some((x) => x.id === "lw-pay-p1") && !tk.some((x) => /Sign for Kappa/.test(x.label)), "once the contractor signed: no task for the payment, and nothing for Kappa to sign");
 assert(lwTasks({}, "rehab", "2026-11-05").length === 0 && lwTasks(mg, "analyzing", "2026-11-05").length === 0, "no lien waivers, or a deal in analysis: none");
 
@@ -222,7 +224,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   };
   const tPlanned = tipOf(pay(0).querySelector('[aria-label="Planned date"]')),
     tThrough = tipOf(pay(0).querySelector('[aria-label="Work through"]'));
-  assert(/expect to pay/.test(tPlanned) && /isn't printed on the waiver/.test(tPlanned) && /10 days before/.test(tPlanned) && /reminder in Tasks/.test(tPlanned), "hovering Planned explains it: when you expect to pay, not in the waiver, the task 10 days before");
+  assert(/expect to pay/.test(tPlanned) && /isn't printed on the waiver/.test(tPlanned) && /3 days before/.test(tPlanned) && /reminder in Tasks/.test(tPlanned), "hovering Planned explains it: when you expect to pay, not in the waiver, the task 3 days before");
   assert(/last day of work this payment covers/.test(tThrough) && /printed on the waiver/.test(tThrough) && /claim \(lien\) on the house/.test(tThrough) && /must be sent again/.test(tThrough), "hovering Work through explains it: the date printed in the waivers, set before sending");
 
   console.log("6. Send for e-signature; it comes back signed");
