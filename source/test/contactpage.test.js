@@ -13,7 +13,7 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console, TextEncoder };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={contactLinksOf,ctIs,ctWho,ctCo,ctExpiry,ctExpiryAlert,ctKeyOf,ctFromKey,ledgerIndexEntry,CONTACT_ROLES};", C);
+vm.runInContext(code + ";this.__g={contactLinksOf,ctIs,ctWho,ctCo,ctExpiry,ctExpiryAlert,ctKeyOf,ctFromKey,ledgerIndexEntry,CONTACT_ROLES,ctUrl,ctLinkedIn,ctHost};", C);
 const G = C.__g;
 const pad = (n) => String(n).padStart(2, "0");
 const day = (n) => {
@@ -113,6 +113,13 @@ assert(/^p:/.test(k) && G.ctFromKey(k, dirList).c.company === "Sparky Electric" 
 assert(G.ctFromKey(k, [...dirList, { id: "sp", role: "Subcontractor", company: "Sparky Electric", phone: "216-555-0199" }]).inDir && G.ctFromKey("d:gone", dirList).gone, "once added to the team, the same key opens the team's contact; a removed one says so");
 assert(G.CONTACT_ROLES.includes("Subcontractor") && G.CONTACT_ROLES.includes("Supplier"), "subcontractors and suppliers are roles");
 
+console.log("4b. Website and LinkedIn (v86)");
+assert(G.ctUrl("dkreno.com") === "https://dkreno.com" && G.ctUrl("http://www.dkreno.com/about") === "http://www.dkreno.com/about" && G.ctUrl("") === "", "a website typed bare gets https://; a full link stays");
+assert(G.ctUrl("dk reno") === null && G.ctUrl("dkreno") === null, "words or no domain: not a website");
+assert(G.ctLinkedIn("linkedin.com/in/dan-kowalski") === "https://www.linkedin.com/in/dan-kowalski" && G.ctLinkedIn("https://www.linkedin.com/in/dan-kowalski/") === "https://www.linkedin.com/in/dan-kowalski/", "a profile link, with or without https://www.");
+assert(G.ctLinkedIn("dan-kowalski") === "https://www.linkedin.com/in/dan-kowalski" && G.ctLinkedIn("company/dk-renovations") === "https://www.linkedin.com/company/dk-renovations" && G.ctLinkedIn("@dan") === "https://www.linkedin.com/in/dan", "just the name in the link, or a company page");
+assert(G.ctLinkedIn("Dan Kowalski") === null && G.ctHost("https://www.dkreno.com/") === "dkreno.com", "a full name isn't a profile; a site shows without https://www.");
+
 (async () => {
   const drive = makeDrive();
   const fa = drive.add("3417 W 98th St, Cleveland, OH 44102.json", dealA);
@@ -180,12 +187,27 @@ assert(G.CONTACT_ROLES.includes("Subcontractor") && G.CONTACT_ROLES.includes("Su
   assert(dir().find((c) => c.id === "dk").docs.length === 1, "removed from him (the file stays in Drive)");
   await click(btn(/Edit/, page().querySelector(".cp-head")));
   await setVal(page().querySelector('.cp-head [aria-label="Phone"]'), "216-555-0000");
+  await setVal(page().querySelector('.cp-head [aria-label="Website"]'), "dk reno");
   await click(btn("Save contact", page()));
   await wait();
-  assert(dir().find((c) => c.id === "dk").phone === "216-555-0000" && /216-555-0000/.test(page().textContent), "edited on his screen");
+  assert(/That website doesn't look right/.test(page().querySelector(".ct-err").textContent) && dir().find((c) => c.id === "dk").phone === "216-555-0142", "a website that isn't one: not saved, says so");
+  await setVal(page().querySelector('.cp-head [aria-label="Website"]'), "dkreno.com");
+  await setVal(page().querySelector('.cp-head [aria-label="LinkedIn"]'), "linkedin.com/in/dan-kowalski");
+  await click(btn("Save contact", page()));
+  await wait();
+  me = dir().find((c) => c.id === "dk");
+  assert(me.phone === "216-555-0000" && me.website === "https://dkreno.com" && me.linkedin === "https://www.linkedin.com/in/dan-kowalski" && me.docs.length === 1 && /216-555-0000/.test(page().textContent), "edited on his screen: the phone, the website and LinkedIn as full links (his documents kept)");
+  const web = page().querySelector('.cp-line a[href="https://dkreno.com"]'), li = page().querySelector('.cp-line a[href="https://www.linkedin.com/in/dan-kowalski"]');
+  assert(web && web.textContent.trim() === "dkreno.com" && web.target === "_blank" && li && /LinkedIn/.test(li.textContent), "both open from his screen, in a new tab"); 
   await click([...d.querySelectorAll(".crumbs button.crumb")].find((b) => b.textContent === "Contacts"));
   await wait();
   assert(!page() && d.querySelector(".ct-list"), "Contacts in the breadcrumb: back to the list");
+  assert(row(/Dan Kowalski/).querySelector('.ct-web a[href="https://dkreno.com"]') && row(/Dan Kowalski/).querySelector('.ct-web a[href*="linkedin.com/in/dan-kowalski"]'), "and on the list");
+  await setVal(d.querySelector(".ct-search input"), "dkreno.com");
+  await settle(3);
+  assert(d.querySelectorAll(".ct-list .ct-row").length === 1, "searching the website finds him");
+  await setVal(d.querySelector(".ct-search input"), "");
+  await settle(3);
 
   console.log("8. From a project, and back");
   await click(nav(/^Active projects/));

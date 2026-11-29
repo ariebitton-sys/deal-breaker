@@ -1983,3 +1983,6 @@ body.gt-printing .gt-head .page-ico{display:none!important}
 .doc-who-open{width:26px;height:26px;border-radius:7px;border:1px solid #E3E8EF;background:#fff;color:#475569;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .doc-who-open:hover{color:var(--accent,#0E7C86)}
 .lw-x.lw-ct:hover{color:var(--accent,#0E7C86)}
+/* v86: website and LinkedIn on a contact */
+.ct-reach .ct-web{display:flex;gap:12px;overflow:visible}
+.ct-reach .ct-web a{flex:0 1 auto;min-width:0}

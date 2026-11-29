@@ -197,8 +197,40 @@ const CT_TONE = {
   Investor: "green",
 };
 const ctTone = (role) => CT_TONE[role] || "gray";
-const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", notes: "" };
+const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", website: "", linkedin: "", notes: "" };
 const ctEmailOk = (s) => !String(s || "").trim() || /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(String(s).trim());
+// v86: a website and a LinkedIn profile, typed any common way, kept as full links
+const ctUrl = (s) => {
+  const v = String(s || "").trim();
+  if (!v) return "";
+  if (/\s/.test(v)) return null;
+  const u = /^https?:\/\//i.test(v) ? v : "https://" + v.replace(/^\/+/, "");
+  return /^https?:\/\/[^\/\s.]+(\.[^\/\s.]+)*\.[a-z]{2,}(?::\d+)?(\/\S*)?$/i.test(u) ? u : null;
+};
+const ctLinkedIn = (s) => {
+  const v = String(s || "").trim();
+  if (!v) return "";
+  if (/linkedin\.com\//i.test(v)) return ctUrl(v.replace(/^(https?:\/\/)?(www\.)?/i, "https://www."));
+  const h = v.replace(/^@/, "").replace(/^\/+|\/+$/g, "");
+  if (/^(in|company)\/[\w\-%.]+$/i.test(h)) return "https://www.linkedin.com/" + h;
+  return /^[\w\-%.]+$/.test(h) ? "https://www.linkedin.com/in/" + h : null;
+};
+// what a link shows: the site without https://, www. or a trailing slash
+const ctHost = (u) => String(u || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
+const ctLinks = (c) => (
+  <React.Fragment>
+    {c.website && (
+      <a href={c.website} target="_blank" rel="noopener noreferrer" title={c.website}>
+        <Icon name="link" size={13} /> {ctHost(c.website)}
+      </a>
+    )}
+    {c.linkedin && (
+      <a href={c.linkedin} target="_blank" rel="noopener noreferrer" title={c.linkedin}>
+        <Icon name="users" size={13} /> LinkedIn
+      </a>
+    )}
+  </React.Fragment>
+);
 
 function ContactForm({ value, onSave, onCancel, busy, title }) {
   const [d, setD] = useState(() => ({ ...CT_BLANK, ...(value || {}) }));
@@ -207,9 +239,15 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
   const save = () => {
     if (!d.name.trim() && !d.company.trim()) return setErr("Enter a name or a company.");
     if (!ctEmailOk(d.email)) return setErr("That email doesn't look right.");
+    const website = ctUrl(d.website),
+      linkedin = ctLinkedIn(d.linkedin);
+    if (website === null) return setErr("That website doesn't look right.");
+    if (linkedin === null) return setErr("That LinkedIn profile doesn't look right: paste the link to the profile.");
     setErr("");
     const clean = {};
     Object.keys(CT_BLANK).forEach((k) => (clean[k] = String(d[k] || "").trim()));
+    clean.website = website;
+    clean.linkedin = linkedin;
     onSave(clean);
   };
   const key = (e) => {
@@ -243,6 +281,14 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
         <label>
           Email
           <input value={d.email} onChange={set("email")} placeholder="name@company.com" aria-label="Email" inputMode="email" />
+        </label>
+        <label>
+          Website
+          <input value={d.website} onChange={set("website")} placeholder="company.com" aria-label="Website" inputMode="url" />
+        </label>
+        <label>
+          LinkedIn
+          <input value={d.linkedin} onChange={set("linkedin")} placeholder="linkedin.com/in/name" aria-label="LinkedIn" inputMode="url" />
         </label>
         <label className="wide">
           Notes
@@ -294,7 +340,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   const qq = ctNorm(q);
   const shown = list
     .filter((c) => role === "all" || (c.role || "Other") === role)
-    .filter((c) => !qq || [c.name, c.company, c.email, c.phone, c.role, c.notes].some((v) => ctNorm(v).includes(qq)) || (ctDigits(q).length >= 3 && ctDigits(c.phone).includes(ctDigits(q))))
+    .filter((c) => !qq || [c.name, c.company, c.email, c.phone, c.role, c.notes, ctHost(c.website)].some((v) => ctNorm(v).includes(qq)) || (ctDigits(q).length >= 3 && ctDigits(c.phone).includes(ctDigits(q))))
     .sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
   const run = async (fn, done) => {
     setSaving(true);
@@ -435,6 +481,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                         <Icon name="mail" size={13} /> {c.email}
                       </a>
                     )}
+                    {(c.website || c.linkedin) && <span className="ct-web">{ctLinks(c)}</span>}
                   </div>
                   {chips(onProjects(c))}
                   <span className="ct-acts">
@@ -665,6 +712,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
                     <Icon name="mail" size={13} /> {c.email}
                   </a>
                 )}
+                {ctLinks(c)}
               </div>
               {c.notes && <p className="cp-notes">{c.notes}</p>}
             </div>
