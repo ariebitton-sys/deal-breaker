@@ -2,7 +2,7 @@
 // v72 — LIEN WAIVERS: what has to be waived before each payment to the contractor, the documents, the
 // signatures (e-signed through Kappa's signing service in n8n, or on paper). Only the claimant signs a waiver.
 // ============================================================================
-// mgmt.liens = { owner, county, threshold, signer {name,email}, parties, payments, waivers }
+// mgmt.liens = { owner, threshold, signer {name,email}, parties, payments, waivers } (v85: no county; older files may still have one, unused)
 //   signer = who the waivers are sent by: named in the emails, and told when one is signed
 //   parties  [{ id, role: "contractor" | "sub" | "supplier", company, name, email, phone, trade }]
 //   payments [{ id, amount, note, planned, through, final, paidOn, subs: [{ id, party, amount }], override }]
@@ -39,7 +39,7 @@ const LW_DATE_TIPS = {
 };
 const LW_JSPDF = "https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js";
 const LW_SIGN_PAGE = "https://ariebitton-sys.github.io/deal-breaker/sign.html";
-const lwEmpty = () => ({ owner: "", county: "", threshold: LW_THRESHOLD, signer: null, parties: [], payments: [], waivers: [] });
+const lwEmpty = () => ({ owner: "", threshold: LW_THRESHOLD, signer: null, parties: [], payments: [], waivers: [] });
 const lwOf = (mg) => ({ ...lwEmpty(), ...((mg && mg.liens) || {}) });
 // v81: a payment tied to a rehab milestone (p.ms) takes its planned date from the Schedule tab: the day the
 // milestone was marked done, else its scheduled finish. Until the Schedule is set up its dates are only defaults,
@@ -249,10 +249,11 @@ function lwDoc(L, r, ctx) {
   const payer = party.role === "contractor" || !gc ? owner : lwName(gc);
   const amount = fmt(num(r.amount));
   const t = r.through ? fmtDate(r.through) : "the date this waiver is signed";
-  const where = [L.county ? `${String(L.county).replace(/\s*county$/i, "")} County` : "", LW_STATE_NAME[ctx.state] || ctx.state || ""].filter(Boolean).join(", ");
+  // v85: the state only (the county isn't needed)
+  const state = LW_STATE_NAME[ctx.state] || ctx.state || "";
   const fields = [
     ["Property", ctx.address || ""],
-    ...(where ? [["County and state", where]] : []),
+    ...(state ? [["State", state]] : []),
     ["Owner", owner],
     ["Claimant", claimant],
     ["Paid by", payer],
@@ -860,10 +861,6 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         <label className="lw-f wide">
           <span>Owner of record (LLC)</span>
           <FinText className="lw-in" value={L.owner || ""} onCommit={(v) => setL(() => ({ owner: v.trim() }))} placeholder="The LLC on the deed" aria-label="Owner of record" />
-        </label>
-        <label className="lw-f">
-          <span>County</span>
-          <FinText className="lw-in" value={L.county || ""} onCommit={(v) => setL(() => ({ county: v.trim() }))} placeholder={st === "IN" ? "e.g. Marion" : "e.g. Cuyahoga"} aria-label="County" />
         </label>
         <div className="lw-f">
           <span title="Subs and suppliers paid at least this much from a payment sign a waiver for it">Waivers from subs paid at least</span>
