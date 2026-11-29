@@ -960,3 +960,192 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
     </div>
   );
 }
+
+// ---------- v87: what a save of the team's contacts changed, for the activity log ----------
+const CT_FIELD_LABEL = { role: "role", name: "name", company: "company", phone: "phone", email: "email", website: "website", linkedin: "LinkedIn", notes: "notes" };
+function dirChanges(a, b) {
+  const out = [];
+  const A = new Map((a || []).map((c) => [c.id, c]));
+  const Bm = new Map((b || []).map((c) => [c.id, c]));
+  Bm.forEach((c, id) => {
+    if (!A.has(id)) out.push({ k: `ct:${id}`, op: "add", label: "Team contacts", desc: ctLabel(c), text: `Team contacts: added ${ctLabel(c)}` });
+  });
+  A.forEach((c, id) => {
+    if (!Bm.has(id)) out.push({ k: `ct:${id}`, op: "del", label: "Team contacts", desc: ctLabel(c), text: `Team contacts: removed ${ctLabel(c)}` });
+  });
+  Bm.forEach((c, id) => {
+    const o = A.get(id);
+    if (!o || syncSame(o, c)) return;
+    const who = ctLabel(c);
+    const f = Object.keys(CT_FIELD_LABEL).filter((k) => String(o[k] || "") !== String(c[k] || ""));
+    if (f.length) out.push({ k: `ct:${id}:f`, op: "edit", label: who, desc: who, text: `${who}: ${f.map((k) => CT_FIELD_LABEL[k]).join(", ")} updated` });
+    const od = new Map((o.docs || []).map((d) => [d.id, d]));
+    const nd = new Map((c.docs || []).map((d) => [d.id, d]));
+    nd.forEach((d, did) => {
+      const p = od.get(did);
+      if (!p) out.push({ k: `ct:${id}:d:${did}`, op: "add", label: who, desc: `${d.kind} (${d.name})`, text: `${who}: added ${d.kind} (${d.name})` });
+      else if ((p.expires || "") !== (d.expires || "")) out.push({ k: `ct:${id}:d:${did}`, op: "edit", label: who, desc: d.kind, text: `${who}: ${d.kind} ${d.expires ? `expires ${fmtDate(d.expires)}` : "no expiry date"}` });
+    });
+    od.forEach((d, did) => {
+      if (!nd.has(did)) out.push({ k: `ct:${id}:d:${did}`, op: "del", label: who, desc: `${d.kind} (${d.name})`, text: `${who}: removed ${d.kind} (${d.name})` });
+    });
+  });
+  return out;
+}
+
+// ---------- v87: Activity — everything everyone did, across the projects and the team's contacts, newest first ----------
+// rows: [{ id, ts, upd, by, text, kind, auto, changes, fid, address, st }] (fid null: the team's contacts)
+const AC_PERIODS = [
+  ["today", "Today", 0],
+  ["7", "7 days", 7],
+  ["30", "30 days", 30],
+  ["all", "All", null],
+];
+const AC_TONES = ["teal", "violet", "amber", "blue", "green", "orange"];
+function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenProject, onOpenContacts }) {
+  const [who, setWho] = useState("all");
+  const [period, setPeriod] = useState("30");
+  const [proj, setProj] = useState("all");
+  const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(150);
+  const sub = "Everything the team did on the projects and the contacts, newest first";
+  if (!connected)
+    return (
+      <div className="ct ac">
+        <DashHead title="Activity" sub={sub} />
+        <section className="dcard ct-empty">
+          <b>Connect Google to see the team's activity.</b>
+          {onConnect && (
+            <button className="ct-btn primary" onClick={onConnect}>
+              Connect Google
+            </button>
+          )}
+        </section>
+      </div>
+    );
+  const at = (r) => r.upd || r.ts || "";
+  const all = rows.filter((r) => r && r.text && at(r)).sort((a, b) => at(b).localeCompare(at(a)));
+  const people = [...new Set(all.map((r) => String(r.by || "").toLowerCase()))].filter(Boolean);
+  // each person keeps one color: by their place in the team in a-to-z order (not by who acted last)
+  const team = [...people].sort();
+  const tone = (e) => AC_TONES[Math.max(0, team.indexOf(String(e || "").toLowerCase())) % AC_TONES.length];
+  const today = todayISO();
+  const p = AC_PERIODS.find((x) => x[0] === period);
+  const from = p && p[2] != null ? addDaysISO(today, -p[2]) : "";
+  const day = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const qq = String(q || "").trim().toLowerCase();
+  const shown = all.filter(
+    (r) =>
+      (who === "all" || String(r.by || "").toLowerCase() === who) &&
+      (proj === "all" || (proj === "contacts" ? !r.fid : r.fid === proj)) &&
+      (!from || day(at(r)) >= from) &&
+      (!qq || [r.text, r.address, ...(r.changes || []).map((c) => c.text)].some((v) => String(v || "").toLowerCase().includes(qq))),
+  );
+  const projects = [...new Map(all.filter((r) => r.fid).map((r) => [r.fid, r.address])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  const dayLabel = (d) => (d === today ? "Today" : d === addDaysISO(today, -1) ? "Yesterday" : new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: d.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric" }));
+  const time = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  };
+  const groups = [];
+  shown.slice(0, limit).forEach((r) => {
+    const d = day(at(r));
+    if (!groups.length || groups[groups.length - 1].d !== d) groups.push({ d, rows: [] });
+    groups[groups.length - 1].rows.push(r);
+  });
+  const count = (e) => all.filter((r) => String(r.by || "").toLowerCase() === e && (!from || day(at(r)) >= from)).length;
+  return (
+    <div className="ct ac">
+      <DashHead title="Activity" sub={sub} />
+      <div className="ct-bar ac-bar">
+        <div className="lg-chips" role="group" aria-label="Who">
+          <button className={"lg-chip" + (who === "all" ? " on" : "")} onClick={() => setWho("all")} aria-pressed={who === "all"}>
+            Everyone
+          </button>
+          {people.map((e) => (
+            <button key={e} className={"lg-chip" + (who === e ? " on" : "")} onClick={() => setWho(e)} aria-pressed={who === e} title={e}>
+              {whoName(e, names)}
+              {e === String(me || "").toLowerCase() ? " (you)" : ""} <em>{count(e)}</em>
+            </button>
+          ))}
+        </div>
+        <div className="lg-chips" role="group" aria-label="Period">
+          {AC_PERIODS.map(([k, l]) => (
+            <button key={k} className={"lg-chip" + (period === k ? " on" : "")} onClick={() => setPeriod(k)} aria-pressed={period === k}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <select className="ac-proj" value={proj} onChange={(e) => setProj(e.target.value)} aria-label="Project">
+          <option value="all">All projects and contacts</option>
+          <option value="contacts">Team contacts</option>
+          {projects.map(([fid, ad]) => (
+            <option key={fid} value={fid}>
+              {splitAddress(ad)[0]}
+            </option>
+          ))}
+        </select>
+        <span className="pf-search ct-search">
+          <Icon name="search" size={15} />
+          <input placeholder="Search what was done" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search activity" />
+        </span>
+      </div>
+      <section className="dcard ac-list">
+        <div className="dcard-h">
+          <span className="dp-ico t-gray">
+            <Icon name="pulse" size={18} stroke={2} />
+          </span>
+          Activity
+          <span className="dcard-r">{shown.length === 1 ? "1 entry" : `${shown.length} entries`}</span>
+        </div>
+        {shown.length === 0 && <div className="ct-none">{busy ? `Reading the projects… ${busy.done} of ${busy.total}` : all.length ? "Nothing matches these filters." : "Nothing yet. Every change on a project or a contact shows up here, with who made it and when."}</div>}
+        {groups.map((g) => (
+          <div key={g.d} className="ac-day">
+            <div className="ac-day-h">{dayLabel(g.d)}</div>
+            {g.rows.map((r) => {
+              const e = String(r.by || "").toLowerCase();
+              const nm = whoName(e, names);
+              return (
+                <div key={(r.fid || "ct") + ":" + r.id} className={"ac-row" + (r.kind === "clash" ? " clash" : "")} data-ac={r.id}>
+                  <span className="ac-time">{time(at(r))}</span>
+                  <span className={"ct-av ac-av t-" + tone(e)} title={r.by || ""}>
+                    {nm.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="ac-what">
+                    <div className="ac-line">
+                      <b>{nm}</b>
+                      {r.kind === "clash" && <span className="ac-tag clash">Saved at the same time</span>}
+                      {!r.auto && r.kind !== "edit" && r.kind !== "clash" && <span className="ac-tag note">Note</span>}
+                      <span className="ac-text">{r.text}</span>
+                    </div>
+                    <LogChanges e={r} />
+                  </div>
+                  {r.fid ? (
+                    <button className="ct-proj ac-proj-b" style={stageVars(r.st)} onClick={() => onOpenProject(r.fid)} title={`Open ${r.address}`}>
+                      {splitAddress(r.address)[0]}
+                    </button>
+                  ) : (
+                    <button className="ct-proj ac-proj-b ac-ct" onClick={onOpenContacts} title="Open Contacts">
+                      Team contacts
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+        {shown.length > limit && (
+          <div className="ac-more">
+            <button className="ct-btn" onClick={() => setLimit((n) => n + 150)}>
+              Show more ({shown.length - limit} older)
+            </button>
+          </div>
+        )}
+      </section>
+      {busy && shown.length > 0 && <div className="ct-none">Reading the projects… {busy.done} of {busy.total}</div>}
+    </div>
+  );
+}

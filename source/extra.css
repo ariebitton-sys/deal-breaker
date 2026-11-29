@@ -1986,3 +1986,27 @@ body.gt-printing .gt-head .page-ico{display:none!important}
 /* v86: website and LinkedIn on a contact */
 .ct-reach .ct-web{display:flex;gap:12px;overflow:visible}
 .ct-reach .ct-web a{flex:0 1 auto;min-width:0}
+/* v87: an editing session's changes */
+.log-ch{margin-top:3px}
+.log-ch-t{background:none;border:0;padding:0;font:inherit;font-size:11.5px;font-weight:650;color:var(--accent,#0E7C86);cursor:pointer}
+.log-ch ul{margin:4px 0 2px;padding-left:16px;font-size:12px;color:#475569;line-height:1.5}
+/* v87: the Activity screen */
+.ac-bar{flex-wrap:wrap;gap:10px}
+.ac-proj{border:1px solid #D6DCE4;border-radius:10px;padding:7px 10px;font-size:13px;color:var(--ink);background:#fff;max-width:240px;cursor:pointer}
+.ac-list{padding-bottom:6px}
+.ac-day-h{padding:10px 18px 6px;font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);border-top:1px solid #EEF1F5;background:#FAFBFC}
+.ac-row{display:grid;grid-template-columns:70px 32px minmax(0,1fr) auto;gap:12px;align-items:start;padding:10px 18px;border-top:1px solid #EEF1F5}
+.ac-row.clash{background:#FFFBEB}
+.ac-time{font-size:12px;color:var(--soft);padding-top:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ac-av{width:30px;height:30px;font-size:13px}
+.ac-what{min-width:0;padding-top:4px}
+.ac-line{font-size:13px;line-height:1.5;color:#334155}
+.ac-line b{color:var(--ink);margin-right:6px}
+.ac-text{overflow-wrap:anywhere}
+.ac-tag{display:inline-block;font-size:11px;font-weight:650;border-radius:999px;padding:0 8px;margin-right:6px;vertical-align:1px}
+.ac-tag.clash{background:#FEF3C7;color:#92400E}
+.ac-tag.note{background:#EEF2FF;color:#4338CA}
+.ac-proj-b{margin-top:3px;max-width:200px}
+.ac-ct{background:#F1F5F9;border-color:#E2E8F0;color:#475569}
+.ac-more{padding:12px 18px;border-top:1px solid #EEF1F5;text-align:center}
+@media (max-width:760px){.ac-row{grid-template-columns:32px minmax(0,1fr)}.ac-time{grid-column:2;grid-row:2;padding-top:0}.ac-proj-b{grid-column:2}}

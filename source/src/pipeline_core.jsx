@@ -1420,3 +1420,251 @@ async function extractContract(apiKey, payload, ms) {
 // ---------- Saved AI analyses (kept on the deal so they can be reopened for free) ----------
 const ANALYSIS_LABEL = { closing_buy: "Purchase closing statement", closing_sell: "Sale closing statement", sow: "Scope of work", contract: "Contractor agreement" };
 const analysisKey = (a) => (a.kind === "closing" ? `closing_${a.side}` : a.kind);
+
+// ---------- v87: two people editing the same deal — merge instead of overwrite ----------
+// Each save writes the whole file. When someone else saved after us, their version (theirs) and ours (mine) are
+// merged against the version both started from (base): what only one side changed is kept; lists of records with
+// ids are merged record by record (both sides' additions kept, a deletion kept unless the other side edited that
+// record); when both changed the same value, ours wins (the later save) and it's reported as a clash.
+const SYNC_SKIP = { savedAt: 1, savedBy: 1 };
+const syncSame = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const syncObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+const syncIdList = (a) => Array.isArray(a) && a.every((x) => syncObj(x) && x.id != null && x.id !== "");
+// rec: inside a record of a list (a document, a contact, an expense). There a key one side removed is a deletion
+// (untagging a document removes its "who"); elsewhere in the deal a key one side lacks is no opinion (a file saved
+// by an older version of the app doesn't have the newer fields).
+function syncMerge(base, mine, theirs, path, clashes, rec) {
+  if (syncSame(mine, theirs)) return mine;
+  const objs = syncObj(mine) && syncObj(theirs);
+  if (!(objs && !rec)) {
+    if (base !== undefined && syncSame(base, mine)) return theirs;
+    if (base !== undefined && syncSame(base, theirs)) return mine;
+  }
+  if (objs) {
+    const b = syncObj(base) ? base : {};
+    const out = {};
+    const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs), ...Object.keys(b)])];
+    keys.forEach((k) => {
+      const inM = Object.prototype.hasOwnProperty.call(mine, k),
+        inT = Object.prototype.hasOwnProperty.call(theirs, k),
+        inB = Object.prototype.hasOwnProperty.call(b, k);
+      if (!path.length && SYNC_SKIP[k]) {
+        if (inM) out[k] = mine[k];
+        return;
+      }
+      if (!inM && !inT) return;
+      if (!inM) {
+        if (!(rec && inB && syncSame(b[k], theirs[k]))) out[k] = theirs[k]; // in a record: I removed it, they didn't touch it
+        return;
+      }
+      if (!inT) {
+        if (!(rec && inB && syncSame(b[k], mine[k]))) out[k] = mine[k];
+        return;
+      }
+      out[k] = syncMerge(inB ? b[k] : undefined, mine[k], theirs[k], path.concat(k), clashes, rec);
+    });
+    return out;
+  }
+  if (syncIdList(mine) && syncIdList(theirs) && (base === undefined || syncIdList(base))) {
+    const key = (x) => String(x.id);
+    const B = new Map((base || []).map((x) => [key(x), x]));
+    const M = new Map(mine.map((x) => [key(x), x]));
+    const out = [];
+    mine.forEach((m) => {
+      const k = key(m);
+      const t = theirs.find((x) => key(x) === k);
+      if (t) out.push(syncMerge(B.get(k), m, t, path.concat(k), clashes, true));
+      else if (B.has(k) && syncSame(B.get(k), m)) return; // they removed it, I didn't change it
+      else out.push(m); // mine, or edited by me after they removed it
+    });
+    // theirs that I don't have: new on their side (kept, next to where they put it), or removed by me (gone unless they edited it)
+    theirs.forEach((t, i) => {
+      const k = key(t);
+      if (M.has(k)) return;
+      if (B.has(k) && syncSame(B.get(k), t)) return;
+      let at = 0;
+      for (let j = i - 1; j >= 0; j--) {
+        const p = out.findIndex((x) => key(x) === key(theirs[j]));
+        if (p >= 0) {
+          at = p + 1;
+          break;
+        }
+      }
+      out.splice(at, 0, t);
+    });
+    return out;
+  }
+  clashes.push({ path, mine, theirs, base });
+  return mine;
+}
+// the whole deal: merged data, and the clashes (same value changed on both sides) — ours kept
+function mergeDeal(base, mine, theirs) {
+  const clashes = [];
+  const data = syncMerge(base == null ? undefined : base, mine, theirs, [], clashes);
+  // the activity log reads newest first, whoever wrote what
+  if (data && data.mgmt && Array.isArray(data.mgmt.log)) data.mgmt = { ...data.mgmt, log: data.mgmt.log.slice().sort((a, b) => String(b.upd || b.ts || "").localeCompare(String(a.upd || a.ts || ""))) };
+  return { data, clashes };
+}
+
+// ---------- v87: what a save changed, in plain words (for the activity log) ----------
+const CH_MONEY = (v) => fmt(num(v));
+const CH_PCT = (v) => `${Math.round(num(v) * 10000) / 100}%`;
+const CH_PLAIN = (v) => (v === true ? "on" : v === false ? "off" : v == null || v === "" ? "empty" : String(v));
+const CH_DATE = (v) => (v ? fmtDate(v) : "empty");
+// the deal's own fields: label and how to show a value
+const CH_FIELDS = {
+  address: ["Address", CH_PLAIN], sqft: ["Square feet", CH_PLAIN], holdMonths: ["Hold (months)", CH_PLAIN], arv: ["ARV", CH_MONEY], yearBuilt: ["Year built", CH_PLAIN],
+  purchase: ["Purchase price", CH_MONEY], manualRepair: ["Rehab budget", CH_MONEY], useRepairBuilder: ["Repair builder", CH_PLAIN],
+  loanOnPurchasePct: ["Loan on purchase", CH_PCT], loanOnRehabPct: ["Loan on rehab", CH_PCT], intRatePurchase: ["Purchase loan rate", CH_PCT], intRateRehab: ["Rehab loan rate", CH_PCT],
+  points: ["Points", CH_PCT], investorAmount: ["Investor amount", CH_MONEY], investorAuto: ["Investor amount automatic", CH_PLAIN], investorRate: ["Investor return", CH_PCT],
+  analysisDate: ["Analysis date", CH_DATE], taxAnnual: ["Property tax (year)", CH_MONEY], insMonthly: ["Insurance (month)", CH_MONEY], utilGas: ["Gas (month)", CH_MONEY],
+  utilWater: ["Water (month)", CH_MONEY], utilElec: ["Electric (month)", CH_MONEY], hoaMonthly: ["HOA (month)", CH_MONEY], miscHold: ["Other holding (month)", CH_MONEY],
+  actualSale: ["Actual sale price", CH_MONEY], photosUrl: ["Photos link", CH_PLAIN], stage: ["Stage", (v) => (STAGES.find((s) => s.key === v) || { label: CH_PLAIN(v) }).label],
+  drawCount: ["Draws", CH_PLAIN], drawMonths: ["Draw months", CH_PLAIN], drawFee: ["Draw fee", CH_MONEY],
+};
+const CH_SECTIONS = {
+  buyTxn: "Buying costs", sellTxn: "Selling costs", repairs: "Repair estimate", rehabFunding: "Rehab funding", purchaseLender: "Purchase lender", pm: "Project manager pay",
+  uwBaseline: "Original underwriting", stageHistory: null, acquired: "Acquisition", cmaFiles: null, mgmt: null, actuals: null, schema: null, savedAt: null, savedBy: null,
+};
+const CH_MGMT = {
+  closing: "Closing", listing: "Listing", sale: "Sale", buyer: "Buyer", contract: "Contract", offers: "Offers", prices: "Price changes",
+  draws: "Draws", credits: "Credits", lessons: "Lessons learned", analyses: "AI readings", liens: "Lien waivers", tasks: "Tasks", pmPay: "Project manager pay",
+};
+const chName = (x) => (x && (x.label || x.name || x.company || x.title || x.text || x.kind)) || "an item";
+// one list of records: added, removed, edited — each { k, op, label, desc, text } (k: the record, so the same
+// person's edits to it collapse)
+function chList(k0, label, a, b, describe) {
+  const out = [];
+  const d = (x) => (describe ? describe(x) : chName(x));
+  const A = new Map((a || []).filter((x) => x && x.id != null).map((x) => [String(x.id), x]));
+  const Bm = new Map((b || []).filter((x) => x && x.id != null).map((x) => [String(x.id), x]));
+  Bm.forEach((x, id) => {
+    if (!A.has(id)) out.push({ k: `${k0}:${id}`, op: "add", label, desc: d(x), text: `${label}: added ${d(x)}` });
+  });
+  A.forEach((x, id) => {
+    if (!Bm.has(id)) out.push({ k: `${k0}:${id}`, op: "del", label, desc: d(x), text: `${label}: removed ${d(x)}` });
+  });
+  Bm.forEach((x, id) => {
+    const o = A.get(id);
+    if (!o || syncSame(o, x)) return;
+    const what = [];
+    if (o.status !== x.status && x.status != null) what.push(`${x.status}`);
+    if (!!o.done !== !!x.done && x.done != null) what.push(x.done ? "done" : "not done");
+    if (o.amount !== x.amount && x.amount != null) what.push(`${fmt(num(o.amount))} → ${fmt(num(x.amount))}`);
+    if (o.budget !== x.budget && x.budget != null) what.push(`budget ${fmt(num(o.budget))} → ${fmt(num(x.budget))}`);
+    if ((o.paidOn || "") !== (x.paidOn || "") && x.paidOn) what.push(`paid ${fmtDate(x.paidOn)}`);
+    out.push({ k: `${k0}:${id}`, op: "edit", label, desc: d(x), text: `${label}: ${d(x)}${what.length ? " " + what.join(", ") : " edited"}` });
+  });
+  return out;
+}
+// everything a save changed between the last saved version (a) and the one being saved (b)
+function dealChanges(a, b) {
+  if (!a || !b) return [];
+  const out = [];
+  // the numbers that matter most come first, so they lead the log line
+  const lead = ["address", "stage", "purchase", "arv", "manualRepair", "actualSale", "holdMonths"];
+  [...lead, ...Object.keys(CH_FIELDS).filter((k) => !lead.includes(k))].forEach((k) => {
+    if (syncSame(a[k], b[k]) || (a[k] == null && b[k] == null)) return;
+    if (k === "investorAmount" && b.investorAuto) return; // worked out from the other numbers, not typed
+    const [label, show] = CH_FIELDS[k];
+    out.push({ k, text: `${label}: ${show(a[k])} → ${show(b[k])}`, from: a[k], to: b[k], show: k });
+  });
+  Object.keys(CH_SECTIONS).forEach((k) => {
+    if (!CH_SECTIONS[k] || syncSame(a[k], b[k])) return;
+    out.push({ k, text: `${CH_SECTIONS[k]} updated` });
+  });
+  out.push(...chList("actuals", "Expenses", a.actuals, b.actuals, (x) => `${x.label || "an expense"} (${fmt(num(x.amount))})`));
+  const ma = a.mgmt || {},
+    mb = b.mgmt || {};
+  out.push(...chList("contacts", "Contacts", ma.contacts, mb.contacts));
+  out.push(...chList("docs", "Documents", ma.docs, mb.docs, (x) => x.name || "a document"));
+  const ra = ma.rehab || {},
+    rb = mb.rehab || {};
+  out.push(...chList("ms", "Rehab", ra.milestones, rb.milestones, (x) => x.label || "a milestone"));
+  if (!syncSame({ ...ra, milestones: 0 }, { ...rb, milestones: 0 })) out.push({ k: "rehab", text: "Rehab schedule updated" });
+  const la = ma.liens || {},
+    lb = mb.liens || {};
+  const payNo = (L, p) => (L.payments || []).findIndex((x) => x.id === p.id) + 1;
+  out.push(...chList("lpay", "Lien waivers", la.payments, lb.payments, (x) => `payment ${payNo(lb, x) || payNo(la, x)}${x.note ? ` (${x.note})` : ""}`));
+  out.push(...chList("lparty", "Who can file a lien", la.parties, lb.parties, (x) => x.company || x.name || "a party"));
+  if (!syncSame({ ...la, payments: 0, parties: 0, waivers: 0 }, { ...lb, payments: 0, parties: 0, waivers: 0 })) out.push({ k: "liens", text: "Lien waiver settings updated" });
+  // the stage checklists: a task ticked, added or removed (the standard insurance task the app adds on its own isn't anyone's change)
+  const cla = ma.checklists || {},
+    clb = mb.checklists || {};
+  [...new Set([...Object.keys(cla), ...Object.keys(clb)])].forEach((st) => {
+    const before = cla[st] || [];
+    const after = (clb[st] || []).filter((i) => !(typeof STD_INSURANCE !== "undefined" && i.id === STD_INSURANCE.id && !i.done && !before.some((x) => x.id === i.id)));
+    out.push(...chList("cl:" + st, "Checklist", before, after, (x) => x.label || "a task"));
+  });
+  Object.keys(CH_MGMT).forEach((k) => {
+    if (k === "liens" || syncSame(ma[k], mb[k])) return;
+    out.push({ k: "m:" + k, text: `${CH_MGMT[k]} updated` });
+  });
+  return out;
+}
+// a save's changes in the log: one entry per editing session — the same person's edits within 10 minutes collapse
+// into the entry they opened (a value typed in steps shows its first and last value; a record added then edited
+// shows as added, as it is now; added then removed, not at all)
+const LOG_SESSION_MS = 10 * 60 * 1000;
+function logChanges(log, changes, who, now) {
+  if (!changes.length) return log || [];
+  const t = now || new Date().toISOString();
+  const top = (log || [])[0];
+  let prev = [];
+  let keep = log || [];
+  const session = top && top.kind === "edit" && top.by === (who.email || "") && Date.parse(t) - Date.parse(top.upd || top.ts) < LOG_SESSION_MS;
+  if (session) {
+    prev = top.changes || [];
+    keep = log.slice(1);
+  }
+  const byK = new Map(prev.map((c) => [c.k, c]));
+  changes.forEach((c) => {
+    const o = byK.get(c.k);
+    if (!o) return byK.set(c.k, c);
+    if (c.show && CH_FIELDS[c.show]) {
+      const [label, show] = CH_FIELDS[c.show];
+      if (syncSame(o.from, c.to)) byK.delete(c.k);
+      else byK.set(c.k, { ...c, from: o.from, text: `${label}: ${show(o.from)} → ${show(c.to)}` });
+    } else if (o.op === "add" && c.op === "del") byK.delete(c.k);
+    else if (o.op === "add") byK.set(c.k, { ...c, op: "add", text: `${c.label}: added ${c.desc}` });
+    else byK.set(c.k, c);
+  });
+  const all = [...byK.values()];
+  if (!all.length) return keep;
+  const text = all.length === 1 ? all[0].text : `${all[0].text}, and ${all.length - 1} more change${all.length === 2 ? "" : "s"}`;
+  const entry = { id: session ? top.id : uid(), kind: "edit", ts: session ? top.ts : t, upd: t, by: who.email || "", text, changes: all.slice(0, 40), auto: true };
+  return [entry, ...keep];
+}
+// who, for the log: a name from Drive when one is known, else the start of the email ("ofer@…" → "Ofer")
+const whoName = (email, names) => {
+  const e = String(email || "").toLowerCase();
+  if (!e) return "Someone";
+  const n = names && names[e];
+  if (n) return String(n).split(/\s+/)[0];
+  const l = e.split("@")[0].replace(/[._-]+/g, " ").trim();
+  return l ? l.charAt(0).toUpperCase() + l.slice(1).split(" ")[0] : e;
+};
+// the log line when both saved the same value at once: what each side had, and that ours stays
+function syncClashEntry(clashes, by, me, names) {
+  const them = whoName(by, names),
+    us = whoName(me.email, names);
+  const show = (c) => {
+    const k = c.path[0];
+    if (c.path.length === 1 && CH_FIELDS[k]) {
+      const [label, f] = CH_FIELDS[k];
+      return { k: "clash:" + k, text: `${label}: ${them} had ${f(c.theirs)}, ${us}'s ${f(c.mine)} kept` };
+    }
+    const where = c.path.filter((x) => typeof x === "string" && !/^[a-z0-9]{8,}$/i.test(x) && !/^\d+$/.test(x)).join(" › ") || "a value";
+    return { k: "clash:" + c.path.join("."), text: `${where}: ${them}'s and ${us}'s versions differed, ${us}'s kept` };
+  };
+  const changes = clashes.slice(0, 40).map(show);
+  return {
+    id: uid(),
+    kind: "clash",
+    ts: new Date().toISOString(),
+    by: me.email || "",
+    text: changes.length === 1 ? `Saved at the same time as ${them}. ${changes[0].text}` : `Saved at the same time as ${them}: ${changes.length} values both changed, ${us}'s kept`,
+    changes,
+    auto: true,
+  };
+}

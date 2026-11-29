@@ -208,7 +208,11 @@ const STMT = {
   });
   assert(true, "every appProperty ≤ 124 bytes");
 
-  console.log("6. Conflict: partner saves meanwhile → warning instead of silent overwrite");
+  console.log("6. The partner saves meanwhile → merged, no prompt (v87; before: Overwrite with mine)");
+  const partner = JSON.parse(drive.files[f1].content);
+  partner.taxAnnual = 3456;
+  partner.mgmt.log = [{ id: "pl1", ts: new Date().toISOString(), by: "partner@kappainv.com", text: "Walked the property with the inspector" }, ...partner.mgmt.log];
+  drive.files[f1].content = JSON.stringify(partner);
   drive.touch(f1, "Partner");
   await click(nav(/^Stages and milestones$/));
   const ta = doc.querySelector('textarea[placeholder^="Site visit"]');
@@ -218,12 +222,10 @@ const STMT = {
   await sleep(40);
   await settle(8);
   md = modal();
-  assert(md && md.textContent.includes("changed since you opened it") && md.textContent.includes("Partner"), "conflict modal names the partner");
-  await click(btn("Overwrite with mine", md));
-  await sleep(40);
-  await settle(8);
+  assert(!md, "no conflict window");
   saved = JSON.parse(drive.files[f1].content);
-  assert(saved.mgmt.log.some((l) => l.text.includes("closing confirmed")), "overwrite saved my log entry");
+  assert(saved.mgmt.log.some((l) => l.text.includes("closing confirmed")) && saved.mgmt.log.some((l) => l.id === "pl1") && saved.taxAnnual === 3456, "both kept: my log entry, the partner's entry and the partner's property tax");
+  assert(/Walked the property with the inspector/.test(doc.body.textContent), "the partner's entry shows here too, without reopening the deal");
 
   console.log("7. New deal with an existing address → 'already exists' guard");
   await click(btn("New deal"));

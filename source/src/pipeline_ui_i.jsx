@@ -36,6 +36,8 @@ const ledgerIndexEntry = (d, mt, fallbackName) => ({
   c: ((d.mgmt && d.mgmt.contacts) || []).filter((x) => x && (x.name || x.company)).map((x) => [x.role || "", x.name || "", x.company || "", x.phone || "", x.email || "", x.dirId || ""]),
   // v83: what in the deal is with whom (lien waivers, payments, agreements, documents, invoices), for the contact screen
   k: contactLinksOf(d),
+  // v87: the deal's activity log (the latest 200), for the Activity screen
+  g: ((d.mgmt && d.mgmt.log) || []).slice(0, 200).map((e) => ({ id: e.id, ts: e.ts, upd: e.upd, by: e.by, text: e.text, kind: e.kind, auto: e.auto, changes: e.changes })),
 });
 const COST_STAGES = [
   ["all", "All stages"],

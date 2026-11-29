@@ -112,25 +112,34 @@ const mk = (address, stage, extra) => ({
   await t.sleep(40); await t.settle(10);
   assert(addr() === "300 Gamma Rd, Cleveland, OH 44104" && Object.keys(drive.files).length === 3, "discard → Gamma opened, nothing created");
 
-  console.log("4d. A partner saved this deal meanwhile: autosave asks once, then waits");
-  const gBefore = drive.files[gid].content;
+  console.log("4d. A partner saved this deal meanwhile: the autosave merges, no pop-up (v87; before: asked to overwrite)");
+  const pv = JSON.parse(drive.files[gid].content);
+  pv.utilWater = 91;
+  pv.mgmt = pv.mgmt || {};
+  pv.mgmt.log = [{ id: "pg1", ts: new Date().toISOString(), by: "partner@kappainv.com", text: "Plumber booked for Tuesday" }, ...((pv.mgmt && pv.mgmt.log) || [])];
+  drive.files[gid].content = JSON.stringify(pv);
   drive.touch(gid, "Partner");
   await t.click(nav(/^Stages and milestones$/));
   await t.setVal(t.doc.querySelector('textarea[placeholder^="Site visit"]'), "Roof bid in");
   await t.click(t.btn("Add update"));
   await t.sleep(1800); await t.settle(10);
   let md = t.modal();
-  assert(md && /changed since you opened it/.test(md.textContent) && /Partner/.test(md.textContent), "conflict window names the partner");
-  assert(drive.files[gid].content === gBefore, "partner's version not overwritten");
-  await t.click(t.btn("Cancel", md));
-  await t.sleep(1900); await t.settle(8);
-  assert(!t.modal() && /changed elsewhere/.test(status()), "after Cancel: no repeated pop-ups, header says why it isn't saved");
-  await t.click(t.btn("Save deal"));
-  await t.sleep(40); await t.settle(8);
-  md = t.modal();
-  await t.click(t.btn("Overwrite with mine", md));
-  await t.sleep(40); await t.settle(8);
-  assert(JSON.parse(drive.files[gid].content).mgmt.log.some((l) => /Roof bid in/.test(l.text)) && status() === "All changes saved", "Save deal → Overwrite with mine → saved");
+  let g = JSON.parse(drive.files[gid].content);
+  assert(!md && g.mgmt.log.some((l) => /Roof bid in/.test(l.text)) && g.mgmt.log.some((l) => l.id === "pg1") && g.utilWater === 91, "no pop-up: my update and the partner's (an entry, the water bill) are both saved");
+  assert(!g.mgmt.log.some((l) => l.kind === "clash" || l.kind === "edit"), "nothing clashed, and a deal opened from an older file doesn't log its filled-in defaults as changes");
+  assert(status() === "All changes saved" && /Plumber booked for Tuesday/.test(t.text()), "all saved, and the partner's entry shows here");
+  // the partner saves again while I'm only looking: it shows up on its own (here on coming back to the tab)
+  const pv2 = JSON.parse(drive.files[gid].content);
+  pv2.mgmt.log = [{ id: "pg2", ts: new Date().toISOString(), by: "partner@kappainv.com", text: "Plumber moved to Wednesday" }, ...((pv2.mgmt && pv2.mgmt.log) || [])];
+  drive.files[gid].content = JSON.stringify(pv2);
+  drive.touch(gid, "Partner");
+  const writesBefore = drive.calls.length;
+  t.win.dispatchEvent(new t.win.Event("focus"));
+  await t.sleep(60); await t.settle(10);
+
+  assert(/Plumber moved to Wednesday/.test(t.text()) && [...t.doc.querySelectorAll('[role="status"]')].some((x) => /Partner updated this deal: Plumber moved to Wednesday/.test(x.textContent)) && status() === "All changes saved", "the partner's new save appears without reopening, with a note; nothing left to save");
+  await t.sleep(1800); await t.settle(6);
+  assert(!drive.calls.slice(writesBefore).some((c) => /PATCH|upload/i.test(String(c.method || "") + String(c.url || c))) || JSON.parse(drive.files[gid].content).mgmt.log[0].id === "pg2", "showing it doesn't save it back");
 
   console.log("4e. New deal at an address that already has a deal: no pop-up, just a note");
   await t.click(t.btn("New deal"));

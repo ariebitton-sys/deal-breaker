@@ -2304,6 +2304,19 @@ function App() {
     }
   });
   const [driveFiles, setDriveFiles] = useState([]);
+  // v87: the open deal as it was loaded or last saved (what both editors started from), the latest getState, and
+  // the team's names by email (from who last saved each file in Drive)
+  const baseDataRef = useRef(null);
+  const rebaseRef = useRef(false); // take the base from the screen once a loaded version is shown (defaults filled in)
+  const getStateRef = useRef(null);
+  const teamNamesRef = useRef({});
+  const freshNamesRef = useRef({}); // names learned from the latest saves (newer than the deal list)
+  const learnName = (u) => {
+    if (u && u.emailAddress && u.displayName) {
+      freshNamesRef.current = { ...freshNamesRef.current, [u.emailAddress.toLowerCase()]: u.displayName };
+      teamNamesRef.current = { ...teamNamesRef.current, ...freshNamesRef.current };
+    }
+  };
   const [pfFilter, setPfFilterRaw] = useState(() => {
     try {
       return normDash(localStorage.getItem("kappa_pf_filter") || "overview");
@@ -2317,7 +2330,21 @@ function App() {
       localStorage.setItem("kappa_pf_filter", k);
     } catch (e) {}
   };
-  const [driveMsg, setDriveMsg] = useState("");
+  const [driveMsg, setDriveMsgState] = useState("");
+  // v87: a toast clears only itself — a timer from an earlier message doesn't cut a newer one short
+  const msgRef = useRef("");
+  const setDriveMsg = (m) =>
+    typeof m === "function"
+      ? setDriveMsgState((cur) => {
+          const v = m(cur);
+          msgRef.current = v;
+          return v;
+        })
+      : ((msgRef.current = m), setDriveMsgState(m));
+  const clearMsgLater = (ms) => {
+    const m = msgRef.current;
+    setTimeout(() => setDriveMsg((cur) => (cur === m ? "" : cur)), ms);
+  };
   const [loadOpen, setLoadOpen] = useState(false);
   const [dealSearch, setDealSearch] = useState("");
   const [pendingAction, setPendingAction] = useState(null);
@@ -2451,7 +2478,7 @@ function App() {
       } else if (!cur || cur.id !== dirF.id || cur.mt !== dirF.modifiedTime) {
         try {
           const content = await withAuthRetry((tok) => driveRead(token || tok, dirF.id));
-          setDirectory({ id: dirF.id, mt: dirF.modifiedTime, contacts: (content && Array.isArray(content.contacts) ? content.contacts : []).filter((c) => c && c.id) });
+          setDirectory({ id: dirF.id, mt: dirF.modifiedTime, contacts: (content && Array.isArray(content.contacts) ? content.contacts : []).filter((c) => c && c.id), log: (content && Array.isArray(content.log) && content.log) || [] });
         } catch (e) {
           console.error(e);
         }
@@ -2464,7 +2491,7 @@ function App() {
           const content = await withAuthRetry((tok) => driveRead(token || tok, team.id));
           if (applyTeam(content, team)) {
             setDriveMsg("✓ Team keys updated");
-            setTimeout(() => setDriveMsg(""), 2500);
+            clearMsgLater(2500);
           }
         } catch (e) {
           console.error(e);
@@ -2496,7 +2523,7 @@ function App() {
       else {
         await refreshFiles(token);
         setDriveMsg("✓ Connected");
-        setTimeout(() => setDriveMsg(""), 2000);
+        clearMsgLater(2000);
       }
     } catch (e) {
       setDriveMsg("❌ " + e.message);
@@ -2526,12 +2553,12 @@ function App() {
   const signIn = () => {
     if (!settings.clientId) {
       setDriveMsg("⚠ Configure settings first");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return;
     }
     if (!window.google) {
       setDriveMsg("⚠ Google script not loaded");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return;
     }
     connect().catch((e) => {
@@ -2575,7 +2602,7 @@ function App() {
         setTeamSetup(null);
         await refreshFiles(token);
         setDriveMsg("✓ Kappa team settings loaded");
-        setTimeout(() => setDriveMsg(""), 3000);
+        clearMsgLater(3000);
         return;
       }
       // 3. Kappa deals shared with this account
@@ -2614,7 +2641,7 @@ function App() {
       persistSettings({ ...settingsRef.current, teamKeys: { anthropicKey: data.anthropicKey, mapsApiKey: data.mapsApiKey }, teamSync: res.modifiedTime });
       setTeamFile({ id: res.id, modifiedTime: res.modifiedTime, by: userEmailRef.current || "" });
       setDriveMsg("✓ Keys shared with the Kappa team");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
     } catch (e) {
       setDriveMsg("❌ Couldn't share the keys with the team: " + e.message);
     }
@@ -2632,26 +2659,31 @@ function App() {
         if (f) id = f.id;
       }
       let base = (cur && cur.contacts) || [];
+      let baseLog = (cur && cur.log) || [];
       if (id) {
         try {
           const latest = await driveRead(tok, id);
           base = latest && Array.isArray(latest.contacts) ? latest.contacts.filter((c) => c && c.id) : [];
+          baseLog = (latest && Array.isArray(latest.log) && latest.log) || [];
         } catch (e) {
           if (e.status !== 404) throw e;
           id = null;
         }
       }
       const next = mutate(base);
+      // v87: who changed which contact, in the file's own log (for the Activity screen)
+      const log = logChanges(baseLog, dirChanges(base, next), { email: userEmailRef.current || "" }).slice(0, 500);
       const data = {
         kind: "deal-breaker-contacts",
         v: 1,
         note: "The Kappa team's contacts, read and written by Deal Breaker (Contacts).",
         contacts: next,
+        log,
         updatedBy: userEmailRef.current || "",
         updatedAt: new Date().toISOString(),
       };
       const res = id ? await driveUpdateFull(tok, id, data, { name: CONTACTS_FILE }) : await driveCreate(tok, s.folderId, CONTACTS_FILE, data, { dbContacts: "1" });
-      const d = { id: res.id, mt: res.modifiedTime, contacts: next };
+      const d = { id: res.id, mt: res.modifiedTime, contacts: next, log };
       setDirectory(d);
       return d;
     });
@@ -2696,7 +2728,7 @@ function App() {
       persistSettings({ ...settingsRef.current, teamSync: res.modifiedTime });
       setTeamFile({ id: res.id, modifiedTime: res.modifiedTime, by: userEmailRef.current || "" });
       setDriveMsg("✓ Lien waiver settings saved for the team");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
     } catch (e) {
       setDriveMsg("❌ Saved in this browser only: couldn't update the team settings file (" + e.message + ")");
     }
@@ -2742,7 +2774,7 @@ function App() {
     if (!address.trim()) {
       if (!auto) {
         setDriveMsg("⚠ Enter address first");
-        setTimeout(() => setDriveMsg(""), 3000);
+        clearMsgLater(3000);
       }
       return false;
     }
@@ -2752,10 +2784,17 @@ function App() {
     else setDriveLoading(true);
     try {
       const name = fileNameFor(address);
-      const data = getState();
-      const sum = summarizeDeal(data);
+      const data0 = getState();
+      const me = { email: userEmailRef.current || userEmail || "" };
+      // v87: the version this deal was loaded or last saved as — what both editors started from
+      const base = before && before.id ? baseDataRef.current : null;
+      // v87: what this save changes goes in the activity log (one entry per editing session)
+      const ch = base ? dealChanges(base, data0) : [];
+      const data = ch.length ? { ...data0, mgmt: { ...data0.mgmt, log: logChanges(data0.mgmt.log, ch, me) } } : data0;
       const result = await withAuthRetry(async (tok) => {
         const loaded = loadedRef.current;
+        let out = data;
+        let mergedBy = null;
         let targetId = loaded && loaded.id ? loaded.id : null;
         const sameNameId = fileIdMap.current[name];
         if (sameNameId && sameNameId !== targetId) {
@@ -2769,12 +2808,22 @@ function App() {
             if (e.status !== 404) throw e;
           }
           if (!meta) targetId = null; // deleted in Drive meanwhile → save as a new file
-          else if (loaded.modifiedTime && meta.modifiedTime !== loaded.modifiedTime) return { conflict: { type: "changed", meta, name } };
+          else if (loaded.modifiedTime && meta.modifiedTime !== loaded.modifiedTime) {
+            // v87: someone else saved this deal meanwhile → merge their changes with ours (no prompt); where both
+            // changed the same value, ours is the later save and stays, and the log says so
+            const theirs = await driveRead(tok, targetId);
+            learnName(meta.lastModifyingUser);
+            const m = mergeDeal(base, data, theirs);
+            out = m.data;
+            mergedBy = (meta.lastModifyingUser && meta.lastModifyingUser.emailAddress) || "someone";
+            if (m.clashes.length) out = { ...out, mgmt: { ...out.mgmt, log: [syncClashEntry(m.clashes, mergedBy, me, teamNamesRef.current), ...(out.mgmt.log || [])] } };
+          }
         }
+        const sum = summarizeDeal(out);
         const res = targetId
-          ? await driveUpdateFull(tok, targetId, data, { name, appProperties: summaryToProps(sum, false) || { sv: null } })
-          : await driveCreate(tok, settings.folderId, name, data, summaryToProps(sum, true) || undefined);
-        return { res, tok };
+          ? await driveUpdateFull(tok, targetId, out, { name, appProperties: summaryToProps(sum, false) || { sv: null } })
+          : await driveCreate(tok, settings.folderId, name, out, summaryToProps(sum, true) || undefined);
+        return { res, tok, out, sum, mergedBy };
       }, token);
       if (result.conflict) {
         // autosave: another deal already has this address → just say so (no popup on every pause in typing);
@@ -2788,23 +2837,42 @@ function App() {
         return false;
       }
       const res = result.res;
+      const written = result.out;
+      const sum = result.sum;
       if (loadedRef.current && loadedRef.current.name && loadedRef.current.name !== name && fileIdMap.current[loadedRef.current.name] === res.id)
         delete fileIdMap.current[loadedRef.current.name];
       loadedRef.current = { id: res.id, name, modifiedTime: res.modifiedTime };
+      baseDataRef.current = written;
       fileIdMap.current[name] = res.id;
       summaryCacheRef.current[res.id] = { modifiedTime: res.modifiedTime, sum };
       saveSummaryCache(summaryCacheRef.current);
       setSummaries((s) => ({ ...s, [res.id]: sum }));
-      taskIndexPut({ id: res.id, name }, data, res.modifiedTime);
+      taskIndexPut({ id: res.id, name }, written, res.modifiedTime);
+      ledgerIndexPut({ id: res.id, name }, written, res.modifiedTime);
       // a new or renamed file changes the deal list; a plain update only changes this deal's entry
       if (!auto || !before || before.id !== res.id || before.name !== name) await refreshFiles(result.tok);
       else setDriveFiles((fs) => fs.map((f) => (f.id === res.id ? { ...f, name, modifiedTime: res.modifiedTime } : f)));
-      setBaseline(savedKey);
+      if (written === data0) setBaseline(savedKey);
+      else {
+        // v87: what was written has more than the screen (the log line, the other person's changes): show it. If
+        // something was typed while saving, it's kept on top and saved next.
+        const now = getStateRef.current();
+        if (syncSame({ ...now, savedAt: 0, savedBy: 0 }, { ...data0, savedAt: 0, savedBy: 0 })) {
+          applyState(written);
+          rebaseRef.current = true;
+          markClean();
+        } else applyState(mergeDeal(data0, now, written).data);
+      }
+      if (result.mergedBy && result.mergedBy !== me.email) {
+        const note = `↻ Merged with ${whoName(result.mergedBy, teamNamesRef.current)}'s changes`;
+        setDriveMsg(note);
+        setTimeout(() => setDriveMsg((m) => (m === note ? "" : m)), 3500);
+      }
       if (auto) setAutoSave({ status: "saved", at: Date.now() });
       else {
         setAutoSave({ status: "saved", at: Date.now() });
         setDriveMsg("✓ Saved to Drive");
-        setTimeout(() => setDriveMsg(""), 2500);
+        clearMsgLater(2500);
       }
       if (cb) cb(result.tok);
       return true;
@@ -2892,11 +2960,12 @@ function App() {
   const resetDeal = () => {
     resetFields();
     loadedRef.current = null;
+    baseDataRef.current = null;
     setView("deal");
     markClean();
     setMode("underwrite");
     setDriveMsg("\u2728 New deal \u2014 fresh start");
-    setTimeout(() => setDriveMsg(""), 2500);
+    clearMsgLater(2500);
     window.scrollTo({
       top: 0,
       behavior: "smooth",
@@ -2928,13 +2997,13 @@ function App() {
     const cb = typeof onSuccess === "function" ? onSuccess : null;
     if (!address.trim()) {
       setDriveMsg("⚠ Enter address first");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return;
     }
     if (!accessToken) {
       if (!settings.clientId) {
         setDriveMsg("⚠ Configure settings first");
-        setTimeout(() => setDriveMsg(""), 3000);
+        clearMsgLater(3000);
         return;
       }
       pendingSave.current = true;
@@ -2947,7 +3016,7 @@ function App() {
     while (savingRef.current) await new Promise((r) => setTimeout(r, 80));
     if (!dirtyRef.current && loadedRef.current) {
       setDriveMsg("✓ Saved to Drive");
-      setTimeout(() => setDriveMsg(""), 2500);
+      clearMsgLater(2500);
       if (cb) cb(accessTokenRef.current || accessToken);
       return;
     }
@@ -3051,6 +3120,7 @@ function App() {
     setDrawFee(d.drawFee !== undefined ? d.drawFee : DEFAULTS.drawFee);
     setPm(d.pm && typeof d.pm === "object" ? d.pm : DEFAULTS.pm);
   };
+  getStateRef.current = getState;
   const dealKey = JSON.stringify({
     ...getState(),
     savedAt: undefined,
@@ -3063,6 +3133,11 @@ function App() {
   const markClean = () => setCleanTick((t) => t + 1);
   useEffect(() => {
     if (cleanTick === 0) return;
+    // v87: the version both editors start from is the one on screen, defaults filled in, so they don't count as changes
+    if (rebaseRef.current) {
+      rebaseRef.current = false;
+      if (loadedRef.current) baseDataRef.current = getStateRef.current();
+    }
     if (restoreBaselineRef.current !== undefined) {
       setBaseline(restoreBaselineRef.current);
       restoreBaselineRef.current = undefined;
@@ -3112,6 +3187,78 @@ function App() {
     const id = setTimeout(() => setRetryTick((t) => t + 1), 20000);
     return () => clearTimeout(id);
   }, [autoSave]);
+  // v87: the team's names by email, from who last saved each deal
+  const teamNames = useMemo(() => {
+    const m = {};
+    driveFiles.forEach((f) => {
+      const u = f.lastModifyingUser;
+      if (u && u.emailAddress && u.displayName) m[u.emailAddress.toLowerCase()] = u.displayName;
+    });
+    return m;
+  }, [driveFiles]);
+  teamNamesRef.current = { ...teamNames, ...freshNamesRef.current };
+  // v87: the open deal follows the other person's saves: every half minute (and on coming back to the tab) it asks
+  // Drive; their version is shown as is when nothing here is waiting to be saved, else the next save merges it
+  const checkRemote = async () => {
+    const L = loadedRef.current;
+    const tok = accessTokenRef.current;
+    if (!L || !L.id || !tok || savingRef.current || conflictRef.current || (typeof document !== "undefined" && document.hidden)) return;
+    let meta;
+    try {
+      meta = await driveGetMeta(tok, L.id);
+    } catch (e) {
+      return;
+    }
+    if (!meta || meta.modifiedTime === L.modifiedTime || loadedRef.current !== L) return;
+    learnName(meta.lastModifyingUser);
+    if (dirtyRef.current) return void runSave();
+    let theirs;
+    try {
+      theirs = await driveRead(tok, L.id);
+    } catch (e) {
+      return;
+    }
+    if (loadedRef.current !== L || savingRef.current) return;
+    if (dirtyRef.current) return void runSave();
+    applyState(theirs);
+    const name = meta.name || L.name;
+    loadedRef.current = { ...L, name, modifiedTime: meta.modifiedTime };
+    baseDataRef.current = theirs;
+    ledgerIndexPut({ id: L.id, name }, theirs, meta.modifiedTime);
+    taskIndexPut({ id: L.id, name }, theirs, meta.modifiedTime);
+    const sum = summarizeDeal(theirs);
+    summaryCacheRef.current[L.id] = { modifiedTime: meta.modifiedTime, sum };
+    setSummaries((x) => ({ ...x, [L.id]: sum }));
+    setDriveFiles((fs) => fs.map((f) => (f.id === L.id ? { ...f, name, modifiedTime: meta.modifiedTime, lastModifyingUser: meta.lastModifyingUser || f.lastModifyingUser } : f)));
+    rebaseRef.current = true;
+    markClean();
+    const by = meta.lastModifyingUser && meta.lastModifyingUser.emailAddress;
+    if (by && by.toLowerCase() !== String(userEmailRef.current || "").toLowerCase()) {
+      const top = ((theirs.mgmt && theirs.mgmt.log) || [])[0];
+      const note = `↻ ${whoName(by, teamNamesRef.current)} updated this deal${top && top.by === by ? `: ${top.text}` : ""}`;
+      setDriveMsg(note);
+      setTimeout(() => setDriveMsg((m) => (m === note ? "" : m)), 6000);
+    }
+  };
+  const checkRemoteRef = useRef(null);
+  checkRemoteRef.current = checkRemote;
+  const syncId = loadedRef.current ? loadedRef.current.id : null;
+  useEffect(() => {
+    if (view !== "deal" || !syncId) return;
+    const ms = (typeof window !== "undefined" && window.__DB_SYNC_MS) || 30000;
+    const tick = () => checkRemoteRef.current && checkRemoteRef.current();
+    const id = setInterval(tick, ms);
+    const onBack = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
+    };
+  }, [view, syncId]);
 
   useEffect(() => {
     let draft = null;
@@ -3121,9 +3268,10 @@ function App() {
     if (draft && draft.state) {
       applyState(draft.state);
       loadedRef.current = draft.loaded || null;
+      baseDataRef.current = draft.loaded ? draft.base || null : null;
       restoreBaselineRef.current = typeof draft.baseline === "string" ? draft.baseline : undefined;
       setDriveMsg("\u21ba Restored your last session");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
     }
     markClean();
   }, []);
@@ -3137,6 +3285,7 @@ function App() {
             state: getState(),
             baseline,
             loaded: loadedRef.current,
+            base: loadedRef.current ? baseDataRef.current : null,
             ts: Date.now(),
           }),
         );
@@ -3182,6 +3331,8 @@ function App() {
       resetFields();
       applyState(data);
       loadedRef.current = { id: file.id, name: meta.name || file.name, modifiedTime: meta.modifiedTime };
+      baseDataRef.current = data;
+      rebaseRef.current = true;
       ledgerIndexPut(file, data, meta.modifiedTime);
       taskIndexPut(file, data, meta.modifiedTime);
       const st = inferStage(data);
@@ -3191,7 +3342,7 @@ function App() {
       markClean();
       setLoadOpen(false);
       setDriveMsg("✓ Loaded");
-      setTimeout(() => setDriveMsg(""), 2000);
+      clearMsgLater(2000);
     } catch (e) {
       setDriveMsg("❌ " + e.message);
     } finally {
@@ -3374,12 +3525,13 @@ function App() {
   }, [ledgerIndex]);
   const costsOpen = view === "portfolio" && normDash(pfFilter) === "costs";
   const contactsOpen = view === "portfolio" && normDash(pfFilter) === "contacts";
+  const activityOpen = view === "portfolio" && normDash(pfFilter) === "activity";
   useEffect(() => {
-    if (!(costsOpen || contactsOpen) || !accessToken || !driveFiles.length) return;
+    if (!(costsOpen || contactsOpen || activityOpen) || !accessToken || !driveFiles.length) return;
     const ids = new Set(driveFiles.map((f) => f.id));
     if (Object.keys(ledgerIndex).some((id) => !ids.has(id)))
       setLedgerIndex((ix) => Object.fromEntries(Object.entries(ix).filter(([id]) => ids.has(id)))); // deleted deals
-    const toRead = driveFiles.filter((f) => !ledgerIndex[f.id] || ledgerIndex[f.id].mt !== f.modifiedTime || !ledgerIndex[f.id].c || !ledgerIndex[f.id].k);
+    const toRead = driveFiles.filter((f) => !ledgerIndex[f.id] || ledgerIndex[f.id].mt !== f.modifiedTime || !ledgerIndex[f.id].c || !ledgerIndex[f.id].k || !ledgerIndex[f.id].g);
     if (!toRead.length) return;
     let cancelled = false;
     const queue = [...toRead];
@@ -3413,6 +3565,11 @@ function App() {
       const next = syncDealContacts(mm.contacts || [], dir);
       return next ? { ...mm, contacts: next } : mm;
     });
+    // v87: the same update on the last-saved version, so the change log doesn't count it as somebody's edit
+    // (a change in the team contacts is logged there, once)
+    const b = baseDataRef.current;
+    const bn = b && b.mgmt && syncDealContacts(b.mgmt.contacts || [], dir);
+    if (bn) baseDataRef.current = { ...b, mgmt: { ...b.mgmt, contacts: bn } };
   }, [directory, mgmt.contacts]);
   const openCostResult = async (fid, entryId, item) => {
     const f = driveFiles.find((x) => x.id === fid);
@@ -3569,6 +3726,20 @@ function App() {
         links: live ? contactLinksOf({ mgmt, actuals }) : (ix && ix.k) || [],
       };
     });
+  // v87: every project's log (the open deal live, the rest from the index) and the team's contacts log, for Activity
+  const activityRows = () => {
+    const rows = [];
+    driveFiles.forEach((f) => {
+      const live = loadedRef.current && loadedRef.current.id === f.id;
+      const ix = ledgerIndex[f.id];
+      const log = live ? mgmt.log || [] : (ix && ix.g) || [];
+      const ad = (live && address.trim()) || (ix && ix.ad) || f.name.replace(/\.json$/i, "");
+      const st = live ? stage : (summaries[f.id] && summaries[f.id].st) || (ix && ix.st);
+      log.forEach((e) => rows.push({ ...e, fid: f.id, address: ad, st }));
+    });
+    ((directory && directory.log) || []).forEach((e) => rows.push({ ...e, fid: null, address: "Team contacts" }));
+    return rows;
+  };
   const openTaskProject = async (fid, mode = "manage") => {
     if (loadedRef.current && loadedRef.current.id === fid) return goProject(mode);
     const f = driveFiles.find((x) => x.id === fid);
@@ -3751,7 +3922,7 @@ function App() {
   const uploadDealDoc = async (file, kind, extra) => {
     if (!accessToken || !settings.folderId) {
       setDriveMsg("⚠ Connect Google Drive first");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return null;
     }
     setDocUploading(true);
@@ -3760,7 +3931,7 @@ function App() {
       const doc = { id: uid(), type: "drive_file", driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size, kind: kind || "", date: todayISO(), ...(extra || {}) };
       setMgmt((mm) => ({ ...mm, docs: [...mm.docs, doc] }));
       setDriveMsg("✓ File uploaded");
-      setTimeout(() => setDriveMsg(""), 2000);
+      clearMsgLater(2000);
       return doc;
     } catch (e) {
       setDriveMsg("❌ " + e.message);
@@ -3812,7 +3983,7 @@ function App() {
     setAiModal(null);
     addLogEntry(`Invoice logged: ${entry.label}, ${fmt(entry.amount)}`);
     setDriveMsg("✓ Added to the ledger");
-    setTimeout(() => setDriveMsg(""), 2500);
+    clearMsgLater(2500);
     if (!keep || !source) return;
     const vendorTag = entry.vendor ? { who: ctWho({ company: entry.vendor }) } : {};
     let ref = null;
@@ -3848,7 +4019,7 @@ function App() {
     setAiModal(null);
     if (opts.saveDoc && source) attachSource(source, analysisId, `Scope of Work${docType ? ` (${docType})` : ""}`, contractor ? { company: contractor } : null);
     setDriveMsg("✓ Milestones created");
-    setTimeout(() => setDriveMsg(""), 2500);
+    clearMsgLater(2500);
   };
   // v81: the payment schedule from the contractor agreement → Lien waivers. Payments already paid, or with waivers
   // sent, are never replaced; the new ones come after them.
@@ -3872,7 +4043,7 @@ function App() {
     setAiModal(null);
     if (opts.saveDoc && source) attachSource(source, analysisId, `Contractor agreement${docType ? ` (${docType})` : ""}`, c);
     setDriveMsg("✓ Payments added");
-    setTimeout(() => setDriveMsg(""), 2500);
+    clearMsgLater(2500);
   };
   const applyImport = ({ analysisId, side, lines, review, price, purchaseEntry, credits, closingDate, opts, source, docType }) => {
     const date = closingDate || todayISO();
@@ -3934,7 +4105,7 @@ function App() {
     setAiModal(null);
     if (opts.saveDoc && source) attachSource(source, analysisId, `${side === "buy" ? "Purchase" : "Sale"} closing statement${docType ? ` (${docType})` : ""}`);
     setDriveMsg("✓ Statement applied");
-    setTimeout(() => setDriveMsg(""), 2500);
+    clearMsgLater(2500);
   };
   const openFromPortfolio = (f) => loadDeal(f);
   const navCounts = stageCounts(driveFiles, summaries);
@@ -4170,12 +4341,12 @@ function App() {
     if (!files.length || !entryId) return;
     if (!accessToken) {
       setDriveMsg("⚠ Connect Google Drive first");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return;
     }
     if (!settings.folderId) {
       setDriveMsg("⚠ Set folder ID first");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return;
     }
     setFileUploading(entryId);
@@ -4190,7 +4361,7 @@ function App() {
       });
       setActuals((prev) => prev.map((a) => (a.id === entryId ? { ...a, files: [...(a.files || []), ...uploaded] } : a)));
       setDriveMsg(`✓ ${uploaded.length} file(s) uploaded`);
-      setTimeout(() => setDriveMsg(""), 2500);
+      clearMsgLater(2500);
     } catch (err) {
       setDriveMsg("❌ " + err.message);
     } finally {
@@ -4230,7 +4401,7 @@ function App() {
     if (!files.length) return;
     if (!accessToken) {
       setDriveMsg("⚠ Connect Google Drive first");
-      setTimeout(() => setDriveMsg(""), 3000);
+      clearMsgLater(3000);
       return;
     }
     setDriveLoading(true);
@@ -4251,7 +4422,7 @@ function App() {
       });
       setCmaFiles((prev) => [...prev, ...uploaded]);
       setDriveMsg(`✓ CMA uploaded`);
-      setTimeout(() => setDriveMsg(""), 2000);
+      clearMsgLater(2000);
     } catch (err) {
       setDriveMsg("❌ " + err.message);
     } finally {
@@ -4649,8 +4820,8 @@ function App() {
       )}
       {driveMsg && (
         <div className="toast no-print" role="status">
-          <i style={{ background: driveMsg.startsWith("✓") ? "#6FD3A0" : driveMsg.startsWith("⚠") ? "#F4C430" : "#FF8A80" }} />
-          {driveMsg.replace(/^[✓⚠❌]\s*/, "")}
+          <i style={{ background: driveMsg.startsWith("✓") ? "#6FD3A0" : driveMsg.startsWith("⚠") ? "#F4C430" : driveMsg.startsWith("↻") ? "#7CC4FA" : "#FF8A80" }} />
+          {driveMsg.replace(/^[✓⚠❌↻]\s*/, "")}
         </div>
       )}
       <div className={"app-shell" + (railCollapsed ? " rail-collapsed" : "")}>
@@ -4750,6 +4921,21 @@ function App() {
             onOpenProject={(fid, tab) => openTaskProject(fid, tab || "overview")}
             onBack={navIndex > 0 ? goBack : () => setCtSel(null)}
             onAddToDir={addToDirectory}
+          />
+        ) : view === "portfolio" && normDash(pfFilter) === "activity" ? (
+          <ActivityScreen
+            rows={activityRows()}
+            names={teamNamesRef.current}
+            me={userEmail}
+            busy={indexBusy}
+            connected={!!accessToken && !!settings.folderId}
+            onConnect={signIn}
+            onOpenProject={(fid) => openTaskProject(fid, "overview")}
+            onOpenContacts={() => {
+              setPfFilter("contacts");
+              setCtSel(null);
+              goPortfolio();
+            }}
           />
         ) : view === "portfolio" && normDash(pfFilter) === "contacts" ? (
           <ContactsScreen

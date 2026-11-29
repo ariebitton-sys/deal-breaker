@@ -1127,6 +1127,26 @@ function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploadin
     </div>
   );
 }
+// v87: an editing session's changes, on demand
+function LogChanges({ e }) {
+  const [open, setOpen] = useState(false);
+  const ch = (e && e.changes) || [];
+  if (ch.length < 2) return null;
+  return (
+    <div className="log-ch">
+      <button className="log-ch-t" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        {open ? "Hide" : `All ${ch.length} changes`}
+      </button>
+      {open && (
+        <ul>
+          {ch.map((c, i) => (
+            <li key={i}>{c.text}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 function ActivityLog({ log, upd, addLog, userEmail }) {
   const [text, setText] = useState("");
   const [link, setLink] = useState("");
@@ -1167,7 +1187,7 @@ function ActivityLog({ log, upd, addLog, userEmail }) {
         {log.map((e) => (
           <div key={e.id} style={{ padding: "7px 0", borderBottom: `1px solid ${T.border}` }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-              <span style={{ fontSize: 10.5, fontFamily: MONO, color: T.txtMute }}>{fmtTs(e.ts)}</span>
+              <span style={{ fontSize: 10.5, fontFamily: MONO, color: T.txtMute }}>{fmtTs(e.upd || e.ts)}</span>
               {e.by && <span style={{ fontSize: 10.5, fontWeight: 700, color: T.teal }}>{nameOnly(e.by)}</span>}
               <span style={{ flex: 1 }} />
               {(!e.by || e.by === userEmail) && (
@@ -1176,9 +1196,10 @@ function ActivityLog({ log, upd, addLog, userEmail }) {
                 </button>
               )}
             </div>
-            <div style={{ fontSize: 12.5, color: e.auto ? T.txtDim : T.txt, lineHeight: 1.45, whiteSpace: "pre-wrap", fontStyle: e.auto ? "italic" : "normal" }}>
+            <div style={{ fontSize: 12.5, color: e.kind === "clash" ? T.amber : e.auto ? T.txtDim : T.txt, lineHeight: 1.45, whiteSpace: "pre-wrap", fontStyle: e.auto ? "italic" : "normal" }}>
               {e.text}
             </div>
+            <LogChanges e={e} />
             {e.link && (
               <a href={e.link} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11.5, color: T.teal }}>
                 {e.link.replace(/^https?:\/\//, "").slice(0, 48)}

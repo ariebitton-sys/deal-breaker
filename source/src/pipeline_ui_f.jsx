@@ -76,6 +76,7 @@ const DASH_META = {
   costs: { title: "Expense search", sub: "Every ledger line across the projects", stages: [] },
   tasks: { title: "Tasks", sub: "Open tasks across the projects", stages: [] },
   contacts: { title: "Contacts", sub: "The team's contacts", stages: [] },
+  activity: { title: "Activity", sub: "Everything the team did, newest first", stages: [] },
 };
 // What an empty dashboard says: where its deals come from.
 const DASH_EMPTY = {
@@ -150,6 +151,10 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSetti
           <Icon name="users" size={17} />
           <span className="sb-label">Contacts</span>
           <em>{counts.contacts || 0}</em>
+        </button>
+        <button onClick={() => onFilter("activity")} className={"sb-item" + (view === "portfolio" && filter === "activity" ? " on" : "")} title={collapsed ? "Activity" : "Everything the team did, newest first"} aria-current={view === "portfolio" && filter === "activity" ? "page" : undefined}>
+          <Icon name="pulse" size={17} />
+          <span className="sb-label">Activity</span>
         </button>
         <button onClick={() => onFilter("costs")} className={"sb-item" + (view === "portfolio" && filter === "costs" ? " on" : "")} title={collapsed ? "Expense search" : "Search expenses across every project"} aria-current={view === "portfolio" && filter === "costs" ? "page" : undefined}>
           <Icon name="search" size={17} />
