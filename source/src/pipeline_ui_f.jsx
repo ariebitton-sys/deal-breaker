@@ -1266,7 +1266,7 @@ function NextUp({ stage, mgmt, setMgmt, address, by, addLog, onGo, onUploadDoc, 
     </section>
   );
 }
-function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, sqft, yearBuilt, arv, purchase, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, userEmail, addLog, onUploadDoc, openAttachment, connected, uw, setActuals, position, directory, onDirAdd, onOpenDirectory }) {
+function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, sqft, yearBuilt, arv, purchase, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, userEmail, addLog, onUploadDoc, openAttachment, connected, uw, setActuals, position, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const today = todayISO();
   const [posOpen, setPosOpen] = useState(false);
   const pos = positionToday({ actuals, mgmt, uw: uw || {}, m, stage, today });
@@ -1681,7 +1681,7 @@ function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, 
             </div>
             {cx.map(dateRow)}
           </OvCard>
-          <ContactsPanel contacts={mgmt.contacts || []} upd={upd} directory={directory} onDirAdd={onDirAdd} onOpenDirectory={onOpenDirectory} />
+          <ContactsPanel contacts={mgmt.contacts || []} upd={upd} directory={directory} onDirAdd={onDirAdd} onOpenDirectory={onOpenDirectory} onOpenContact={onOpenContact} />
           <OvCard icon="pulse" title="Recent activity" onOpen={() => onGo("manage")} openLabel="Activity log">
             {log.length === 0 && <div className="dcard-empty">Stage changes and updates show up here.</div>}
             {log.map((l) => (

@@ -1431,7 +1431,20 @@ function ExpensesDocs(p) {
               empty="Drop a closing statement or SOW above. Claude reads it and you approve each line before anything changes. Every analysis is kept here and reopens for free."
             />
           </div>
-          <DocsPanel docs={mgmt.docs} upd={p.upd} onUploadDoc={p.onUploadDoc} openAttachment={p.openAttachment} connected={p.connected} uploading={p.docUploading} stage={stage} plain />
+          <DocsPanel
+            docs={mgmt.docs}
+            upd={p.upd}
+            onUploadDoc={p.onUploadDoc}
+            openAttachment={p.openAttachment}
+            connected={p.connected}
+            uploading={p.docUploading}
+            stage={stage}
+            plain
+            contacts={mgmt.contacts || []}
+            parties={(mgmt.liens && mgmt.liens.parties) || []}
+            directory={p.directory}
+            onOpenContact={p.onOpenContact}
+          />
         </section>
       </div>
       <BudgetRail
@@ -1542,7 +1555,7 @@ function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, 
   const label = [f.vendor.trim(), f.label.trim()].filter(Boolean).join(": ");
   const apply = () =>
     onApply({
-      entry: { date: f.date || todayISO(), cat: f.cat, label: label || "Invoice", amount: Math.round((parseFloat(f.amount) || 0) * 100) / 100, bl: f.cat === "Rehab / Construction" && f.bl ? f.bl : undefined },
+      entry: { date: f.date || todayISO(), cat: f.cat, label: label || "Invoice", amount: Math.round((parseFloat(f.amount) || 0) * 100) / 100, bl: f.cat === "Rehab / Construction" && f.bl ? f.bl : undefined, vendor: f.vendor.trim() || undefined },
       source,
       keep: !!source && f.keep,
     });

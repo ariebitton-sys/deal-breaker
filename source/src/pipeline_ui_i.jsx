@@ -34,6 +34,8 @@ const ledgerIndexEntry = (d, mt, fallbackName) => ({
   ]),
   // v78: the people on the deal, for Contacts
   c: ((d.mgmt && d.mgmt.contacts) || []).filter((x) => x && (x.name || x.company)).map((x) => [x.role || "", x.name || "", x.company || "", x.phone || "", x.email || "", x.dirId || ""]),
+  // v83: what in the deal is with whom (lien waivers, payments, agreements, documents, invoices), for the contact screen
+  k: contactLinksOf(d),
 });
 const COST_STAGES = [
   ["all", "All stages"],

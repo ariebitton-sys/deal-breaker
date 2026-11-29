@@ -79,6 +79,8 @@ function lwStartFrom(mg, C) {
     parties: gcContact ? [{ id: uid(), role: "contractor", company: gcContact.company || gcContact.name || "", name: gcContact.company ? gcContact.name || "" : "", email: gcContact.email || "", phone: gcContact.phone || "", trade: "" }] : [],
   };
 }
+// v83: a lien party as a contact (to open their contact screen)
+const lwContactOf = (p) => ({ role: p.role === "contractor" ? "Contractor" : p.role === "supplier" ? "Supplier" : "Subcontractor", name: p.name || "", company: p.company || "", email: p.email || "", phone: p.phone || "" });
 // a payment that can't be replaced: paid, or with waivers sent or signed for it
 const lwLocked = (L, p) => !!p.paidOn || (L.waivers || []).some((w) => (w.payment === p.id || w.about === p.id) && w.status !== "void");
 function lwResolve(L, mg, t) {
@@ -457,7 +459,7 @@ function lwTasks(mg, st, t) {
 }
 
 // ---------- the tab ----------
-function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals, onReadContract }) {
+function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals, onReadContract, onOpenContact }) {
   const t0 = todayISO();
   const C = cfg || {};
   const esign = !!(C.url && C.key);
@@ -756,7 +758,15 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
       <div key={r.key} className={"lw-w" + (r.ok ? " ok" : "") + (busy === r.key ? " busy" : "")} data-key={r.key}>
         <span className={"lw-kind k-" + r.kind}>{LW_KINDS[r.kind].short}</span>
         <span className="lw-w-who">
-          <b>{lwName(p)}</b>
+          <b>
+            {onOpenContact ? (
+              <button className="ct-name" onClick={() => onOpenContact(lwContactOf(p))} title={`Open ${lwName(p)}`}>
+                {lwName(p)}
+              </button>
+            ) : (
+              lwName(p)
+            )}
+          </b>
           <em>
             {what}
             {!LW_KINDS[r.kind].final && r.through ? ` · through ${fmtDateShort(r.through)}` : ""}
@@ -909,6 +919,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
               <span>Email</span>
               <span>Trade</span>
               <span />
+              <span />
             </div>
             {parties.map((p) => (
               <div key={p.id} className="lw-pr" data-party={p.id}>
@@ -923,6 +934,13 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
                 <FinText className="lw-in" value={p.name || ""} onCommit={(v) => setParty(p.id, { name: v.trim() })} placeholder="Name" aria-label="Contact name" />
                 <FinText className="lw-in" value={p.email || ""} onCommit={(v) => setParty(p.id, { email: v.trim() })} placeholder="Email" aria-label="Email" />
                 <FinText className="lw-in" value={p.trade || ""} onCommit={(v) => setParty(p.id, { trade: v.trim() })} placeholder="e.g. Electrical" aria-label="Trade" />
+                {onOpenContact && (p.company || p.name) ? (
+                  <button className="lw-x lw-ct" title={`Open ${lwName(p)}: documents, waivers and payments on every project`} onClick={() => onOpenContact(lwContactOf(p))} aria-label={`Open ${lwName(p)}`}>
+                    <Icon name="users" size={14} />
+                  </button>
+                ) : (
+                  <span />
+                )}
                 <button className="lw-x" title={used(p.id) ? "Has payments or waivers: can't be removed" : "Remove"} disabled={used(p.id)} onClick={() => delParty(p.id)} aria-label="Remove party">
                   <Icon name="x" size={14} />
                 </button>

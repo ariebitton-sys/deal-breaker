@@ -3365,6 +3365,8 @@ function App() {
   const [indexBusy, setIndexBusy] = useState(null); // { done, total } while reading
   const [costQuery, setCostQuery] = useState("");
   const [ledgerFocus, setLedgerFocus] = useState(null); // { id, n }: open this expense on Expenses & Documents
+  // v83: the contact whose screen is open under Contacts (ctKeyOf), part of the browser history
+  const [ctSel, setCtSel] = useState(null);
   const ledgerIndexPut = (f, d, mt) => setLedgerIndex((ix) => ({ ...ix, [f.id]: ledgerIndexEntry(d, mt || f.modifiedTime, f.name) }));
   useEffect(() => {
     const t = setTimeout(() => writeLedgerIndex(ledgerIndex), 600);
@@ -3377,7 +3379,7 @@ function App() {
     const ids = new Set(driveFiles.map((f) => f.id));
     if (Object.keys(ledgerIndex).some((id) => !ids.has(id)))
       setLedgerIndex((ix) => Object.fromEntries(Object.entries(ix).filter(([id]) => ids.has(id)))); // deleted deals
-    const toRead = driveFiles.filter((f) => !ledgerIndex[f.id] || ledgerIndex[f.id].mt !== f.modifiedTime || !ledgerIndex[f.id].c);
+    const toRead = driveFiles.filter((f) => !ledgerIndex[f.id] || ledgerIndex[f.id].mt !== f.modifiedTime || !ledgerIndex[f.id].c || !ledgerIndex[f.id].k);
     if (!toRead.length) return;
     let cancelled = false;
     const queue = [...toRead];
@@ -3546,6 +3548,27 @@ function App() {
       scroll();
     }
   };
+  // v83: someone's contact screen, from any name in the app
+  const openContact = (c) => {
+    if (!c) return;
+    setCtSel(ctKeyOf(c, (directoryRef.current && directoryRef.current.contacts) || []));
+    setPfFilter("contacts");
+    goPortfolio();
+  };
+  // every project for Contacts: the people on it and what in it is with whom (the open deal live, the rest from the index)
+  const contactProjects = () =>
+    driveFiles.map((f) => {
+      const live = loadedRef.current && loadedRef.current.id === f.id;
+      const ix = ledgerIndex[f.id];
+      const cs = live ? mgmt.contacts || [] : ix && ix.c ? ix.c.map(([role, name, company, phone, email, dirId]) => ({ role, name, company, phone, email, dirId })) : [];
+      return {
+        fid: f.id,
+        address: (live && address.trim()) || (ix && ix.ad) || f.name.replace(/\.json$/i, ""),
+        st: live ? stage : (summaries[f.id] && summaries[f.id].st) || (ix && ix.st),
+        contacts: cs,
+        links: live ? contactLinksOf({ mgmt, actuals }) : (ix && ix.k) || [],
+      };
+    });
   const openTaskProject = async (fid, mode = "manage") => {
     if (loadedRef.current && loadedRef.current.id === fid) return goProject(mode);
     const f = driveFiles.find((x) => x.id === fid);
@@ -3725,7 +3748,7 @@ function App() {
     if (kind === "rehab" && f.readStmt) setImportSide("buy", "ledger");
     if (kind === "sold" && f.readStmt) setImportSide("sell", "ledger");
   };
-  const uploadDealDoc = async (file, kind) => {
+  const uploadDealDoc = async (file, kind, extra) => {
     if (!accessToken || !settings.folderId) {
       setDriveMsg("⚠ Connect Google Drive first");
       setTimeout(() => setDriveMsg(""), 3000);
@@ -3734,7 +3757,7 @@ function App() {
     setDocUploading(true);
     try {
       const r = await withAuthRetry((tok) => driveUploadFile(tok, settings.folderId, file));
-      const doc = { id: uid(), type: "drive_file", driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size, kind: kind || "", date: todayISO() };
+      const doc = { id: uid(), type: "drive_file", driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size, kind: kind || "", date: todayISO(), ...(extra || {}) };
       setMgmt((mm) => ({ ...mm, docs: [...mm.docs, doc] }));
       setDriveMsg("✓ File uploaded");
       setTimeout(() => setDriveMsg(""), 2000);
@@ -3760,18 +3783,20 @@ function App() {
   };
   const openAnalysis = (a) => setAiModal({ kind: a.kind, side: a.side, existing: a });
   // Keep the analysed document with the deal: upload a local file, or list a Drive file under Documents.
-  const attachSource = async (source, analysisId, kindLabel) => {
+  // v83: who: the contact the document is with (the contractor of an agreement or a bid), so it shows on their screen
+  const attachSource = async (source, analysisId, kindLabel, who) => {
     if (!source) return;
+    const tag = who && (who.name || who.company || who.email) ? { who: ctWho(who) } : {};
     if (source.kind === "drive") {
       const f = source.file;
       setMgmt((mm) =>
         mm.docs.some((d) => d.driveFileId === f.id)
-          ? mm
-          : { ...mm, docs: [...mm.docs, { id: uid(), type: "drive_file", driveFileId: f.id, name: f.name, mimeType: f.mimeType, size: f.size, kind: kindLabel, date: todayISO() }] },
+          ? { ...mm, docs: mm.docs.map((d) => (d.driveFileId === f.id && !d.who && tag.who ? { ...d, ...tag } : d)) }
+          : { ...mm, docs: [...mm.docs, { id: uid(), type: "drive_file", driveFileId: f.id, name: f.name, mimeType: f.mimeType, size: f.size, kind: kindLabel, date: todayISO(), ...tag }] },
       );
       updateAnalysis(analysisId, { driveFileId: f.id });
     } else {
-      const doc = await uploadDealDoc(source.file, kindLabel);
+      const doc = await uploadDealDoc(source.file, kindLabel, tag);
       if (doc) updateAnalysis(analysisId, { driveFileId: doc.driveFileId });
     }
   };
@@ -3789,13 +3814,14 @@ function App() {
     setDriveMsg("✓ Added to the ledger");
     setTimeout(() => setDriveMsg(""), 2500);
     if (!keep || !source) return;
+    const vendorTag = entry.vendor ? { who: ctWho({ company: entry.vendor }) } : {};
     let ref = null;
     if (source.kind === "drive") {
       const f = source.file;
       ref = { type: "drive_file", driveFileId: f.id, name: f.name, mimeType: f.mimeType, size: f.size };
-      setMgmt((mm) => (mm.docs.some((d) => d.driveFileId === f.id) ? mm : { ...mm, docs: [...mm.docs, { id: uid(), ...ref, kind: "Invoice", date: todayISO() }] }));
+      setMgmt((mm) => (mm.docs.some((d) => d.driveFileId === f.id) ? mm : { ...mm, docs: [...mm.docs, { id: uid(), ...ref, kind: "Invoice", date: todayISO(), ...vendorTag }] }));
     } else {
-      const doc = await uploadDealDoc(source.file, "Invoice");
+      const doc = await uploadDealDoc(source.file, "Invoice", vendorTag);
       if (doc) ref = { type: "drive_file", driveFileId: doc.driveFileId, name: doc.name, mimeType: doc.mimeType, size: doc.size };
     }
     if (ref) setActuals((p) => p.map((a) => (a.id === id ? { ...a, files: [...(a.files || []), ref] } : a)));
@@ -3820,7 +3846,7 @@ function App() {
     );
     updateAnalysis(analysisId, { review, appliedAt: new Date().toISOString(), appliedBy: userEmail || "" });
     setAiModal(null);
-    if (opts.saveDoc && source) attachSource(source, analysisId, `Scope of Work${docType ? ` (${docType})` : ""}`);
+    if (opts.saveDoc && source) attachSource(source, analysisId, `Scope of Work${docType ? ` (${docType})` : ""}`, contractor ? { company: contractor } : null);
     setDriveMsg("✓ Milestones created");
     setTimeout(() => setDriveMsg(""), 2500);
   };
@@ -3844,7 +3870,7 @@ function App() {
     addLogEntry(`Added ${payments.length} payment${payments.length === 1 ? "" : "s"} from the contractor agreement${c.company ? ` (${c.company})` : ""}${total > 0 ? ` — ${fmt(total)}` : ""}`);
     updateAnalysis(analysisId, { review, appliedAt: new Date().toISOString(), appliedBy: userEmail || "" });
     setAiModal(null);
-    if (opts.saveDoc && source) attachSource(source, analysisId, `Contractor agreement${docType ? ` (${docType})` : ""}`);
+    if (opts.saveDoc && source) attachSource(source, analysisId, `Contractor agreement${docType ? ` (${docType})` : ""}`, c);
     setDriveMsg("✓ Payments added");
     setTimeout(() => setDriveMsg(""), 2500);
   };
@@ -3946,7 +3972,7 @@ function App() {
   // ---- Back / Forward: each screen (dashboard, deal + tab) is a browser history entry ----
   // The URL doesn't change; the screen lives in history.state, with the scroll position.
   const loadedId = loadedRef.current ? loadedRef.current.id : null;
-  const screen = view === "deal" ? { v: "deal", f: loadedId, m: mode } : { v: "portfolio", d: normDash(pfFilter) };
+  const screen = view === "deal" ? { v: "deal", f: loadedId, m: mode } : { v: "portfolio", d: normDash(pfFilter), ...(normDash(pfFilter) === "contacts" && ctSel ? { c: ctSel } : {}) };
   const screenKey = JSON.stringify(screen);
   const navRef = useRef({ ready: false, target: null, timer: null });
   const [navIndex, setNavIndex] = useState(0);
@@ -4015,6 +4041,7 @@ function App() {
       setLoadOpen(false);
       setView("portfolio");
       setPfFilter(s.d);
+      setCtSel(s.c || null);
       restoreScroll();
       return;
     }
@@ -4633,6 +4660,7 @@ function App() {
           filter={normDash(pfFilter)}
           onFilter={(k) => {
             setPfFilter(k);
+            setCtSel(null);
             goPortfolio();
           }}
           counts={{ ...navCounts, tasks: allTasks.length, contacts: ((directory && directory.contacts) || []).length }}
@@ -4654,7 +4682,18 @@ function App() {
         <main className="app-main">
           <TopBar
             crumbs={
-              view === "portfolio"
+              view === "portfolio" && normDash(pfFilter) === "contacts" && ctSel
+                ? [
+                    { label: "Dashboards" },
+                    { label: "Contacts", onClick: () => setCtSel(null) },
+                    {
+                      label: (() => {
+                        const r = ctFromKey(ctSel, (directory && directory.contacts) || []);
+                        return r && r.c ? ctLabel(r.c) : "Contact";
+                      })(),
+                    },
+                  ]
+                : view === "portfolio"
                 ? [{ label: "Dashboards" }, { label: DASH_META[normDash(pfFilter)].title }]
                 : [
                     {
@@ -4692,15 +4731,30 @@ function App() {
             onOpenLiens={(t) => openTaskProject(t.fid, "liens")}
             focus={taskFocus}
           />
+        ) : view === "portfolio" && normDash(pfFilter) === "contacts" && ctSel ? (
+          <ContactPage
+            key={ctSel}
+            ctKey={ctSel}
+            directory={directory}
+            projects={contactProjects()}
+            busy={indexBusy}
+            connected={!!accessToken && !!settings.folderId}
+            onSave={saveDirectory}
+            onUpload={(file) =>
+              withAuthRetry(async (tok) => {
+                const r = await driveUploadFile(tok, settings.folderId, file);
+                return { driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size };
+              })
+            }
+            driveApi={driveApi}
+            onOpenProject={(fid, tab) => openTaskProject(fid, tab || "overview")}
+            onBack={navIndex > 0 ? goBack : () => setCtSel(null)}
+            onAddToDir={addToDirectory}
+          />
         ) : view === "portfolio" && normDash(pfFilter) === "contacts" ? (
           <ContactsScreen
             directory={directory}
-            projects={driveFiles.map((f) => {
-              const live = loadedRef.current && loadedRef.current.id === f.id;
-              const ix = ledgerIndex[f.id];
-              const cs = live ? mgmt.contacts || [] : ix && ix.c ? ix.c.map(([role, name, company, phone, email, dirId]) => ({ role, name, company, phone, email, dirId })) : [];
-              return { fid: f.id, address: (live && address.trim()) || (ix && ix.ad) || f.name.replace(/\.json$/i, ""), st: live ? stage : (summaries[f.id] && summaries[f.id].st) || (ix && ix.st), contacts: cs };
-            })}
+            projects={contactProjects()}
             busy={indexBusy}
             connected={!!accessToken && !!settings.folderId}
             onSave={saveDirectory}
@@ -4709,6 +4763,7 @@ function App() {
               const f = driveFiles.find((x) => x.id === fid);
               if (f) openFromPortfolio(f);
             }}
+            onOpenContact={openContact}
           />
         ) : view === "portfolio" && normDash(pfFilter) === "costs" ? (
           <CostSearch
@@ -4810,8 +4865,10 @@ function App() {
             onDirAdd={accessToken && settings.folderId ? addToDirectory : null}
             onOpenDirectory={() => {
               setPfFilter("contacts");
+              setCtSel(null);
               goPortfolio();
             }}
+            onOpenContact={openContact}
           />
         ) : mode === "underwrite" ? (
           <React.Fragment>
@@ -5460,6 +5517,7 @@ function App() {
             actuals={actuals}
             setActuals={setActuals}
             onReadContract={() => setAiModal({ kind: "contract" })}
+            onOpenContact={openContact}
           />
         ) : mode === "schedule" && GT_STAGES.includes(stage) ? (
           <GanttTab key={(loadedRef.current && loadedRef.current.id) || "new"} mgmt={mgmt} setMgmt={setMgmt} addLog={addLogEntry} userEmail={userEmail} address={address} stage={stage} />
@@ -5514,6 +5572,8 @@ function App() {
             onImportSow={(source) => setAiModal({ kind: "sow", origin: "ledger", source: source || null })}
             onReadInvoice={(source) => setAiModal({ kind: "invoice", source: source || null })}
             onReadContract={(source) => setAiModal({ kind: "contract", source: source || null })}
+            directory={directory}
+            onOpenContact={openContact}
             onOpenAnalysis={openAnalysis}
             onDeleteAnalysis={deleteAnalysis}
             onUploadDoc={(f) => uploadDealDoc(f, "")}

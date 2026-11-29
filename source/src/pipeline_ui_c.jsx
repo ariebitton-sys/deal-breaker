@@ -889,7 +889,7 @@ function KeyDates({ mgmt, analysisDate }) {
     </Panel>
   );
 }
-function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory }) {
+function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const blank = { role: CONTACT_ROLES[0], name: "", company: "", phone: "", email: "" };
   const [d, setD] = useState(blank);
   const [adding, setAdding] = useState(false);
@@ -928,8 +928,17 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory }) 
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 500, color: T.txtMute }}>{c.role}</div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>
-              {c.name}
-              {c.company && <span style={{ fontWeight: 400, color: T.txtDim }}>, {c.company}</span>}
+              {onOpenContact ? (
+                <button className="ct-name" onClick={() => onOpenContact(c)} title={`Open ${ctLabel(c)}: documents, lien waivers, everything on the projects`}>
+                  {c.name || c.company}
+                  {c.name && c.company && <span style={{ fontWeight: 400, color: T.txtDim }}>, {c.company}</span>}
+                </button>
+              ) : (
+                <React.Fragment>
+                  {c.name}
+                  {c.company && <span style={{ fontWeight: 400, color: T.txtDim }}>, {c.company}</span>}
+                </React.Fragment>
+              )}
             </div>
             <div style={{ fontSize: 11.5, display: "flex", gap: 10, flexWrap: "wrap" }}>
               {c.phone && (
@@ -997,8 +1006,33 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory }) 
   );
 }
 // Files and links kept with the deal (Drive uploads or URLs). Lives under Expenses & Documents.
-function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploading }) {
+function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact }) {
   const fileRef = useRef(null);
+  // v83: who each document is with — the deal's contacts and lien parties first, then the team's contacts
+  const people = [];
+  const addP = (key, c, grp) => {
+    if (!c || !(c.name || c.company) || people.some((x) => ctMatch(x.c, c))) return;
+    people.push({ key, c, grp });
+  };
+  (contacts || []).forEach((c) => addP("c:" + c.id, c, "On this deal"));
+  (parties || []).forEach((p) => addP("l:" + p.id, lwContactOf(p), "On this deal"));
+  ((directory && directory.contacts) || []).forEach((c) => addP("d:" + c.id, { ...c, dirId: c.id }, "Team contacts"));
+  const whoKey = (f) => {
+    if (!f.who) return "";
+    const p = people.find((x) => ctIs(f.who, x.c.dirId ? { ...x.c, id: x.c.dirId } : x.c));
+    return p ? p.key : "who";
+  };
+  const tag = (f, key) => {
+    const p = people.find((x) => x.key === key);
+    upd(
+      "docs",
+      docs.map((d) => {
+        if (d.id !== f.id) return d;
+        const { who, ...rest } = d;
+        return p ? { ...rest, who: ctWho(p.c) } : rest;
+      }),
+    );
+  };
   const [link, setLink] = useState({ name: "", url: "" });
   const [adding, setAdding] = useState(false);
   const addLink = () => {
@@ -1021,6 +1055,32 @@ function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploadin
             <b>{f.name}</b>
             {(f.kind || f.date) && <span>{[f.kind, f.date ? fmtDate(f.date) : ""].filter(Boolean).join(" · ")}</span>}
           </div>
+          {(people.length > 0 || f.who) && (
+            <span className="doc-who">
+              <select value={whoKey(f)} onChange={(e) => tag(f, e.target.value)} aria-label={`Contact for ${f.name}`} title="Who this document is with: it shows on their contact screen">
+                <option value="">No contact</option>
+                {f.who && whoKey(f) === "who" && <option value="who">{ctLabel(f.who)}</option>}
+                {["On this deal", "Team contacts"].map((g) =>
+                  people.some((x) => x.grp === g) ? (
+                    <optgroup key={g} label={g}>
+                      {people
+                        .filter((x) => x.grp === g)
+                        .map((x) => (
+                          <option key={x.key} value={x.key}>
+                            {x.c.name && x.c.company ? `${x.c.name}, ${x.c.company}` : ctLabel(x.c)}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ) : null,
+                )}
+              </select>
+              {f.who && onOpenContact && (
+                <button className="doc-who-open" onClick={() => onOpenContact({ ...f.who, role: "Other" })} title={`Open ${ctLabel(f.who)}`} aria-label={`Open ${ctLabel(f.who)}`}>
+                  <Icon name="users" size={13} />
+                </button>
+              )}
+            </span>
+          )}
           <button onClick={() => openAttachment(f)} style={smallBtn("#FFFFFF", T.blue)}>
             Open
           </button>

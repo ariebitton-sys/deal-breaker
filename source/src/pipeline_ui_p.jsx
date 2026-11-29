@@ -47,6 +47,114 @@ const ctMatch = (a, b) => {
   return false;
 };
 const ctLabel = (c) => c.name || c.company || c.email || c.phone || "Unnamed";
+
+// ---------- v83: what in a deal belongs to a contact ----------
+// Each link names who it's with (who: { name, company, email, phone, dirId }), matched to a contact the same way as
+// everywhere else (the directory id, or ctMatch). A who known only by its company (an invoice's vendor, a bid's
+// contractor) also matches that company with "LLC", "Inc." and punctuation left out.
+const ctWho = (x) => ({ name: (x && x.name) || "", company: (x && x.company) || "", email: (x && x.email) || "", phone: (x && x.phone) || "", dirId: (x && x.dirId) || "" });
+const ctCo = (s) =>
+  ctNorm(s)
+    .replace(/[.,&'’]/g, " ")
+    .replace(/\b(llc|l l c|inc|incorporated|co|corp|corporation|ltd|company)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+const ctIs = (who, c) => {
+  if (!who || !c) return false;
+  if (who.dirId && c.id && who.dirId === c.id) return true;
+  if (ctMatch(who, c)) return true;
+  if (who.company && !who.name && !who.email && !who.phone) {
+    const k = ctCo(who.company);
+    return !!k && (k === ctCo(c.company) || (!c.company && k === ctCo(c.name)));
+  }
+  return false;
+};
+// everything in one deal that's with someone: lien waivers and payments, agreements and bids read with AI,
+// documents tagged with a contact, invoices with a vendor. d: the deal file ({ mgmt, actuals }).
+function contactLinksOf(d) {
+  const mg = (d && d.mgmt) || {};
+  const out = [];
+  const day = (s) => String(s || "").slice(0, 10);
+  const L = mg.liens;
+  if (L) {
+    const party = {};
+    (L.parties || []).forEach((p) => (party[p.id] = p));
+    const pays = L.payments || [];
+    const payNo = {};
+    pays.forEach((p, i) => (payNo[p.id] = i + 1));
+    (L.waivers || []).forEach((w) => {
+      const p = party[w.party];
+      if (!p || w.status === "void") return;
+      out.push({ t: "waiver", who: ctWho(p), kind: w.kind || "", amount: num(w.amount), status: w.status || "", date: day(w.signedAt || w.sentAt), file: (w.file && w.file.driveFileId) || "", pay: payNo[w.payment] || payNo[w.about] || 0 });
+    });
+    const gc = (L.parties || []).find((p) => p.role === "contractor");
+    if (gc)
+      pays.forEach((p, i) => num(p.amount) > 0 && out.push({ t: "payment", who: ctWho(gc), n: i + 1, amount: num(p.amount), paidOn: p.paidOn || "", planned: p.planned || "", note: p.note || "", final: !!p.final }));
+    pays.forEach((p, i) =>
+      (p.subs || []).forEach((s) => {
+        const sp = party[s.party];
+        if (sp && num(s.amount) > 0) out.push({ t: "sub", who: ctWho(sp), n: i + 1, amount: num(s.amount), paidOn: p.paidOn || "" });
+      }),
+    );
+  }
+  (mg.analyses || []).forEach((a) => {
+    const r = a.result || {};
+    if (a.kind === "contract" && (r.contractor || r.email))
+      out.push({ t: "agreement", who: ctWho({ name: r.contact_name, company: r.contractor, email: r.email, phone: r.phone }), name: a.fileName || "", file: a.driveFileId || "", date: day(a.date), total: num(r.contract_total), n: (r.payments || []).length });
+    if (a.kind === "sow" && r.contractor) out.push({ t: "bid", who: ctWho({ company: r.contractor }), name: a.fileName || "", file: a.driveFileId || "", date: day(a.date), total: num(r.total), n: (r.milestones || []).length });
+  });
+  (mg.docs || []).forEach((x) => {
+    if (x && x.who && (x.who.name || x.who.company || x.who.email)) out.push({ t: "doc", who: ctWho(x.who), name: x.name || "", kind: x.kind || "", file: x.driveFileId || "", url: x.type === "link" ? x.url || "" : "", date: x.date || "" });
+  });
+  ((d && d.actuals) || []).forEach(
+    (a) => a && a.vendor && out.push({ t: "invoice", who: ctWho({ company: a.vendor }), label: a.label || "", amount: num(a.amount), date: a.date || "", cat: a.cat || "", file: ((a.files || []).find((x) => x && x.driveFileId) || {}).driveFileId || "" }),
+  );
+  return out;
+}
+// A contact's own documents (insurance certificate, W-9, …), kept on the team's contacts
+const CT_DOC_KINDS = ["Insurance certificate", "W-9", "License", "Agreement", "Bid / quote", "Other"];
+const CT_EXPIRING = ["Insurance certificate", "License"];
+// how a document with an expiry date stands today: null, or { bad, soon, days, text }
+const ctExpiry = (doc, t) => {
+  if (!doc || !doc.expires) return null;
+  const days = daysBetween(t || todayISO(), doc.expires);
+  if (days == null) return null;
+  if (days < 0) return { bad: true, days, text: `Expired ${fmtDateShort(doc.expires)}` };
+  if (days <= 30) return { soon: true, days, text: days === 0 ? "Expires today" : `Expires in ${days} day${days === 1 ? "" : "s"}` };
+  return { days, text: `Valid until ${fmtDateShort(doc.expires)}` };
+};
+// the worst expiry among a contact's documents, for the list: { bad | soon, text } or null
+const ctExpiryAlert = (c, t) => {
+  let worst = null;
+  ((c && c.docs) || []).forEach((d) => {
+    const x = ctExpiry(d, t);
+    if (!x || !(x.bad || x.soon)) return;
+    if (!worst || x.days < worst.days) worst = { ...x, kind: d.kind };
+  });
+  return worst ? { ...worst, text: `${worst.kind || "Document"}: ${worst.bad ? "expired" : worst.days === 0 ? "expires today" : `expires in ${worst.days} day${worst.days === 1 ? "" : "s"}`}` } : null;
+};
+// the key a contact screen is opened with (and kept in the browser history): a team contact by id; anyone else by
+// their details, so the screen can be rebuilt from the key alone
+const ctKeyOf = (c, dir) => {
+  const d = c && ((c.dirId && (dir || []).find((x) => x.id === c.dirId)) || (c.id && (dir || []).find((x) => x.id === c.id)) || (dir || []).find((x) => ctMatch(x, c)) || (dir || []).find((x) => ctIs(ctWho(c), x)));
+  if (d) return "d:" + d.id;
+  return "p:" + JSON.stringify([c.role || "", c.name || "", c.company || "", c.email || "", c.phone || ""]);
+};
+const ctFromKey = (key, dir) => {
+  if (!key) return null;
+  if (key.startsWith("d:")) {
+    const c = (dir || []).find((x) => x.id === key.slice(2));
+    return c ? { c, inDir: true } : { gone: true };
+  }
+  try {
+    const [role, name, company, email, phone] = JSON.parse(key.slice(2));
+    const c = { role: role || "Other", name, company, email, phone };
+    const d = (dir || []).find((x) => ctMatch(x, c)) || (dir || []).find((x) => ctIs(ctWho(c), x)); // added to the team's contacts since
+    return d ? { c: d, inDir: true } : { c, inDir: false };
+  } catch (e) {
+    return null;
+  }
+};
 const ctInitials = (c) =>
   (ctLabel(c)
     .replace(/[^A-Za-z0-9 ]/g, " ")
@@ -77,6 +185,8 @@ function syncDealContacts(list, dir) {
 // The role's color, as in the rest of the app
 const CT_TONE = {
   Contractor: "amber",
+  Subcontractor: "amber",
+  Supplier: "orange",
   "Title company": "blue",
   Lender: "orange",
   "Seller's agent": "violet",
@@ -153,7 +263,7 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
 }
 
 // The Contacts screen. `projects`: [{ fid, address, st, contacts }] from the cross-project index (the open deal live).
-function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenProject, onConnect }) {
+function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenProject, onConnect, onOpenContact }) {
   const [q, setQ] = useState("");
   const [role, setRole] = useState("all");
   const [form, setForm] = useState(null); // null | "new" | contact id
@@ -293,9 +403,25 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                 <div key={c.id} className="ct-row" data-contact={c.id}>
                   <span className={"ct-av t-" + ctTone(c.role)}>{ctInitials(c)}</span>
                   <div className="ct-who">
-                    <b>{c.name || c.company}</b>
+                    <b>
+                      {onOpenContact ? (
+                        <button className="ct-name" onClick={() => onOpenContact(c)} title={`Open ${ctLabel(c)}`}>
+                          {c.name || c.company}
+                        </button>
+                      ) : (
+                        c.name || c.company
+                      )}
+                    </b>
                     {c.name && c.company && <span>{c.company}</span>}
                     {c.notes && <em>{c.notes}</em>}
+                    {(() => {
+                      const a = ctExpiryAlert(c);
+                      return a ? (
+                        <span className={"ct-exp " + (a.bad ? "bad" : "soon")}>
+                          <Icon name="alert" size={12} /> {a.text}
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                   <span className={"ct-role t-" + ctTone(c.role)}>{c.role || "Other"}</span>
                   <div className="ct-reach">
@@ -344,7 +470,15 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
               <div key={i} className="ct-row orphan">
                 <span className={"ct-av t-" + ctTone(o.c.role)}>{ctInitials(o.c)}</span>
                 <div className="ct-who">
-                  <b>{o.c.name || o.c.company}</b>
+                  <b>
+                    {onOpenContact ? (
+                      <button className="ct-name" onClick={() => onOpenContact(o.c)} title={`Open ${ctLabel(o.c)}`}>
+                        {o.c.name || o.c.company}
+                      </button>
+                    ) : (
+                      o.c.name || o.c.company
+                    )}
+                  </b>
                   {o.c.name && o.c.company && <span>{o.c.company}</span>}
                 </div>
                 <span className={"ct-role t-" + ctTone(o.c.role)}>{o.c.role}</span>
@@ -363,6 +497,418 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+// ---------- v83: one contact's screen — their details and documents, and everything they're on across the projects ----------
+// ctKey: from ctKeyOf. projects: [{ fid, address, st, contacts, links }] (links: contactLinksOf of each deal; the open
+// deal live). onUpload(file) → { driveFileId, name, mimeType, size }. onOpenProject(fid, tab).
+const cpDrive = (id) => `https://drive.google.com/file/d/${id}/view`;
+const cpOpen = (l) =>
+  l.file ? (
+    <a className="cp-open" href={cpDrive(l.file)} target="_blank" rel="noopener noreferrer">
+      Open
+    </a>
+  ) : l.url ? (
+    <a className="cp-open" href={l.url} target="_blank" rel="noopener noreferrer">
+      Open
+    </a>
+  ) : (
+    <span className="cp-open none">No file</span>
+  );
+// "2 active, 1 sold"
+const cpProjHint = (ps) => {
+  const n = (f) => ps.filter(f).length;
+  const parts = [
+    [n((p) => ["contract", "rehab", "market"].includes(p.st)), "active"],
+    [n((p) => p.st === "sold"), "sold"],
+    [n((p) => p.st === "analyzing"), "analyzing"],
+    [n((p) => p.st === "dead"), "dead"],
+  ].filter(([k]) => k > 0);
+  return parts.map(([k, l]) => `${k} ${l}`).join(", ") || `${ps.length}`;
+};
+function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUpload, driveApi, onOpenProject, onBack, onAddToDir, today }) {
+  const t = today || todayISO();
+  const dir = (directory && directory.contacts) || [];
+  const res = ctFromKey(ctKey, dir);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [add, setAdd] = useState(null); // { kind, expires, source } while adding a document
+  const say = (x) => {
+    setMsg(x);
+    if (x && !/^Couldn't/.test(x)) setTimeout(() => setMsg((m) => (m === x ? "" : m)), 3000);
+  };
+  if (!res || res.gone)
+    return (
+      <div className="ct cp">
+        <section className="dcard ct-empty">
+          <b>{res && res.gone ? "This contact was removed from the team's contacts." : "This contact couldn't be found."}</b>
+          <button className="ct-btn" onClick={onBack}>
+            Back
+          </button>
+        </section>
+      </div>
+    );
+  const { c, inDir } = res;
+  const isHim = (x) => (x.dirId && c.id && x.dirId === c.id) || ctMatch(x, c);
+  const links = [];
+  projects.forEach((p) => (p.links || []).forEach((l) => ctIs(l.who, c) && links.push({ ...l, p })));
+  const onDeal = projects.filter((p) => p.contacts.some(isHim));
+  const ids = new Set([...onDeal.map((p) => p.fid), ...links.map((l) => l.p.fid)]);
+  const projs = projects.filter((p) => ids.has(p.fid));
+  const of = (k) => links.filter((l) => l.t === k);
+  const waivers = of("waiver"),
+    payments = of("payment"),
+    subs = of("sub"),
+    agreements = of("agreement"),
+    bids = of("bid"),
+    invoices = of("invoice");
+  // a tagged document that is also an agreement or a bid read with AI shows once, as the agreement or bid
+  const seen = new Set([...agreements, ...bids, ...invoices].map((l) => l.file).filter(Boolean));
+  const dealDocs = of("doc").filter((l) => !l.file || !seen.has(l.file));
+  const paidPays = [...payments, ...subs].filter((l) => l.paidOn);
+  const paid = paidPays.reduce((s, l) => s + l.amount, 0);
+  const owed = payments.filter((l) => !l.paidOn).reduce((s, l) => s + l.amount, 0);
+  const invTotal = invoices.reduce((s, l) => s + l.amount, 0);
+  const signed = waivers.filter((l) => l.status === "signed" || l.status === "complete").length;
+  const own = (inDir && c.docs) || [];
+  const alert = ctExpiryAlert({ docs: own }, t);
+  const run = async (fn, done) => {
+    setSaving(true);
+    try {
+      await onSave(fn);
+      if (done) say(done);
+      return true;
+    } catch (e) {
+      say("Couldn't save: " + e.message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+  const stamp = () => new Date().toISOString();
+  const patchMe = (fn) => (cur) => cur.map((x) => (x.id === c.id ? { ...fn(x), updatedAt: stamp() } : x));
+  const saveDoc = async () => {
+    const a = add;
+    if (!a || !a.source) return;
+    setSaving(true);
+    let ref;
+    try {
+      if (a.source.kind === "drive") {
+        const f = a.source.file;
+        ref = { driveFileId: f.id, name: f.name, mimeType: f.mimeType || "", size: Number(f.size) || 0 };
+      } else {
+        const r = await onUpload(a.source.file);
+        ref = { driveFileId: r.driveFileId, name: r.name, mimeType: r.mimeType || "", size: Number(r.size) || 0 };
+      }
+    } catch (e) {
+      setSaving(false);
+      return say("Couldn't upload the file: " + e.message);
+    }
+    setSaving(false);
+    const doc = { id: uid(), kind: a.kind, ...ref, expires: CT_EXPIRING.includes(a.kind) ? a.expires || "" : "", date: todayISO() };
+    if (await run(patchMe((x) => ({ ...x, docs: [...(x.docs || []), doc] })), `${a.kind} added`)) setAdd(null);
+  };
+  const setExpires = (d, v) => run(patchMe((x) => ({ ...x, docs: (x.docs || []).map((y) => (y.id === d.id ? { ...y, expires: v } : y)) })));
+  const removeDoc = (d) => {
+    if (!window.confirm(`Remove "${d.name}" from ${ctLabel(c)}? The file stays in Drive.`)) return;
+    run(patchMe((x) => ({ ...x, docs: (x.docs || []).filter((y) => y.id !== d.id) })), "Document removed");
+  };
+  const roleOn = (p) => {
+    const x = p.contacts.find(isHim);
+    if (x) return x.role || "";
+    const l = links.find((y) => y.p.fid === p.fid);
+    return l ? { waiver: "Lien waivers", payment: "Lien waivers", sub: "Lien waivers", agreement: "Agreement", bid: "Bid", doc: "Documents", invoice: "Invoices" }[l.t] : "";
+  };
+  const proj = (p, tab) => (
+    <button className="ct-proj" style={stageVars(p.st)} onClick={() => onOpenProject(p.fid, tab)} title={`Open ${p.address}`}>
+      {splitAddress(p.address)[0]}
+    </button>
+  );
+  const tiles = [
+    ["Projects", String(projs.length), projs.length ? cpProjHint(projs) : "None yet", "briefcase", "blue"],
+    payments.length || subs.length ? ["Paid", fmt(paid), owed > 0 ? `${fmt(owed)} more planned` : `${paidPays.length} payment${paidPays.length === 1 ? "" : "s"}`, "dollar", "green"] : null,
+    invoices.length ? ["Invoices", fmt(invTotal), `${invoices.length} logged`, "receipt", "teal"] : null,
+    waivers.length ? ["Lien waivers", `${signed} of ${waivers.length}`, signed === waivers.length ? "All signed" : `${waivers.length - signed} not signed yet`, "shield", signed === waivers.length ? "green" : "amber"] : null,
+    ["Documents", String(own.length), alert ? alert.text : own.length ? "Nothing expiring" : inDir ? "None yet" : "Add them to the team first", "file", alert && alert.bad ? "red" : alert ? "amber" : "violet"],
+  ].filter(Boolean);
+  const nothing = !links.length && !onDeal.length;
+  return (
+    <div className="ct cp">
+      {msg && <div className={"ct-msg" + (/^Couldn't/.test(msg) ? " bad" : "")}>{msg}</div>}
+      <section className="dcard cp-head">
+        {editing && inDir ? (
+          <ContactForm
+            value={c}
+            title={`Edit ${ctLabel(c)}`}
+            busy={saving}
+            onCancel={() => setEditing(false)}
+            onSave={async (v) => (await run(patchMe((x) => ({ ...x, ...v })), `${ctLabel(v)} updated`)) && setEditing(false)}
+          />
+        ) : (
+          <div className="cp-id">
+            <span className={"ct-av cp-av t-" + ctTone(c.role)}>{ctInitials(c)}</span>
+            <div className="cp-who">
+              <h1>{c.name || c.company}</h1>
+              {c.name && c.company && <span className="cp-co">{c.company}</span>}
+              <div className="cp-line">
+                <span className={"ct-role t-" + ctTone(c.role)}>{c.role || "Other"}</span>
+                {c.phone && (
+                  <a href={`tel:${c.phone}`}>
+                    <Icon name="phone" size={13} /> {c.phone}
+                  </a>
+                )}
+                {c.email && (
+                  <a href={`mailto:${c.email}`}>
+                    <Icon name="mail" size={13} /> {c.email}
+                  </a>
+                )}
+              </div>
+              {c.notes && <p className="cp-notes">{c.notes}</p>}
+            </div>
+            <div className="cp-acts">
+              {inDir ? (
+                <button className="ct-btn" onClick={() => setEditing(true)} disabled={saving}>
+                  <Icon name="edit" size={13} /> Edit
+                </button>
+              ) : (
+                onAddToDir && (
+                  <button className="ct-btn primary" onClick={() => onAddToDir(c)} disabled={!connected}>
+                    <Icon name="plus" size={13} /> Add to team contacts
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )}
+        {!inDir && <div className="cp-note">On a project, but not in the team's contacts yet. Add them to keep documents like insurance certificates with them.</div>}
+      </section>
+      <div className={"kpi-strip n" + tiles.length} role="list">
+        {tiles.map(([k, v, h, icon, tone]) => (
+          <div key={k} className={"kpi-tile t-" + tone} role="listitem">
+            <span className="kpi-ico">
+              <Icon name={icon} size={20} stroke={2} />
+            </span>
+            <span className="kpi-k">{k}</span>
+            <b className="kpi-v">{v}</b>
+            <span className={"kpi-h" + (tone === "red" ? " neg" : "")}>{h}</span>
+          </div>
+        ))}
+      </div>
+      <section className="dcard cp-sec" data-sec="docs">
+        <div className="dcard-h">
+          <span className="dp-ico t-violet">
+            <Icon name="file" size={18} stroke={2} />
+          </span>
+          Documents
+          <span className="dcard-r">Insurance, W-9, license…</span>
+          {inDir && !add && (
+            <button className="dcard-link" onClick={() => setAdd({ kind: CT_DOC_KINDS[0], expires: "", source: null })} disabled={!connected || saving}>
+              + Add document
+            </button>
+          )}
+        </div>
+        {add && (
+          <div className="cp-add">
+            <div className="ct-form-g">
+              <label>
+                Type
+                <select value={add.kind} onChange={(e) => setAdd({ ...add, kind: e.target.value })} aria-label="Document type">
+                  {CT_DOC_KINDS.map((k) => (
+                    <option key={k}>{k}</option>
+                  ))}
+                </select>
+              </label>
+              {CT_EXPIRING.includes(add.kind) && (
+                <label>
+                  Expires
+                  <input type="date" value={add.expires} onChange={(e) => setAdd({ ...add, expires: e.target.value })} aria-label="Expires" />
+                </label>
+              )}
+            </div>
+            <DocSourcePicker source={add.source} onSource={(s) => setAdd((a) => ({ ...a, source: s }))} connected={connected} driveApi={driveApi} dealDocs={[]} />
+            <div className="ct-form-f">
+              <button className="ct-btn" onClick={() => setAdd(null)} disabled={saving}>
+                Cancel
+              </button>
+              <button className="ct-btn primary" onClick={saveDoc} disabled={saving || !add.source}>
+                {saving ? "Saving…" : "Save document"}
+              </button>
+            </div>
+          </div>
+        )}
+        {own.length === 0 && !add ? (
+          <div className="ct-none">{inDir ? `No documents yet. Add ${c.name ? `${c.name.split(" ")[0]}'s` : "their"} insurance certificate, W-9 or license.` : "Add them to the team's contacts first."}</div>
+        ) : (
+          <div className="cp-rows">
+            {own
+              .slice()
+              .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+              .map((d) => {
+                const x = ctExpiry(d, t);
+                return (
+                  <div key={d.id} className="cp-row doc" data-doc={d.id}>
+                    <span className="cp-kind">{d.kind}</span>
+                    <b className="cp-name">{d.name}</b>
+                    <span className="cp-date">Added {fmtDate(d.date)}</span>
+                    {CT_EXPIRING.includes(d.kind) ? (
+                      <span className="cp-exp">
+                        <input type="date" value={d.expires || ""} onChange={(e) => setExpires(d, e.target.value)} aria-label={`${d.kind} expires`} disabled={saving} />
+                        {x ? <em className={x.bad ? "bad" : x.soon ? "soon" : "ok"}>{x.text}</em> : <em className="none">No expiry date</em>}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                    <a className="cp-open" href={cpDrive(d.driveFileId)} target="_blank" rel="noopener noreferrer">
+                      Open
+                    </a>
+                    <button className="ct-ib del" onClick={() => removeDoc(d)} title="Remove from this contact (the file stays in Drive)" aria-label={`Remove ${d.name}`} disabled={saving}>
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        )}
+      </section>
+      {projs.length > 0 && (
+        <section className="dcard cp-sec" data-sec="projects">
+          <div className="dcard-h">
+            <span className="dp-ico t-blue">
+              <Icon name="briefcase" size={18} stroke={2} />
+            </span>
+            Projects
+            <span className="dcard-r">{projs.length}</span>
+          </div>
+          <div className="cp-rows">
+            {projs.map((p) => (
+              <div key={p.fid} className="cp-row proj">
+                {proj(p, "overview")}
+                <span className="cp-sub">{p.address}</span>
+                <span className="cp-kind">{roleOn(p)}</span>
+                <span className="cp-stage" style={stageVars(p.st)}>
+                  {(STAGES.find((s) => s.key === p.st) || {}).label || (p.st === "dead" ? "Dead" : "")}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {(payments.length > 0 || subs.length > 0 || waivers.length > 0) && (
+        <section className="dcard cp-sec" data-sec="liens">
+          <div className="dcard-h">
+            <span className="dp-ico t-green">
+              <Icon name="shield" size={18} stroke={2} />
+            </span>
+            Payments and lien waivers
+            <span className="dcard-r">{payments.length || subs.length ? `${fmt(paid)} paid${owed > 0 ? ` · ${fmt(owed)} planned` : ""}` : `${waivers.length} waivers`}</span>
+          </div>
+          <div className="cp-rows">
+            {[...payments, ...subs].map((l, i) => (
+              <div key={"p" + i} className="cp-row pay">
+                {proj(l.p, "liens")}
+                <span className="cp-kind">
+                  Payment {l.n}
+                  {l.final ? " (final)" : ""}
+                  {l.t === "sub" ? ", through the contractor" : ""}
+                </span>
+                <span className="cp-sub">{l.note || ""}</span>
+                <b className="cp-amt">{fmt(l.amount)}</b>
+                <span className={"cp-st " + (l.paidOn ? "ok" : "")}>{l.paidOn ? `Paid ${fmtDate(l.paidOn)}` : l.planned ? `Planned ${fmtDate(l.planned)}` : "Not paid yet"}</span>
+              </div>
+            ))}
+            {waivers.map((l, i) => {
+              const done = l.status === "signed" || l.status === "complete";
+              return (
+                <div key={"w" + i} className="cp-row wv">
+                  {proj(l.p, "liens")}
+                  <span className="cp-kind">{(LW_KINDS[l.kind] || {}).short || "Lien waiver"}</span>
+                  <span className="cp-sub">{l.pay ? `Payment ${l.pay}` : ""}</span>
+                  <b className="cp-amt">{fmt(l.amount)}</b>
+                  <span className={"cp-st " + (done ? "ok" : "wait")}>{done ? `Signed ${fmtDate(l.date)}` : `Sent ${fmtDate(l.date)}, not signed`}</span>
+                  {done ? cpOpen(l) : <span className="cp-open none" />}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {(agreements.length > 0 || bids.length > 0) && (
+        <section className="dcard cp-sec" data-sec="agreements">
+          <div className="dcard-h">
+            <span className="dp-ico t-orange">
+              <Icon name="contract" size={18} stroke={2} />
+            </span>
+            Agreements and bids
+            <span className="dcard-r">{agreements.length + bids.length}</span>
+          </div>
+          <div className="cp-rows">
+            {[...agreements, ...bids].map((l, i) => (
+              <div key={i} className="cp-row doc2">
+                {proj(l.p, l.t === "agreement" ? "liens" : "manage")}
+                <span className="cp-kind">{l.t === "agreement" ? "Contractor agreement" : "Bid / scope of work"}</span>
+                <b className="cp-name">{l.name}</b>
+                <b className="cp-amt">{l.total ? fmt(l.total) : ""}</b>
+                <span className="cp-date">{l.date ? fmtDate(l.date) : ""}</span>
+                {cpOpen(l)}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {invoices.length > 0 && (
+        <section className="dcard cp-sec" data-sec="invoices">
+          <div className="dcard-h">
+            <span className="dp-ico t-teal">
+              <Icon name="receipt" size={18} stroke={2} />
+            </span>
+            Invoices
+            <span className="dcard-r">{fmt(invTotal)}</span>
+          </div>
+          <div className="cp-rows">
+            {invoices.map((l, i) => (
+              <div key={i} className="cp-row inv">
+                {proj(l.p, "expenses")}
+                <span className="cp-sub">{l.label}</span>
+                <span className="cp-date">{l.date ? fmtDate(l.date) : ""}</span>
+                <b className="cp-amt">{fmt(l.amount)}</b>
+                {cpOpen(l)}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {dealDocs.length > 0 && (
+        <section className="dcard cp-sec" data-sec="dealdocs">
+          <div className="dcard-h">
+            <span className="dp-ico t-gray">
+              <Icon name="folder" size={18} stroke={2} />
+            </span>
+            Documents on projects
+            <span className="dcard-r">{dealDocs.length}</span>
+          </div>
+          <div className="cp-rows">
+            {dealDocs.map((l, i) => (
+              <div key={i} className="cp-row doc2">
+                {proj(l.p, "expenses")}
+                <span className="cp-kind">{l.kind || "Document"}</span>
+                <b className="cp-name">{l.name}</b>
+                <span />
+                <span className="cp-date">{l.date ? fmtDate(l.date) : ""}</span>
+                {cpOpen(l)}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {nothing && !busy && (
+        <section className="dcard ct-none cp-nothing">
+          Nothing on the projects with {ctLabel(c)} yet. Lien waivers, payments, agreements, invoices and documents tagged with them show up here on their own.
+        </section>
+      )}
+      {busy && <div className="ct-none">Reading the projects… {busy.done} of {busy.total}</div>}
     </div>
   );
 }
