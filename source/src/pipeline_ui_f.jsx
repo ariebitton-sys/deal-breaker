@@ -1359,8 +1359,10 @@ function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, 
       </React.Fragment>
     );
   } else if (stage === "rehab") {
+    const sa = rehabStartActs(mgmt, setMgmt, addLog);
     pm = (
       <React.Fragment>
+        <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />
         <div className="ov-pair">
           {rc.waiting ? (
             <OvStat k="Rehab" v="Not started" h={rc.gap != null ? `${rc.gap} day${rc.gap === 1 ? "" : "s"} since closing` : ""} tone={rc.gap > 30 ? T.red : rc.gap > 14 ? T.amber : undefined} big />

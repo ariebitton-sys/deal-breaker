@@ -4783,8 +4783,13 @@ function App() {
           driveApi={driveApi}
           ctx={(() => {
             const Lc = lwOf(mgmt);
+            const sa = rehabStartActs(mgmt, setMgmt, addLogEntry);
             return {
               address,
+              mgmt,
+              onUnstart: sa.unstart,
+              onKeep: sa.keep,
+              onPlan: sa.plan,
               milestones: lwMsChoices(mgmt, todayISO()),
               schedSet: gtIsSet(mgmt.rehab),
               payments: Lc.payments.map((p) => ({ id: p.id, amount: num(p.amount), locked: lwLocked(Lc, p) })),

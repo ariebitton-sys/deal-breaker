@@ -407,7 +407,7 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
 }
 
 // ----- Rehab section -----
-function RehabSection({ mgmt, upd, m, uwBaseline, actuals, rehabFunding, drawFee, addLog, by, onImportSow, onSchedule }) {
+function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding, drawFee, addLog, by, onImportSow, onSchedule }) {
   const today = todayISO();
   const r = mgmt.rehab;
   const budget = uwBaseline ? uwBaseline.m.repair : m.repair;
@@ -419,7 +419,10 @@ function RehabSection({ mgmt, upd, m, uwBaseline, actuals, rehabFunding, drawFee
   const plan = rc.plan;
   const elapsed = rc.day;
   const [ms, setMs] = useState("");
-  const [startOn, setStartOn] = useState(today);
+  // v88: the planned start (what the Schedule and the payments tied to it count from until work starts)
+  const planned = (r.sched && r.sched.start) || "";
+  const sa = rehabStartActs(mgmt, setMgmt, addLog);
+  const [startOn, setStartOn] = useState(() => (planned && planned <= today ? planned : today));
   const cycle = (id) =>
     upd(
       "rehab.milestones",
@@ -450,8 +453,14 @@ function RehabSection({ mgmt, upd, m, uwBaseline, actuals, rehabFunding, drawFee
             <b>The rehab hasn't started.</b>{" "}
             {rc.gap != null ? `${rc.gap} day${rc.gap === 1 ? "" : "s"} since closing. ` : ""}
             These days are measured on their own: they count as hold time, not rehab time.
+            <div className="rehab-plan">
+              <span>Planned start</span>
+              <input type="date" value={planned} onChange={(e) => sa.plan(e.target.value)} aria-label="Planned start" />
+              <em>{planned ? "the Schedule and the contractor's payment dates count from it" : "not set: the Schedule and the contractor's payment dates count from today"}</em>
+            </div>
           </div>
           <span className="rehab-wait-act">
+            <span className="rehab-wait-l">Started on</span>
             <input type="date" value={startOn} onChange={(e) => setStartOn(e.target.value)} aria-label="Rehab start date" />
             <button
               onClick={() => {
@@ -466,10 +475,20 @@ function RehabSection({ mgmt, upd, m, uwBaseline, actuals, rehabFunding, drawFee
             </button>
           </span>
         </div>
+      ) : rehabStartAuto(mgmt) ? (
+        <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />
       ) : (
         rc.gap != null && (
           <div className="rehab-gap">
             Started {rc.gap} day{rc.gap === 1 ? "" : "s"} after closing{rc.day != null ? `; ${rc.day} day${rc.day === 1 ? "" : "s"} of rehab${r.endDate ? "" : " so far"}` : ""}.
+            {!r.endDate && !r.milestones.some((x) => x.status && x.status !== "todo") && (
+              <React.Fragment>
+                {" "}
+                <button className="link-btn" onClick={sa.unstart} title="Clears the start date: the deal waits for the rehab again, and the Schedule counts from the planned start">
+                  Not started yet?
+                </button>
+              </React.Fragment>
+            )}
           </div>
         )
       )}
@@ -1349,6 +1368,7 @@ function ManagementTab(p) {
                 <React.Fragment>
                   <RehabSection
                     mgmt={mgmt}
+                    setMgmt={setMgmt}
                     upd={upd}
                     m={m}
                     uwBaseline={uwBaseline}

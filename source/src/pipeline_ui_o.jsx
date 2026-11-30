@@ -972,6 +972,17 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
           </div>
         </div>
         {!gc && <p className="lw-empty">Add the general contractor above to see which waivers each payment needs.</p>}
+        {/* v88: payments tied to the Schedule: what their dates count from */}
+        {(() => {
+          const sa = rehabStartActs(mgmt, setMgmt, addLog);
+          const tied = L.payments.some((p) => p.ms && !p.msGone && !p.paidOn);
+          return (
+            <React.Fragment>
+              <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />
+              {tied && <SchedFrom mgmt={mgmt} onPlan={sa.plan} today={t0} />}
+            </React.Fragment>
+          );
+        })()}
         {L.payments.map((p, i) => {
           const { before, miss } = lwPayNeeds(V, p);
           const toSend = miss.filter((r) => esign && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed));

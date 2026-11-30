@@ -270,6 +270,27 @@ function rehabClock(mg, today) {
   const plan = st && mg.rehab.targetEnd ? daysBetween(st, mg.rehab.targetEnd) : null;
   return { waiting: !st, gap: gap != null ? Math.max(0, gap) : null, day: day != null ? Math.max(0, day) : null, plan };
 }
+// v88: a rehab start nobody chose. Up to v48, moving a deal to Rehab set the start to the closing day by itself
+// (the log says "Closed on … — rehab started"), whether or not work had begun; v49 stopped that, but deals moved
+// before it kept the date. Flagged while the rehab is on, no milestone has moved, and nobody has confirmed it since.
+function rehabStartAuto(mg) {
+  const r = (mg && mg.rehab) || {};
+  if (!r.startDate || r.endDate || r.startDate !== (mg.closing && mg.closing.date)) return false;
+  if ((r.milestones || []).some((x) => x.status && x.status !== "todo")) return false;
+  const log = mg.log || [];
+  return log.some((e) => /^Closed on .+ — rehab started$/.test(e.text || "")) && !log.some((e) => /^Rehab started on /.test(e.text || ""));
+}
+// what can be done about the start: clear it (the deal waits for the work again), keep it, or plan one
+// (rehab.sched.start: what the Schedule, and the payments tied to it, count from until the work starts)
+const rehabStartActs = (mg, setMgmt, addLog) => ({
+  unstart: () => {
+    const st = mg.rehab.startDate;
+    setMgmt((mm) => ({ ...mm, rehab: { ...mm.rehab, startDate: "" } }));
+    addLog(`Rehab start (${fmtDate(st)}) cleared: work hasn't started yet`);
+  },
+  keep: () => addLog(`Rehab started on ${fmtDate(mg.rehab.startDate)}, the closing day (confirmed)`),
+  plan: (d) => setMgmt((mm) => ({ ...mm, rehab: { ...mm.rehab, sched: { ...(mm.rehab.sched || {}), start: d || undefined } } })),
+});
 const mkItems = (labels) => labels.map((label) => ({ id: uid(), label, done: false }));
 const emptyMgmt = () => ({
   source: "",

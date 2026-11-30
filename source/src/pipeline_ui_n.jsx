@@ -89,6 +89,64 @@ function gtAnchor(mg, t) {
   return { iso: t, from: "today" };
 }
 
+// ---------- v88: the start everything counts from ----------
+// A rehab start filled in by itself at closing (rehabStartAuto): ask whether work really began that day.
+function RehabStartFix({ mgmt, onUnstart, onKeep }) {
+  if (!rehabStartAuto(mgmt)) return null;
+  return (
+    <div className="start-fix" role="note">
+      <div className="start-fix-t">
+        <b>Has the rehab started?</b> Its start is set to {fmtDate(mgmt.rehab.startDate)}, the closing day: it was filled in automatically when the deal moved to Rehab, not by anyone. Rehab days, the
+        Schedule and the contractor's payment dates all count from it.
+      </div>
+      <span className="start-fix-acts">
+        <button className="start-fix-no" onClick={onUnstart}>
+          Not started yet
+        </button>
+        <button className="start-fix-yes" onClick={onKeep}>
+          It started that day
+        </button>
+      </span>
+    </div>
+  );
+}
+// What the Schedule's dates, and the payments tied to them, count from. Until the rehab starts, the planned start (the
+// same date as on the Schedule tab) can be set here. docStart: the start date printed in the contractor agreement;
+// noDocStart: the agreement was read and gives none.
+function SchedFrom({ mgmt, onPlan, docStart, noDocStart, today }) {
+  const a = gtAnchor(mgmt, today || todayISO());
+  if (a.from === "rehab")
+    return (
+      <p className="sched-from">
+        The dates count from the rehab start, <b>{fmtDate(a.iso)}</b>.
+      </p>
+    );
+  const plan = (mgmt.rehab.sched && mgmt.rehab.sched.start) || "";
+  const says = {
+    plan: `The rehab hasn't started, so the dates count from the planned start${docStart && docStart === plan ? ", the agreement's start date" : ""}. Once the rehab is marked started, they count from the real day.`,
+    closing: `The dates count from the purchase closing, ${fmtDate(a.iso)}, until there's a planned start.`,
+    expected: `The dates count from the expected closing, ${fmtDate(a.iso)}, until there's a planned start.`,
+    today: "There's no start date, so the dates count from today and move every day. Set the planned start.",
+  }[a.from];
+  return (
+    <div className={"sched-from" + (a.from === "today" ? " warn" : "")}>
+      <label className="sched-from-f">
+        <span>Planned start</span>
+        <input type="date" value={plan} onChange={(e) => onPlan(e.target.value)} aria-label="Planned start" />
+      </label>
+      <span className="sched-from-t">
+        {noDocStart ? "The agreement gives no start date. " : ""}
+        {says}
+      </span>
+      {docStart && docStart !== plan && (
+        <button className="link-btn" onClick={() => onPlan(docStart)}>
+          Use {fmtDate(docStart)} from the agreement
+        </button>
+      )}
+    </div>
+  );
+}
+
 // The schedule: every task's start and end, the critical path, and how it compares with today.
 function schedOf(mg, today) {
   const t = today || todayISO();
@@ -915,6 +973,10 @@ function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
         </div>
       </div>
 
+      {!ro && (() => {
+        const sa = rehabStartActs(mgmt, setMgmt, addLog);
+        return <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />;
+      })()}
       <section className="dcard gt-sum">
         <div className="gt-sum-i">
           <span>Start</span>

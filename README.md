@@ -28,7 +28,7 @@ The source is in `source/`:
 cd source
 npm install        # once
 python3 build.py   # writes ../index.html
-npm test           # calc, flow, draft, key, utilities, navigation, sign-in, closing, team, PM and expenses tests
+npm test           # calc, flow, draft, key, utilities, navigation, sign-in, closing, team, PM, expenses, lien waiver, schedule, rehab start and other tests
 ```
 
 Then commit `index.html` together with the source change and push to `main`.

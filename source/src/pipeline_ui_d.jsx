@@ -1026,6 +1026,9 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
     try {
       const payload = await loadPayload(source, driveApi);
       const o = await extractContract(apiKey, payload, ms);
+      // v88: the agreement's start date becomes the planned start, unless the rehab started or one is planned already
+      const rg = (ctx.mgmt && ctx.mgmt.rehab) || {};
+      if (o.start_date && ctx.onPlan && !rg.startDate && !(rg.sched && rg.sched.start)) ctx.onPlan(o.start_date);
       const r = onAnalyzed({
         kind: "contract",
         fileName: payload.name,
@@ -1134,7 +1137,14 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
           )}
           {addrMismatch && <Note tone={T.red}>The agreement's address ({out.property_address}) doesn't match this deal ({ctx.address}). Check you picked the right file.</Note>}
           {out.payment_terms && <Note>As printed: {out.payment_terms}</Note>}
-          <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4 }}>
+          {/* v88: what the dates of the tied payments count from */}
+          {ctx.mgmt && ms.length > 0 && (
+            <React.Fragment>
+              <RehabStartFix mgmt={ctx.mgmt} onUnstart={ctx.onUnstart} onKeep={ctx.onKeep} />
+              {included.some((x) => x.ms) && <SchedFrom mgmt={ctx.mgmt} onPlan={ctx.onPlan} docStart={out.start_date} noDocStart={!out.start_date} />}
+            </React.Fragment>
+          )}
+          <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4, marginTop: 10 }}>
             <table className="ct-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
               <thead>
                 <tr style={{ background: T.inputBg, fontSize: 12, fontWeight: 500, color: T.txtMute }}>

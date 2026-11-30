@@ -107,7 +107,7 @@ const base = {
   await click(nav(/^Stages and milestones$/));
   const w = doc.querySelector(".rehab-wait");
   assert(w && /20 days since closing/.test(w.textContent), "rehab section: waiting note");
-  await setVal(w.querySelector('input[type="date"]'), daysAgo(2));
+  await setVal(w.querySelector('[aria-label="Rehab start date"]'), daysAgo(2));
   await click(btn("Mark rehab started", w));
   await settle(6);
   assert(/Started 18 days after closing/.test(t.text()) && /Rehab, day 2/.test(t.text()), "started 18 days after closing; rehab day 2");

@@ -265,7 +265,7 @@ const STMT = {
   await settle(4);
   assert(text().includes("Milestones") && /The rehab hasn't started/.test(text()) && !text().includes("Rehab day"), "rehab section: waiting for the start, no rehab day yet");
   const wait = doc.querySelector(".rehab-wait");
-  await setVal(wait.querySelector('input[type="date"]'), "2026-11-24");
+  await setVal(wait.querySelector('[aria-label="Rehab start date"]'), "2026-11-24");
   await click(btn("Mark rehab started", wait));
   await settle(6);
   assert(/Started 4 days after closing/.test(text()) && text().includes("Rehab day") && !doc.querySelector(".rehab-wait"), "marked started: 4 days after closing, the rehab clock runs from the start");

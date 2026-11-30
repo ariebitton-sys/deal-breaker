@@ -2010,3 +2010,28 @@ body.gt-printing .gt-head .page-ico{display:none!important}
 .ac-ct{background:#F1F5F9;border-color:#E2E8F0;color:#475569}
 .ac-more{padding:12px 18px;border-top:1px solid #EEF1F5;text-align:center}
 @media (max-width:760px){.ac-row{grid-template-columns:32px minmax(0,1fr)}.ac-time{grid-column:2;grid-row:2;padding-top:0}.ac-proj-b{grid-column:2}}
+
+/* ---------- v88 · the rehab start: one filled in by itself, and what the dates count from ---------- */
+.start-fix{display:flex;justify-content:space-between;gap:10px 14px;align-items:center;flex-wrap:wrap;background:var(--warn-bg);border:1px solid #FDE7B0;border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;line-height:1.5;color:var(--ink)}
+.start-fix-t{flex:1 1 320px;min-width:0}
+.start-fix-acts{display:flex;gap:8px;flex-wrap:wrap}
+.start-fix-acts button{font:inherit;font-size:12.5px;font-weight:600;border-radius:7px;padding:6px 11px;cursor:pointer;white-space:nowrap}
+.start-fix-no{background:#D97706;color:#fff;border:1px solid #D97706}
+.start-fix-no:hover{background:#B45309;border-color:#B45309}
+.start-fix-yes{background:#fff;color:var(--ink2);border:1px solid var(--line2)}
+.start-fix-yes:hover{background:var(--hover)}
+.sched-from{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:10px 0 2px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--subtle);font-size:12.5px;color:var(--mut);line-height:1.45}
+p.sched-from{display:block}
+.sched-from b{color:var(--ink);font-weight:600}
+.sched-from.warn{background:var(--warn-bg);border-color:#FDE7B0;color:var(--ink2)}
+.sched-from-f{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--ink2);margin:0}
+.sched-from-f input{font:inherit;font-size:12.5px;font-weight:500;padding:4px 6px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--ink);color-scheme:light}
+.sched-from-t{flex:1 1 260px;min-width:0}
+.rehab-plan{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;margin-top:7px}
+.rehab-plan>span{font-weight:600}
+.rehab-plan input{font:inherit;font-size:12.5px;padding:4px 6px;border:1px solid var(--line2);border-radius:7px;background:#fff;color-scheme:light}
+.rehab-plan em{font-style:normal;color:var(--soft)}
+.rehab-gap .link-btn{font-size:12px}
+@media print{.start-fix,.sched-from{display:none!important}}
+.lw-card>.start-fix,.lw-card>.sched-from{margin:0}
+.rehab-wait-l{font-weight:600;color:var(--ink2)}
