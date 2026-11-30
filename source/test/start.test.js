@@ -99,8 +99,8 @@ const AI = (start) => ({
   contract_date: "", contract_total: 128000, start_date: start, completion_date: "",
   payment_terms: "House renovation ($98,000) is paid in 12 weekly progress draws.",
   payments: [
-    { covers: "House wk 1: Mobilization and demolition", amount: 8454.55, percent: 0, due: "milestone", date: "", milestone: "Demo & site protection", trigger: "Progress invoice, week 1", final: false },
-    { covers: "House wk 2: Structural repairs", amount: 8454.55, percent: 0, due: "milestone", date: "", milestone: "Structural, framing & subfloor", trigger: "Progress invoice, week 2", final: false },
+    { covers: "House wk 1: Mobilization and demolition", amount: 8454.55, percent: 0, due: "milestone", date: "", milestone: "Demo & site protection", trigger: "When demolition is complete", final: false },
+    { covers: "House wk 2: Structural repairs", amount: 8454.55, percent: 0, due: "milestone", date: "", milestone: "Structural, framing & subfloor", trigger: "When the structural work is complete", final: false },
   ],
 });
 

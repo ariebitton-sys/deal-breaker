@@ -993,9 +993,12 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
   const cur = ctx.payments || [];
   const loose = cur.filter((p) => !p.locked);
   const gc = ctx.gc || null;
-  // when each payment is planned: a printed date; else the milestone it waits for; else the agreement's own dates
+  // when each payment is planned: a printed date; else the week of work it pays for (v89: weekly draws, so many weeks
+  // after the start); else the milestone it waits for; else the agreement's own dates
   const whenOf = (o, x) => {
     if (x.date) return { ms: "", date: x.date };
+    const wk = contractWeek(x);
+    if (wk) return { ms: "", wk, date: "" };
     if (x.ms && msById[x.ms]) return { ms: x.ms, date: "" };
     if (x.due === "signing") return { ms: "", date: o.contract_date || "" };
     if (x.due === "start") return { ms: "", date: o.start_date || "" };
@@ -1047,11 +1050,19 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
     }
   };
   const setItem = (id, k, v) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, [k]: v } : x)));
+  const patchItem = (id, p) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  // v89: what a weekly draw's date would be: so many weeks after the start the Schedule counts from
+  const weekDate = (n) => (ctx.mgmt ? lwWeekDate(ctx.mgmt, n) : "");
+  const setWhen = (x, v) => {
+    if (v !== "wk") return patchItem(x.id, { ms: v, wk: 0 });
+    const prev = items.slice(0, items.indexOf(x)).filter((y) => y.include && y.wk > 0).pop();
+    patchItem(x.id, { ms: "", wk: x.wk || (prev ? prev.wk + 1 : 1) });
+  };
   const setFinal = (id, v) => setItems((xs) => xs.map((x) => ({ ...x, final: x.id === id ? v : v ? false : x.final })));
   const included = items.filter((x) => x.include);
   const sum = included.reduce((s, x) => s + num(x.amount), 0);
   const total = out ? out.contract_total : 0;
-  const undated = included.filter((x) => !x.ms && !x.date).length;
+  const undated = included.filter((x) => !x.ms && !x.wk && !x.date).length;
   const tied = included.some((x) => x.ms);
   const o = (k) => (v) => setOpts((p) => ({ ...p, [k]: v }));
   const dn = houseNo(out && out.property_address),
@@ -1062,7 +1073,7 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
   const apply = () =>
     onApply({
       analysisId: rec && rec.id,
-      payments: included.map((x) => ({ amount: Math.max(0, num(x.amount)), note: String(x.covers || "").trim(), planned: x.ms ? "" : x.date || "", ms: x.ms || "", final: !!x.final })),
+      payments: included.map((x) => ({ amount: Math.max(0, num(x.amount)), note: String(x.covers || "").trim(), planned: x.ms || x.wk ? "" : x.date || "", ms: x.wk ? "" : x.ms || "", wk: x.wk || 0, final: !!x.final })),
       review: { items },
       opts,
       contractor: out ? { company: out.contractor, name: out.contact_name, email: out.email, phone: out.phone } : {},
@@ -1137,11 +1148,11 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
           )}
           {addrMismatch && <Note tone={T.red}>The agreement's address ({out.property_address}) doesn't match this deal ({ctx.address}). Check you picked the right file.</Note>}
           {out.payment_terms && <Note>As printed: {out.payment_terms}</Note>}
-          {/* v88: what the dates of the tied payments count from */}
-          {ctx.mgmt && ms.length > 0 && (
+          {/* v88: what the dates of the tied payments (to a milestone, or v89 so many weeks after the start) count from */}
+          {ctx.mgmt && included.some((x) => x.ms || x.wk) && (
             <React.Fragment>
               <RehabStartFix mgmt={ctx.mgmt} onUnstart={ctx.onUnstart} onKeep={ctx.onKeep} />
-              {included.some((x) => x.ms) && <SchedFrom mgmt={ctx.mgmt} onPlan={ctx.onPlan} docStart={out.start_date} noDocStart={!out.start_date} />}
+              <SchedFrom mgmt={ctx.mgmt} onPlan={ctx.onPlan} docStart={out.start_date} noDocStart={!out.start_date} />
             </React.Fragment>
           )}
           <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4, marginTop: 10 }}>
@@ -1176,9 +1187,15 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
                     </td>
                     <td style={cell}>
                       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        {ms.length > 0 && (
-                          <select value={x.ms} onChange={(e) => setItem(x.id, "ms", e.target.value)} aria-label={`Payment ${i + 1}: planned for`} style={{ ...inSt(), padding: "5px 6px", fontSize: 12, width: x.ms ? 200 : 118, cursor: "pointer" }}>
+                        {(ms.length > 0 || ctx.mgmt) && (
+                          <select
+                            value={x.wk ? "wk" : x.ms}
+                            onChange={(e) => setWhen(x, e.target.value)}
+                            aria-label={`Payment ${i + 1}: planned for`}
+                            style={{ ...inSt(), padding: "5px 6px", fontSize: 12, width: x.ms ? 200 : x.wk ? 136 : 118, cursor: "pointer" }}
+                          >
                             <option value="">On a date</option>
+                            {ctx.mgmt && <option value="wk">Weeks after start</option>}
                             {ms.map((m) => (
                               <option key={m.id} value={m.id}>
                                 When “{m.label}” is done
@@ -1186,7 +1203,22 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
                             ))}
                           </select>
                         )}
-                        {x.ms ? (
+                        {x.wk ? (
+                          <React.Fragment>
+                            <input
+                              type="number"
+                              min={1}
+                              max={104}
+                              value={x.wk}
+                              onChange={(e) => e.target.value !== "" && patchItem(x.id, { wk: Math.min(104, Math.max(1, Math.round(num(e.target.value)) || 1)) })}
+                              aria-label={`Payment ${i + 1}: weeks after the start`}
+                              style={{ ...inSt(), width: 48, padding: "4px 5px", fontSize: 12, textAlign: "center" }}
+                            />
+                            <span className="lw-when-d" title={`${x.wk} week${x.wk === 1 ? "" : "s"} after the start`}>
+                              {fmtDate(weekDate(x.wk))}
+                            </span>
+                          </React.Fragment>
+                        ) : x.ms ? (
                           <span className={"lw-when-d" + (msById[x.ms] && msById[x.ms].date ? "" : " none")}>{msById[x.ms] && msById[x.ms].date ? fmtDate(msById[x.ms].date) : "Set up the Schedule"}</span>
                         ) : (
                           <input type="date" value={x.date || ""} onChange={(e) => setItem(x.id, "date", e.target.value)} aria-label={`Payment ${i + 1}: planned date`} style={{ ...inSt(), padding: "4px 6px", fontSize: 12, width: 140 }} />

@@ -1320,7 +1320,17 @@ async function extractSow(apiKey, payload) {
 }
 
 // ---------- Contractor agreement → the payment schedule for Lien waivers (v81) ----------
-const CONTRACT_DUE = ["date", "milestone", "signing", "start", "completion", "other"];
+const CONTRACT_DUE = ["date", "week", "milestone", "signing", "start", "completion", "other"];
+// v89: a weekly progress draw: the week of work it pays for (1 = the first week). From the model's "week"; in a
+// reading saved before v89, from the condition as printed ("verified work in week 3"). 0 = not a weekly draw.
+const contractWeek = (x) => {
+  if (!x) return 0;
+  const n = Math.round(num(x.week));
+  if (x.due === "week" && n > 0) return Math.min(n, 104);
+  if (["date", "signing", "start", "completion"].includes(x.due) || x.final || x.date) return 0;
+  const m = String(x.trigger || "").match(/\bweek\s*#?\s*(\d{1,3})\b/i);
+  return m && +m[1] > 0 && +m[1] <= 104 ? +m[1] : 0;
+};
 const CONTRACT_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -1342,13 +1352,14 @@ const CONTRACT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["covers", "amount", "percent", "due", "date", "milestone", "trigger", "final"],
+        required: ["covers", "amount", "percent", "due", "date", "week", "milestone", "trigger", "final"],
         properties: {
           covers: { type: "string" },
           amount: { type: "number" },
           percent: { type: "number" },
           due: { type: "string", enum: CONTRACT_DUE },
           date: { type: "string" },
+          week: { type: "number" },
           milestone: { type: "string" },
           trigger: { type: "string" },
           final: { type: "boolean" },
@@ -1363,8 +1374,9 @@ Find the PAYMENT SCHEDULE: every payment the owner makes to the contractor (depo
 - covers: what the payment is for, short (max 80 characters), e.g. "Deposit", "Demo, framing and rough plumbing", "Final payment after punch list".
 - amount: the dollar amount as printed; 0 when only a percentage is given.
 - percent: the percentage of the contract price as printed; 0 when none.
-- due: "date" when a calendar date is printed for it; "milestone" when it is due once a stage of the work is finished (e.g. "upon completion of rough-ins"); "signing" at signing of the agreement; "start" when work starts; "completion" at completion of all the work, final inspection or punch list; "other" for anything else.
+- due: "date" when a calendar date is printed for it; "week" when it is a progress draw for a numbered week of the work (weekly draws, e.g. "invoice for work done in week 3"); "milestone" when it is due once a stage of the work is finished (e.g. "upon completion of rough-ins"); "signing" at signing of the agreement; "start" when work starts; "completion" at completion of all the work, final inspection or punch list; "other" for anything else.
 - date: YYYY-MM-DD when a calendar date is printed for this payment; otherwise "". Never compute a date from a duration.
+- week: for "week", the week of work it pays for (1 = the first week); otherwise 0.
 - milestone: for "milestone" or "completion", the rehab milestone below that the payment waits for, copied exactly as written in the list; "" when none clearly matches.
 - trigger: the condition as printed, condensed (max 120 characters).
 - final: true only for the last payment of the contract (final payment, completion payment or retainage release).
@@ -1405,6 +1417,7 @@ function normContract(out, ms) {
         percent,
         due: CONTRACT_DUE.includes(x.due) ? x.due : "other",
         date: isoDay(x.date),
+        week: contractWeek({ ...x, due: CONTRACT_DUE.includes(x.due) ? x.due : "other", date: isoDay(x.date) }),
         ms: m ? m.id : "",
         trigger: String(x.trigger || "").trim().slice(0, 200),
         final: !!x.final,

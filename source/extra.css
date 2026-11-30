@@ -2035,3 +2035,6 @@ p.sched-from{display:block}
 @media print{.start-fix,.sched-from{display:none!important}}
 .lw-card>.start-fix,.lw-card>.sched-from{margin:0}
 .rehab-wait-l{font-weight:600;color:var(--ink2)}
+/* v89 · weekly draws: so many weeks after the start */
+.lw-f.inline>input.lw-wk,.lw-wk{width:46px;text-align:center;padding:4px 5px;border:1px solid var(--line2);border-radius:7px;font:inherit;font-size:13px;background:#fff;color:var(--ink)}
+.lw-f.inline>select.lw-when.wk{width:142px}

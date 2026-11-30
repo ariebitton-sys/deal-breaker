@@ -79,7 +79,8 @@ function contactLinksOf(d) {
   if (L) {
     const party = {};
     (L.parties || []).forEach((p) => (party[p.id] = p));
-    const pays = L.payments || [];
+    // v89: planned dates as the Lien waivers tab shows them (tied to a milestone or so many weeks after the start)
+    const pays = lwResolve(lwOf(mg), mg).payments || [];
     const payNo = {};
     pays.forEach((p, i) => (payNo[p.id] = i + 1));
     (L.waivers || []).forEach((w) => {

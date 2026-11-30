@@ -32,7 +32,7 @@ const LW_REMIND_DAYS = 3;
 // v79: what each payment date is for, shown when the mouse rests on the field (v82: shorter, plain words)
 const LW_DATE_TIPS = {
   planned:
-    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, or link it to a rehab stage so it moves with the Schedule. If waivers are still missing 3 days before, you get a reminder in Tasks.",
+    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, link it to a rehab stage so it moves with the Schedule, or for weekly draws set it a number of weeks after the start. If waivers are still missing 3 days before, you get a reminder in Tasks.",
   through:
     "The last day of work this payment covers. It's printed on the waiver: the contractor gives up the right to put a claim (lien) on the house for work done up to this date. Usually the day that stage was finished. Change it after sending and the waiver must be sent again. Left empty, the payment date is used.",
   paidOn: "The day you actually paid, which may differ from the planned date. The payment, and its line in Expenses, are recorded on this date.",
@@ -85,12 +85,16 @@ function lwStartFrom(mg, C) {
 const lwContactOf = (p) => ({ role: p.role === "contractor" ? "Contractor" : p.role === "supplier" ? "Supplier" : "Subcontractor", name: p.name || "", company: p.company || "", email: p.email || "", phone: p.phone || "" });
 // a payment that can't be replaced: paid, or with waivers sent or signed for it
 const lwLocked = (L, p) => !!p.paidOn || (L.waivers || []).some((w) => (w.payment === p.id || w.about === p.id) && w.status !== "void");
+// v89: a weekly draw (p.wk = the week of work it pays for) is due that many weeks after the start the Schedule
+// counts from: the rehab start, else the planned start (else the closing ahead, else today)
+const lwWeekDate = (mg, n, t) => addDaysISO(gtAnchor(mg, t || todayISO()).iso, 7 * Math.max(1, Math.round(num(n))));
 function lwResolve(L, mg, t) {
-  if (!(L.payments || []).some((p) => p.ms)) return L;
+  if (!(L.payments || []).some((p) => p.ms || p.wk)) return L;
   const D = lwMsDates(mg, t);
   return {
     ...L,
     payments: L.payments.map((p) => {
+      if (p.wk > 0) return { ...p, planned: lwWeekDate(mg, p.wk, t) };
       if (!p.ms) return p;
       const d = D[p.ms];
       // the milestone was removed: the date typed before it was tied stands
@@ -517,7 +521,16 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     setL((cur) => ({ payments: cur.payments.map((p) => (p.id === id ? { ...p, ...patch } : patch.final ? { ...p, final: false } : p)) }));
   // tie a payment to a rehab milestone (its date then follows the Schedule), or back to a date: the date it had
   // from the milestone stays, so nothing jumps
-  const tieMs = (p, id) => setPay(p.id, id ? { ms: id } : { ms: "", planned: p.planned || "" });
+  const tieMs = (p, id) => setPay(p.id, id ? { ms: id, wk: undefined } : { ms: "", wk: undefined, planned: p.planned || "" });
+  // v89: a weekly draw: N weeks after the start. Switched to from a date, it takes the week nearest that date; else
+  // the week after the weekly draw before it
+  const setWeeks = (p, n) => setPay(p.id, { wk: Math.min(104, Math.max(1, Math.round(num(n)) || 1)), ms: "" });
+  const toWeeks = (p) => {
+    const a = gtAnchor(mgmt, t0).iso;
+    const prev = L.payments.slice(0, L.payments.indexOf(p)).filter((x) => x.wk > 0).pop();
+    const near = p.planned && !p.ms ? Math.round((daysBetween(a, p.planned) || 0) / 7) : 0;
+    setWeeks(p, near > 0 ? near : prev ? prev.wk + 1 : 1);
+  };
   const addPay = () =>
     setL((cur) => ({ payments: [...cur.payments, { id: uid(), amount: 0, planned: "", through: "", final: false, paidOn: "", subs: [] }] }));
   const delPay = (id) => {
@@ -975,7 +988,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         {/* v88: payments tied to the Schedule: what their dates count from */}
         {(() => {
           const sa = rehabStartActs(mgmt, setMgmt, addLog);
-          const tied = L.payments.some((p) => p.ms && !p.msGone && !p.paidOn);
+          const tied = L.payments.some((p) => ((p.ms && !p.msGone) || p.wk > 0) && !p.paidOn);
           return (
             <React.Fragment>
               <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />
@@ -1000,17 +1013,28 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
                 </label>
                 <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.planned}>
                   <span>Planned</span>
-                  {msList.length > 0 && (
-                    <select className={"lw-when" + (p.ms && !p.msGone ? " on" : "")} value={p.ms && !p.msGone ? p.ms : ""} onChange={(e) => tieMs(p, e.target.value)} aria-label="Planned for">
+                  <select
+                      className={"lw-when" + (p.wk > 0 ? " wk" : p.ms && !p.msGone ? " on" : "")}
+                      value={p.wk > 0 ? "wk" : p.ms && !p.msGone ? p.ms : ""}
+                      onChange={(e) => (e.target.value === "wk" ? toWeeks(p) : tieMs(p, e.target.value))}
+                      aria-label="Planned for"
+                    >
                       <option value="">On a date</option>
+                      <option value="wk">Weeks after start</option>
                       {msList.map((m) => (
                         <option key={m.id} value={m.id}>
                           When “{m.label}” is done
                         </option>
                       ))}
-                    </select>
-                  )}
-                  {p.ms && !p.msGone ? (
+                  </select>
+                  {p.wk > 0 ? (
+                    <React.Fragment>
+                      <input type="number" className="lw-wk" min={1} max={104} value={p.wk} onChange={(e) => e.target.value !== "" && setWeeks(p, e.target.value)} aria-label="Weeks after the start" />
+                      <span className="lw-when-d" aria-label="Planned date" title={`${p.wk} week${p.wk === 1 ? "" : "s"} after the start`}>
+                        {fmtDate(p.planned)}
+                      </span>
+                    </React.Fragment>
+                  ) : p.ms && !p.msGone ? (
                     <span className={"lw-when-d" + (p.planned ? "" : " none")} aria-label="Planned date" title={p.msDone ? "The day the milestone was marked done" : "The milestone's finish on the Schedule tab"}>
                       {p.planned ? fmtDate(p.planned) : "Set up the Schedule"}
                     </span>

@@ -4029,7 +4029,7 @@ function App() {
       const L = mm.liens ? lwOf(mm) : lwStartFrom(mm, settings.lienCfg || {});
       const keep = opts.mode === "replace" ? L.payments.filter((p) => lwLocked(L, p)) : L.payments;
       const anyFinal = payments.some((x) => x.final);
-      const fresh = payments.map((x) => ({ id: uid(), amount: x.amount, planned: x.planned || "", ms: x.ms || "", through: "", final: !!x.final, paidOn: "", subs: [], note: x.note || "" }));
+      const fresh = payments.map((x) => ({ id: uid(), amount: x.amount, planned: x.planned || "", ms: x.ms || "", ...(x.wk > 0 ? { wk: x.wk } : {}), through: "", final: !!x.final, paidOn: "", subs: [], note: x.note || "" }));
       let parties = L.parties;
       const gcp = parties.find((p) => p.role === "contractor");
       if (!gcp && opts.addGc && c.company)
