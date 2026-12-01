@@ -1,0 +1,433 @@
+// ---------- v90: the phone app ----------
+// Deal Breaker installs from the browser as an app (manifest + service worker, see pwa/). On a phone it gets a
+// bottom bar (Home, Projects, Add, Tasks, Contacts), the full menu in a drawer, and a quick Add sheet for what's
+// done on site: an expense with its receipt photo, photos, a document.
+
+// the service worker: only on the real site (https), never in tests or from a file
+function registerServiceWorker() {
+  try {
+    if (typeof navigator === "undefined" || !navigator.serviceWorker || location.protocol !== "https:") return;
+    window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+  } catch (e) {}
+}
+registerServiceWorker();
+
+// "Install app": Chrome offers it once the page qualifies; we keep its prompt for our own button
+const isStandalone = () => {
+  try {
+    return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  } catch (e) {
+    return false;
+  }
+};
+let installEvt = null;
+const installSubs = new Set();
+try {
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    installEvt = e;
+    installSubs.forEach((f) => f(true));
+  });
+  window.addEventListener("appinstalled", () => {
+    installEvt = null;
+    installSubs.forEach((f) => f(false));
+  });
+} catch (e) {}
+function useInstallPrompt() {
+  const [can, setCan] = useState(!!installEvt);
+  useEffect(() => {
+    installSubs.add(setCan);
+    return () => installSubs.delete(setCan);
+  }, []);
+  const install = async () => {
+    if (!installEvt) return false;
+    const e = installEvt;
+    installEvt = null;
+    setCan(false);
+    e.prompt();
+    try {
+      const r = await e.userChoice;
+      return r && r.outcome === "accepted";
+    } catch (x) {
+      return false;
+    }
+  };
+  return { can: can && !isStandalone(), install };
+}
+
+// a phone photo is 3–8 MB: send a 2,000-pixel JPEG instead (receipts and site photos stay sharp, uploads fast)
+async function shrinkImage(file, maxDim = 2000, quality = 0.85) {
+  try {
+    if (!file || !/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type || "") || file.size < 1200000 || typeof createImageBitmap !== "function") return file;
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", quality));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], (file.name || "photo").replace(/\.[a-z0-9]+$/i, "") + ".jpg", { type: "image/jpeg" });
+  } catch (e) {
+    return file;
+  }
+}
+// a file under a name that says what it is (camera photos come as image.jpg / IMG_1234.jpg)
+const renamed = (file, base) => {
+  const ext = ((file.name || "").match(/\.[a-z0-9]+$/i) || [file.type === "application/pdf" ? ".pdf" : ".jpg"])[0];
+  const clean = String(base || "")
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  try {
+    return clean ? new File([file], clean + ext, { type: file.type }) : file;
+  } catch (e) {
+    return file;
+  }
+};
+// a camera or gallery photo's own name says nothing (image.jpg, IMG_2041.jpg, PXL_…, 20261201_…): those get one that does
+const cameraNamed = (f) => /^image\//.test((f && f.type) || "") && /^(image|img|photo|pxl|dsc|screenshot|\d{6,}|\d{8}_)/i.test((f && f.name) || "image");
+const QA_STAGE_ORDER = { rehab: 0, market: 1, contract: 2 };
+// the app opened from one of its shortcuts (?go=expense | tasks | contacts): read once, then a clean address
+const LAUNCH_GO = (() => {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const g = q.get("go");
+    if (g || q.has("source")) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
+    return g;
+  } catch (e) {
+    return null;
+  }
+})();
+// the Drive folder in a "photos folder" link
+const driveFolderId = (url) => {
+  const m = String(url || "").match(/\/folders\/([A-Za-z0-9_-]+)/) || String(url || "").match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : "";
+};
+
+// ---------- bottom bar ----------
+const MOBILE_NAV = [
+  ["overview", "Home", "home"],
+  ["active", "Projects", "briefcase"],
+  ["add", "Add", "plus"],
+  ["tasks", "Tasks", "check"],
+  ["contacts", "Contacts", "users"],
+];
+function MobileNav({ current, tasks, onGo, onAdd }) {
+  return (
+    <nav className="mnav no-print" aria-label="Phone navigation">
+      {MOBILE_NAV.map(([k, l, ic]) =>
+        k === "add" ? (
+          <button key={k} className="mnav-add" onClick={onAdd} aria-label="Add an expense, photos or a document">
+            <span className="mnav-add-ic">
+              <Icon name="plus" size={24} stroke={2.4} />
+            </span>
+          </button>
+        ) : (
+          <button key={k} className={"mnav-i" + (current === k ? " on" : "")} onClick={() => onGo(k)} aria-current={current === k ? "page" : undefined}>
+            <span className="mnav-ic">
+              <Icon name={ic} size={21} stroke={current === k ? 2.2 : 1.8} />
+              {k === "tasks" && tasks > 0 && <em className="mnav-n">{tasks > 99 ? "99+" : tasks}</em>}
+            </span>
+            <span className="mnav-l">{l}</span>
+          </button>
+        ),
+      )}
+    </nav>
+  );
+}
+
+// ---------- the Add sheet ----------
+// deals: the active projects ({ f, name, st }); deal: the open one if it's active ({ id, name, street, photosUrl, photosNote })
+function QuickAddSheet({ open, start, deals, deal, connected, onConnect, onPickDeal, onAddExpense, onUploadDocs, onUploadPhotos, onClose }) {
+  const [step, setStep] = useState("menu"); // pick | menu | expense | photos | doc
+  const [busy, setBusy] = useState("");
+  const [done, setDone] = useState("");
+  const blank = () => ({ amount: "", cat: "Rehab / Construction", label: "", date: todayISO(), unpaid: false, files: [] });
+  const [x, setX] = useState(blank);
+  const [kind, setKind] = useState(QA_DOC_KINDS[0]);
+  const camRef = useRef(null);
+  const pickRef = useRef(null);
+  const target = useRef("expense");
+  useEffect(() => {
+    if (!open) return;
+    setBusy("");
+    setDone("");
+    setX(blank());
+    setStep(!deal ? "pick" : start || "menu");
+  }, [open]);
+  useEffect(() => {
+    if (open && deal && step === "pick") setStep(start || "menu");
+  }, [deal && deal.id]);
+  useEffect(() => {
+    if (!open) return;
+    const k = (e) => e.key === "Escape" && !busy && onClose();
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [open, busy]);
+  if (!open) return null;
+  const close = () => !busy && onClose();
+  const choose = (which, camera) => {
+    target.current = which;
+    const r = camera ? camRef.current : pickRef.current;
+    if (r) {
+      r.value = "";
+      r.click();
+    }
+  };
+  const gotFiles = async (list) => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    if (target.current === "expense") return setX((v) => ({ ...v, files: [...v.files, ...files] }));
+    if (target.current === "photos") {
+      setBusy(`Uploading ${files.length} photo${files.length === 1 ? "" : "s"}…`);
+      const n = await onUploadPhotos(files);
+      setBusy("");
+      if (n) setDone(`${n} photo${n === 1 ? "" : "s"} added to ${deal.street}`);
+      return;
+    }
+    setBusy(`Uploading ${files.length === 1 ? "the document" : files.length + " documents"}…`);
+    const n = await onUploadDocs(files, kind);
+    setBusy("");
+    if (n) setDone(`${n === 1 ? "Document" : n + " documents"} added to ${deal.street}`);
+  };
+  const saveExpense = async () => {
+    const amount = parseFloat(String(x.amount).replace(/[$,\s]/g, "")) || 0;
+    if (!amount && !x.label.trim()) return;
+    setBusy(x.files.length ? "Saving and uploading the receipt…" : "Saving…");
+    const ok = await onAddExpense({ date: x.date || todayISO(), cat: x.cat, label: x.label.trim(), amount, ...(x.unpaid ? { unpaid: true } : {}) }, x.files);
+    setBusy("");
+    setDone(
+      `${fmt(amount)} added to ${deal.street}'s expenses` +
+        (!x.files.length ? "" : ok ? ", with the receipt" : ". The receipt didn't upload: attach it from the expense's line in Expenses"),
+    );
+    setX(blank());
+  };
+  const head =
+    step === "pick" ? "Which project?" : step === "expense" ? "Add an expense" : step === "photos" ? "Add photos" : step === "doc" ? "Add a document" : "Add to the project";
+  return (
+    <div className="qa-wrap no-print" role="dialog" aria-modal="true" aria-label={head}>
+      <div className="qa-scrim" onClick={close} />
+      <div className="qa-sheet">
+        <div className="qa-grab" />
+        <div className="qa-h">
+          {step !== "menu" && step !== "pick" && !done && (
+            <button className="qa-back" onClick={() => setStep("menu")} aria-label="Back">
+              <Icon name="back" size={18} />
+            </button>
+          )}
+          <div className="qa-ht">
+            <b>{head}</b>
+            {deal && step !== "pick" && (
+              <button className="qa-deal" onClick={() => !busy && setStep("pick")} disabled={!!busy}>
+                {deal.street} <Icon name="down" size={13} />
+              </button>
+            )}
+          </div>
+          <button className="qa-x" onClick={close} aria-label="Close">
+            <Icon name="x" size={18} />
+          </button>
+        </div>
+        <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => gotFiles(e.target.files)} />
+        <input ref={pickRef} type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => gotFiles(e.target.files)} />
+        {!connected ? (
+          <div className="qa-body">
+            <p className="qa-note">Connect Google to add to a project: everything is saved in the team's Drive.</p>
+            <button className="qa-primary" onClick={onConnect}>
+              Connect Google
+            </button>
+          </div>
+        ) : done ? (
+          <div className="qa-body qa-done">
+            <span className="qa-done-ic">
+              <Icon name="check" size={26} stroke={2.4} />
+            </span>
+            <p>{done}</p>
+            <div className="qa-row2">
+              <button className="qa-sec" onClick={() => (setDone(""), setStep("menu"))}>
+                Add more
+              </button>
+              <button className="qa-primary" onClick={onClose}>
+                Done
+              </button>
+            </div>
+          </div>
+        ) : step === "pick" ? (
+          <div className="qa-body">
+            {deals.length === 0 ? (
+              <p className="qa-note">No active projects. Expenses, photos and documents go to deals under contract, in rehab or on the market.</p>
+            ) : (
+              <div className="qa-deals">
+                {deals.map((d) => (
+                  <button
+                    key={d.f.id}
+                    className={"qa-dealrow" + (deal && deal.id === d.f.id ? " on" : "")}
+                    disabled={!!busy}
+                    onClick={async () => {
+                      if (deal && deal.id === d.f.id) return setStep(start || "menu");
+                      setBusy("Opening the project…");
+                      await onPickDeal(d.f);
+                      setBusy("");
+                    }}
+                  >
+                    <b>{d.name.split(",")[0]}</b>
+                    <span>{d.name.split(",").slice(1).join(",").trim()}</span>
+                    <em className={"qa-st st-" + d.st}>{STAGE_LABEL[d.st] || d.st}</em>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : step === "menu" ? (
+          <div className="qa-body qa-tiles">
+            <button className="qa-tile" onClick={() => setStep("expense")}>
+              <span className="qa-tile-ic t1">
+                <Icon name="receipt" size={24} />
+              </span>
+              <b>Expense</b>
+              <span>Amount, category, receipt photo</span>
+            </button>
+            <button className="qa-tile" onClick={() => setStep("photos")}>
+              <span className="qa-tile-ic t2">
+                <Icon name="camera" size={24} />
+              </span>
+              <b>Photos</b>
+              <span>To the project's photos folder</span>
+            </button>
+            <button className="qa-tile" onClick={() => setStep("doc")}>
+              <span className="qa-tile-ic t3">
+                <Icon name="file" size={24} />
+              </span>
+              <b>Document</b>
+              <span>A contract, invoice or certificate</span>
+            </button>
+          </div>
+        ) : step === "expense" ? (
+          <div className="qa-body">
+            <label className="qa-f qa-amt">
+              <span>Amount</span>
+              <input inputMode="decimal" placeholder="$0" value={x.amount} onChange={(e) => setX({ ...x, amount: e.target.value })} aria-label="Amount" autoFocus />
+            </label>
+            <label className="qa-f">
+              <span>What for</span>
+              <input placeholder="e.g. Home Depot: drywall and screws" value={x.label} onChange={(e) => setX({ ...x, label: e.target.value })} aria-label="Description" />
+            </label>
+            <div className="qa-row2">
+              <label className="qa-f">
+                <span>Category</span>
+                <select value={x.cat} onChange={(e) => setX({ ...x, cat: e.target.value })} aria-label="Category">
+                  {ACTUAL_CATS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="qa-f">
+                <span>Date</span>
+                <input type="date" value={x.date} onChange={(e) => setX({ ...x, date: e.target.value })} aria-label="Date" />
+              </label>
+            </div>
+            <div className="seg qa-paid" role="group" aria-label="Paid">
+              <button className={!x.unpaid ? "on" : ""} onClick={() => setX({ ...x, unpaid: false })}>
+                Paid
+              </button>
+              <button className={x.unpaid ? "on" : ""} onClick={() => setX({ ...x, unpaid: true })}>
+                Not paid yet
+              </button>
+            </div>
+            <div className="qa-files">
+              {x.files.map((f, i) => (
+                <span key={i} className="qa-file">
+                  <Icon name={/pdf/.test(f.type) ? "file" : "camera"} size={14} /> {f.name || "photo"}
+                  <button onClick={() => setX({ ...x, files: x.files.filter((_, j) => j !== i) })} aria-label={`Remove ${f.name || "photo"}`}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="qa-row2">
+              <button className="qa-sec" onClick={() => choose("expense", true)}>
+                <Icon name="camera" size={17} /> Receipt photo
+              </button>
+              <button className="qa-sec" onClick={() => choose("expense", false)}>
+                <Icon name="clip" size={17} /> From files
+              </button>
+            </div>
+            <button className="qa-primary" onClick={saveExpense} disabled={!!busy || (!(parseFloat(String(x.amount).replace(/[$,\s]/g, "")) > 0) && !x.label.trim())}>
+              {busy || "Save expense"}
+            </button>
+          </div>
+        ) : step === "photos" ? (
+          <div className="qa-body">
+            <p className="qa-note">{deal.photosNote}</p>
+            <div className="qa-row2">
+              <button className="qa-primary" onClick={() => choose("photos", true)} disabled={!!busy}>
+                <Icon name="camera" size={18} /> Take a photo
+              </button>
+              <button className="qa-sec" onClick={() => choose("photos", false)} disabled={!!busy}>
+                <Icon name="folder" size={17} /> From the gallery
+              </button>
+            </div>
+            {busy && <p className="qa-busy">{busy}</p>}
+          </div>
+        ) : (
+          <div className="qa-body">
+            <label className="qa-f">
+              <span>Type</span>
+              <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Document type">
+                {QA_DOC_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="qa-row2">
+              <button className="qa-primary" onClick={() => choose("doc", true)} disabled={!!busy}>
+                <Icon name="camera" size={18} /> Scan with camera
+              </button>
+              <button className="qa-sec" onClick={() => choose("doc", false)} disabled={!!busy}>
+                <Icon name="clip" size={17} /> From files
+              </button>
+            </div>
+            {busy && <p className="qa-busy">{busy}</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+// the Documents types (the purchase / sale closing names are the ones the deal list's Docs column looks for)
+const QA_DOC_KINDS = ["Invoice", "Contractor agreement", "Scope of work", "Permit", "Insurance certificate", "Inspection report", "Purchase closing statement", "Sale closing statement", "Other"];
+const STAGE_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On market" };
+
+// ---------- Call and Text ----------
+// a US number saved without its country code ("(216) 555-0134") is dialed as +1, so a phone abroad (an Israeli SIM
+// next to a US line) still reaches it; numbers that already carry a + stay as they are
+const telNumber = (phone) => {
+  const raw = String(phone || "").trim();
+  if (!raw) return "";
+  const d = raw.replace(/[^\d]/g, "");
+  if (/^\+/.test(raw)) return "+" + d;
+  if (d.length === 10) return "+1" + d;
+  if (d.length === 11 && d[0] === "1") return "+" + d;
+  return d;
+};
+const telHref = (phone) => "tel:" + telNumber(phone);
+const smsHref = (phone) => "sms:" + telNumber(phone);
+// big Call / Text buttons for a thumb (shown on phones; the number itself stays a link everywhere)
+function PhoneActions({ phone, who }) {
+  if (!telNumber(phone)) return null;
+  return (
+    <span className="ph-acts">
+      <a className="ph-btn call" href={telHref(phone)} aria-label={`Call ${who || phone}`}>
+        <Icon name="phone" size={16} /> Call
+      </a>
+      <a className="ph-btn text" href={smsHref(phone)} aria-label={`Text ${who || phone}`}>
+        <Icon name="chat" size={16} /> Text
+      </a>
+    </span>
+  );
+}

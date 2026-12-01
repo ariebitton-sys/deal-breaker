@@ -473,7 +473,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                   <span className={"ct-role t-" + ctTone(c.role)}>{c.role || "Other"}</span>
                   <div className="ct-reach">
                     {c.phone && (
-                      <a href={`tel:${c.phone}`}>
+                      <a href={telHref(c.phone)}>
                         <Icon name="phone" size={13} /> {c.phone}
                       </a>
                     )}
@@ -483,6 +483,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                       </a>
                     )}
                     {(c.website || c.linkedin) && <span className="ct-web">{ctLinks(c)}</span>}
+                    {c.phone && <PhoneActions phone={c.phone} who={ctLabel(c)} />}
                   </div>
                   {chips(onProjects(c))}
                   <span className="ct-acts">
@@ -704,7 +705,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
               <div className="cp-line">
                 <span className={"ct-role t-" + ctTone(c.role)}>{c.role || "Other"}</span>
                 {c.phone && (
-                  <a href={`tel:${c.phone}`}>
+                  <a href={telHref(c.phone)}>
                     <Icon name="phone" size={13} /> {c.phone}
                   </a>
                 )}
@@ -715,6 +716,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
                 )}
                 {ctLinks(c)}
               </div>
+              {c.phone && <PhoneActions phone={c.phone} who={ctLabel(c)} />}
               {c.notes && <p className="cp-notes">{c.notes}</p>}
             </div>
             <div className="cp-acts">

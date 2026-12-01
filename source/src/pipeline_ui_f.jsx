@@ -119,10 +119,17 @@ const kappaMark = () => {
   }
 };
 // Global rail: portfolio-level views only. A deal's own tools live in the header tabs.
-function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSettings, collapsed, onToggle }) {
+// v90: on a phone the rail is a drawer (opened from the header's menu button); "Install app" when Chrome offers it
+function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSettings, collapsed, onToggle, drawer, onCloseDrawer }) {
   const mark = kappaMark();
+  const inst = useInstallPrompt();
   return (
-    <aside className={"sidebar no-print" + (collapsed ? " collapsed" : "")} aria-label="Main navigation">
+    <aside className={"sidebar no-print" + (collapsed ? " collapsed" : "") + (drawer ? " drawer-open" : "")} aria-label="Main navigation">
+      {onCloseDrawer && (
+        <button className="sb-drawer-x" onClick={onCloseDrawer} aria-label="Close the menu">
+          <Icon name="x" size={18} />
+        </button>
+      )}
       <div className="sb-titleblock" title="Kappa Real Estate Investments, Deal Breaker">
         <img className="sb-logo" src={logo} alt="Kappa Real Estate Investments" />
         {mark && <img className="sb-mark" src={mark} alt="" aria-hidden="true" />}
@@ -174,6 +181,11 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSetti
         </button>
       )}
       <div className="sb-grow" />
+      {inst.can && (
+        <button className="sb-link sb-install" onClick={inst.install} title={collapsed ? "Install the app" : "Install Deal Breaker as an app on this device"}>
+          <Icon name="install" size={17} /> <span className="sb-label">Install app</span>
+        </button>
+      )}
       <button className="sb-new" onClick={onNew} title={collapsed ? "New deal" : undefined}>
         <Icon name="plus" size={16} stroke={2.2} /> <span className="sb-label">New deal</span>
       </button>
@@ -187,7 +199,7 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSetti
   );
 }
 // Sticky header: Back, breadcrumb with the property switcher, search, account; the deal's tabs below.
-function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs, bell }) {
+function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs, bell, onMenu }) {
   const [open, setOpen] = useState(null); // "search" | "switch" | null
   const initials = (userEmail || "")
     .split("@")[0]
@@ -208,6 +220,11 @@ function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs,
   return (
     <header className={"topbar no-print" + (tabs ? " has-tabs" : "")}>
       <div className="tb-row">
+        {onMenu && (
+          <button className="tb-menu" onClick={onMenu} aria-label="Open the menu">
+            <Icon name="menu" size={20} />
+          </button>
+        )}
         {onBack && (
           <button className="tb-back" onClick={onBack} title="Back to the previous screen (Alt+←)" aria-label="Back to the previous screen">
             <Icon name="back" size={15} /> <span>Back</span>

@@ -961,10 +961,11 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
             </div>
             <div style={{ fontSize: 11.5, display: "flex", gap: 10, flexWrap: "wrap" }}>
               {c.phone && (
-                <a href={`tel:${c.phone}`} style={{ color: T.teal, textDecoration: "none", fontFamily: MONO }}>
+                <a href={telHref(c.phone)} style={{ color: T.teal, textDecoration: "none", fontFamily: MONO }}>
                   {c.phone}
                 </a>
               )}
+              {c.phone && <PhoneActions phone={c.phone} who={c.name || c.company} />}
               {c.email && (
                 <a href={`mailto:${c.email}`} style={{ color: T.teal, textDecoration: "none" }}>
                   {c.email}

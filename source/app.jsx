@@ -1065,6 +1065,20 @@ async function driveDelete(token, fileId) {
     throw e;
   }
 }
+// v90: a folder in Drive (the project's photos folder, made the first time photos are added from the phone)
+async function driveCreateFolder(token, parentId, name) {
+  const r = await fetch("https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink&supportsAllDrives=true", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
+  });
+  if (!r.ok) {
+    const e = new Error(`Drive folder: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return r.json();
+}
 async function driveUploadFile(token, folderId, file) {
   const arrayBuffer = await file.arrayBuffer();
   const boundary = "kappa_file_bnd_xyz";
@@ -4362,11 +4376,103 @@ function App() {
       setActuals((prev) => prev.map((a) => (a.id === entryId ? { ...a, files: [...(a.files || []), ...uploaded] } : a)));
       setDriveMsg(`✓ ${uploaded.length} file(s) uploaded`);
       clearMsgLater(2500);
+      return true;
     } catch (err) {
       setDriveMsg("❌ " + err.message);
+      return false;
     } finally {
       setFileUploading(null);
     }
+  };
+  // ---- v90: the phone's Add sheet: an expense with its receipt photo, photos, a document ----
+  const [quickAdd, setQuickAdd] = useState(null); // null | { start: "expense" | "photos" | "doc" | "menu" }
+  const [drawer, setDrawer] = useState(false);
+  const qaStreet = splitAddress(address)[0] || "Project";
+  const qaDeals = driveFiles
+    .map((f) => ({ f, name: f.name.replace(/\.json$/i, ""), st: summaries[f.id] && summaries[f.id].st }))
+    .filter((d) => ACTIVE_STAGES.includes(d.st))
+    .sort((a, b) => QA_STAGE_ORDER[a.st] - QA_STAGE_ORDER[b.st] || a.name.localeCompare(b.name));
+  const qaDeal =
+    loadedRef.current && ACTIVE_STAGES.includes(stage)
+      ? {
+          id: loadedRef.current.id,
+          name: address,
+          street: qaStreet,
+          photosNote: driveFolderId(photosUrl)
+            ? "Photos go to the project's photos folder in Drive."
+            : photosUrl
+            ? "The project's photos link isn't a Drive folder, so the photos are kept with its documents."
+            : "The project has no photos folder yet: one is made in the deals folder on Drive and linked to the project.",
+        }
+      : null;
+  const qaAddExpense = async (entry, files) => {
+    const id = numId();
+    setActuals((p) => [...p, { files: [], ...entry, id }]);
+    if (!files.length) return true;
+    const ready = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = await shrinkImage(files[i]);
+      ready.push(cameraNamed(f) ? renamed(f, `${qaStreet} - receipt - ${entry.label || entry.cat} - ${entry.date}${files.length > 1 ? ` (${i + 1})` : ""}`) : f);
+    }
+    return !!(await uploadEntryFiles(id, ready));
+  };
+  const qaUploadDocs = async (files, kind) => {
+    let n = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = await shrinkImage(files[i]);
+      const named = cameraNamed(f) ? renamed(f, `${qaStreet} - ${kind}${files.length > 1 ? ` (${i + 1})` : ""}`) : f;
+      if (await uploadDealDoc(named, kind)) n++;
+    }
+    return n;
+  };
+  const qaUploadPhotos = async (files) => {
+    if (!accessToken || !settings.folderId) {
+      setDriveMsg("⚠ Connect Google Drive first");
+      clearMsgLater(3000);
+      return 0;
+    }
+    let folder = driveFolderId(photosUrl);
+    const asDocs = !folder && !!photosUrl;
+    const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "");
+    let n = 0;
+    try {
+      if (!folder && !asDocs) {
+        const r = await withAuthRetry((tok) => driveCreateFolder(tok, settings.folderId, `${qaStreet} - Photos`));
+        folder = r.id;
+        setPhotosUrl(`https://drive.google.com/drive/folders/${r.id}`);
+      }
+      for (let i = 0; i < files.length; i++) {
+        const f = await shrinkImage(files[i]);
+        const named = cameraNamed(f) ? renamed(f, `${qaStreet} - ${stamp}${files.length > 1 ? `-${i + 1}` : ""}`) : f;
+        if (asDocs) {
+          if (await uploadDealDoc(named, "Site photo")) n++;
+        } else {
+          await withAuthRetry((tok) => driveUploadFile(tok, folder, named));
+          n++;
+        }
+      }
+      if (n) addLogEntry(`${n} site photo${n === 1 ? "" : "s"} added`);
+      setDriveMsg(`✓ ${n} photo${n === 1 ? "" : "s"} uploaded`);
+      clearMsgLater(2500);
+    } catch (e) {
+      setDriveMsg("❌ " + e.message);
+    }
+    return n;
+  };
+  // the app's shortcuts (long-press its icon): Add an expense, Tasks, Contacts
+  useEffect(() => {
+    if (LAUNCH_GO === "expense") setQuickAdd({ start: "expense" });
+    else if (LAUNCH_GO === "tasks" || LAUNCH_GO === "contacts") {
+      setPfFilter(LAUNCH_GO);
+      setCtSel(null);
+      goPortfolio();
+    }
+  }, []);
+  const mnavGo = (k) => {
+    setDrawer(false);
+    setPfFilter(k);
+    setCtSel(null);
+    goPortfolio();
   };
   const addEntryLink = (entryId, url, label) => {
     const u = String(url || "").trim();
@@ -4829,12 +4935,38 @@ function App() {
           {driveMsg.replace(/^[✓⚠❌↻]\s*/, "")}
         </div>
       )}
+      <MobileNav
+        current={view === "portfolio" ? normDash(pfFilter) : ACTIVE_STAGES.includes(stage) ? "active" : ""}
+        tasks={allTasks.length}
+        onGo={mnavGo}
+        onAdd={() => {
+          setDrawer(false);
+          setQuickAdd({ start: "menu" });
+        }}
+      />
+      <QuickAddSheet
+        open={!!quickAdd}
+        start={quickAdd ? quickAdd.start : "menu"}
+        deals={qaDeals}
+        deal={qaDeal}
+        connected={!!accessToken && !!settings.folderId}
+        onConnect={signIn}
+        onPickDeal={(f) => loadDeal(f, { mode: "expenses" })}
+        onAddExpense={qaAddExpense}
+        onUploadDocs={qaUploadDocs}
+        onUploadPhotos={qaUploadPhotos}
+        onClose={() => setQuickAdd(null)}
+      />
+      {drawer && <div className="sb-scrim no-print" onClick={() => setDrawer(false)} />}
       <div className={"app-shell" + (railCollapsed ? " rail-collapsed" : "")}>
         <Sidebar
           logo={LOGO}
           view={view}
           filter={normDash(pfFilter)}
+          drawer={drawer}
+          onCloseDrawer={() => setDrawer(false)}
           onFilter={(k) => {
+            setDrawer(false);
             setPfFilter(k);
             setCtSel(null);
             goPortfolio();
@@ -4846,12 +4978,21 @@ function App() {
                   name: splitAddress(address)[0],
                   mode,
                   dirty,
-                  go: goProject,
+                  go: (k) => {
+                    setDrawer(false);
+                    goProject(k);
+                  },
                 }
               : null
           }
-          onNew={requestNewDeal}
-          onSettings={() => setShowSettings(true)}
+          onNew={() => {
+            setDrawer(false);
+            requestNewDeal();
+          }}
+          onSettings={() => {
+            setDrawer(false);
+            setShowSettings(true);
+          }}
           collapsed={railCollapsed}
           onToggle={toggleRail}
         />
@@ -4885,6 +5026,7 @@ function App() {
             connected={!!accessToken}
             userEmail={userEmail}
             onConnect={signIn}
+            onMenu={() => setDrawer(true)}
             onBack={navIndex > 0 ? goBack : null}
             finder={{ files: driveFiles, summaries, onOpen: (f) => loadDeal(f), onDelete: deleteDeal, onRefresh: () => refreshFiles() }}
             bell={accessToken ? <TaskBell tasks={allTasks} seenAt={tasksSeen} onSeen={markTasksSeen} onOpenTask={openTasksScreen} onOpenAll={() => openTasksScreen(null)} /> : null}

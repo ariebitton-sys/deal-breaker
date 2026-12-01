@@ -15,6 +15,7 @@ function makeDrive() {
     clock = Date.parse("2026-11-10T10:00:00Z");
   const tick = () => new Date((clock += 60000)).toISOString();
   const calls = [];
+  const made = []; // folders the app created
   const add = (name, content, extra = {}) => {
     const id = "f" + seq++;
     files[id] = { id, name, content: JSON.stringify(content), modifiedTime: tick(), appProperties: {}, lastModifyingUser: { displayName: "Partner", emailAddress: "partner@kappainv.com" }, ...extra };
@@ -84,6 +85,13 @@ function makeDrive() {
       delete files[m[1]];
       return json({});
     }
+    if (u.pathname === "/drive/v3/files" && method === "POST") {
+      // a new folder (v90: a project's photos folder)
+      const md = JSON.parse(opts.body);
+      const id = "d" + seq++;
+      made.push({ id, ...md });
+      return json({ id, name: md.name, webViewLink: "https://drive.google.com/drive/folders/" + id });
+    }
     if (u.pathname === "/upload/drive/v3/files" && method === "POST") {
       const { meta: md, content } = parseMultipart(opts.body);
       const id = "f" + seq++;
@@ -107,7 +115,7 @@ function makeDrive() {
     }
     throw new Error("Unhandled fetch " + method + " " + url);
   };
-  return { files, bins, folders, addBinary, add, handle, calls, rejected, touch: (id, by) => ((files[id].modifiedTime = tick()), (files[id].lastModifyingUser = { displayName: by || "Partner", emailAddress: "partner@kappainv.com" })) };
+  return { files, bins, folders, made, addBinary, add, handle, calls, rejected, touch: (id, by) => ((files[id].modifiedTime = tick()), (files[id].lastModifyingUser = { displayName: by || "Partner", emailAddress: "partner@kappainv.com" })) };
 }
 
 // Default answers from the free map services, for a property at 4623 Carrollton Ave, Indianapolis.

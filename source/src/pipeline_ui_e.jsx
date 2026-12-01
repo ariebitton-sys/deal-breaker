@@ -80,6 +80,9 @@ const ICONS = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   phone: "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2",
   mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  chat: "M4 5h16v11H9l-5 4zM8 9.5h8M8 12.5h5",
+  install: "M12 3v11M7.5 9.5L12 14l4.5-4.5M5 17v3h14v-3",
 };
 function Icon({ name, size = 16, stroke = 1.8, style }) {
   return (
