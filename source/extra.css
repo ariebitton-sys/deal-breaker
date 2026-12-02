@@ -1636,8 +1636,9 @@ body.gt-printing .gt-r,body.gt-printing .gt-bar,body.gt-printing .gt-dia{break-i
 .fn.filtered .fn-step:not(.on){opacity:.5}
 .fn-ico{width:38px;height:38px;border-radius:11px;background:var(--st-tint);color:var(--st-fg);display:flex;align-items:center;justify-content:center}
 .fn-step .fn-step-l{font-size:14px;font-weight:700;color:var(--ink);gap:6px;white-space:nowrap}
-.fn-step .fn-step-l::before{content:attr(data-n);color:var(--st-fg);font-weight:800}
-.fn-step b{font-size:13px;font-weight:600;letter-spacing:0;color:#334155}
+.fn-step[data-step]::after{content:"Step " attr(data-step);position:absolute;top:12px;right:12px;font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;line-height:1;color:var(--st-ink);background:var(--st-tint);border-radius:999px;padding:4px 8px}
+.fn-step b{display:flex;align-items:baseline;gap:5px;font-size:13px;font-weight:600;letter-spacing:0;color:#475569}
+.fn-step .fn-n{font-size:22px;font-weight:800;letter-spacing:-.02em;line-height:1.05;color:var(--ink)}
 .fn-step em{font-size:12px;color:#64748B}
 .fn-arrow{display:flex;align-items:center;color:#94A3B8}
 @media (max-width:640px){.fn-arrow{display:none}.fn-step{flex-basis:130px}}

@@ -759,6 +759,8 @@ function PipelineFunnel({ stages, deals, value, onChange }) {
   const worth = rows.reduce((t, r) => t + r.v, 0);
   const pick = (st) => onChange(value === st ? "all" : st);
   // v74: the stages as numbered cards joined by arrows, each in its own color; click one to filter
+  // v91: the step number sits apart as a "STEP n" tag in the card's corner, and the deal count is the big number,
+  // so "2 Under contract" can't be read as two deals under contract
   return (
     <section className={"fn no-print" + (value !== "all" ? " filtered" : "")} aria-label="Pipeline by stage">
       <div className="fn-top">
@@ -781,15 +783,13 @@ function PipelineFunnel({ stages, deals, value, onChange }) {
                   <Icon name="arrow" size={18} stroke={2.2} />
                 </span>
               )}
-              <button className={"fn-step" + (value === r.st ? " on" : "") + (r.n === 0 ? " zero" : "")} style={stageVars(r.st)} onClick={() => pick(r.st)} aria-pressed={value === r.st}>
+              <button className={"fn-step" + (value === r.st ? " on" : "") + (r.n === 0 ? " zero" : "")} style={stageVars(r.st)} onClick={() => pick(r.st)} aria-pressed={value === r.st} data-step={stageIdx(r.st) + 1}>
                 <span className="fn-ico">
                   <Icon name={m.icon} size={20} stroke={2} />
                 </span>
-                <span className="fn-step-l" data-n={stageIdx(r.st) + 1}>
-                  {m.label}
-                </span>
+                <span className="fn-step-l">{m.label}</span>
                 <b>
-                  {r.n} {r.n === 1 ? "deal" : "deals"}
+                  <span className="fn-n">{r.n}</span> {r.n === 1 ? "deal" : "deals"}
                 </b>
                 <em>{r.n ? `${fmtK(r.v)} ${r.st === "sold" ? "realized" : "forecast"}` : "none yet"}</em>
               </button>
