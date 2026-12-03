@@ -135,7 +135,6 @@ const FC_ROWS = [
   ["selling", "Selling"],
   ["other", "Other"],
 ];
-const fcPct = (v) => `${(v * 100).toFixed(1)}%`;
 const fcSigned = (v) => (v >= 0 ? "+" : "−") + fmt(Math.abs(v));
 
 function ForecastTab({ ctx, setMgmt, addLog }) {
@@ -296,108 +295,6 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
           </section>
         ))}
       </div>
-
-      <section className="dcard fc-cmp">
-        <div className="dcard-h">
-          <Icon name="calc" /> Compare
-          <span className="dcard-r">{plan.saved ? "against the plan saved at analysis" : "against the current Flip analysis (no plan saved)"}</span>
-        </div>
-        <div className="fc-tbl-wrap">
-          <table className="fc-tbl">
-            <thead>
-              <tr>
-                <th />
-                <th>Plan</th>
-                {res.map(({ sc }) => (
-                  <th key={sc.id} className={sc.main ? "main" : ""}>
-                    {sc.name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="fc-price">
-                <td>Sale price</td>
-                <td>{fmt(plan.price)}</td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id}>{fmt(f.price)}</td>
-                ))}
-              </tr>
-              {FC_ROWS.map(([k, l]) => (
-                <tr key={k}>
-                  <td>{l}</td>
-                  <td>{plan.rows[k] ? fmt(plan.rows[k]) : "—"}</td>
-                  {res.map(({ sc, f }) => {
-                    const d = f.rows[k] - plan.rows[k];
-                    return (
-                      <td key={sc.id}>
-                        {f.rows[k] ? fmt(f.rows[k]) : "—"}
-                        {Math.abs(d) >= 1 && <em className={d > 0 ? "neg" : "pos"}>{fcSigned(d)}</em>}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-              <tr className="fc-sum">
-                <td>Total cost</td>
-                <td>{fmt(plan.total)}</td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id}>{fmt(f.total)}</td>
-                ))}
-              </tr>
-              <tr className="fc-net">
-                <td>Net profit</td>
-                <td>{fmt(plan.profit)}</td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id} className={f.profit < 0 ? "neg" : ""}>
-                    {fmt(f.profit)}
-                    <em className={f.profit - plan.profit < 0 ? "neg" : "pos"}>{fcSigned(f.profit - plan.profit)}</em>
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td>Return on cost</td>
-                <td>{fcPct(plan.roc)}</td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id}>{fcPct(f.roc)}</td>
-                ))}
-              </tr>
-              <tr>
-                <td>Break-even sale price</td>
-                <td>{fmt(plan.breakEven)}</td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id}>{fmt(f.breakEven)}</td>
-                ))}
-              </tr>
-              <tr>
-                <td>Months held</td>
-                <td>{plan.held.toFixed(1)}</td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id}>
-                    {f.held.toFixed(1)}
-                    <em className="dim">sale {fmtDate(f.saleDate)}</em>
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td>Grade</td>
-                <td>
-                  <span className={"fc-grade " + gradeTone(plan.grade)}>{plan.grade}</span>
-                </td>
-                {res.map(({ sc, f }) => (
-                  <td key={sc.id}>
-                    <span className={"fc-grade " + gradeTone(f.grade)}>{f.grade}</span>
-                  </td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div className="fc-note">
-          Costs so far are the actual ones (paid, owed, and estimates for holding costs not recorded). From today each scenario adds the rehab and project management still to pay, holding and interest
-          until its sale date (interest under the deal's Financing terms), and selling costs at its price.
-        </div>
-      </section>
 
       <section className="dcard fc-sens">
         <div className="dcard-h">

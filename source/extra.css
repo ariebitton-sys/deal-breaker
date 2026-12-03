@@ -1799,12 +1799,11 @@ body.gt-printing .gt-r,body.gt-printing .gt-bar,body.gt-printing .gt-dia{break-i
 .fc-profit.g-d{background:#FEF2F2;border-color:#FECACA}
 .fc .dcard-h{border-bottom:none;font-size:15.5px;font-weight:700;padding:15px 18px 10px;gap:10px}
 .fc .dcard-h>svg:first-child{width:34px;height:34px;padding:8px;box-sizing:border-box;border-radius:10px;flex:0 0 auto}
-.fc-cmp .dcard-h>svg:first-child{background:#EDE9FE;color:#6D28D9}
 .fc-sens .dcard-h>svg:first-child{background:#CCFBF1;color:#0F766E}
 .fc-tbl th.main{color:#0E7C86}
 .fc-tbl tr.fc-net td{background:#F8FAFC}
 .fc-grid td.base{background:#E6F4F5;color:#0B5F66}
-.fc-cmp,.fc-sens{overflow:hidden}
+.fc-sens{overflow:hidden}
 .grp-head>div:first-of-type{flex:1}
 .rail-stats em{font-size:11px}
 .fc-grade{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;background:#F1F5F9;color:#334155}

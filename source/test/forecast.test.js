@@ -105,18 +105,14 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   await commit(field(1, "Rehab, total"), "135000");
   const p2 = profitOf({ price: 375000, rehab: 135000, pm: 5000 });
   assert(profit(1) === money(p2), `sale $375,000, rehab $135,000: ${money(p2)}`);
-  const head = [...doc.querySelectorAll(".fc-cmp thead th")].map((x) => x.textContent);
-  assert(head.join("|") === "|Plan|Expected|Conservative", "compare: plan and the two scenarios");
-  const rowOf = (l) => [...doc.querySelectorAll(".fc-cmp tbody tr")].find((x) => x.firstChild.textContent === l);
-  assert(rowOf("Rehab").children[3].textContent === "$135,000+$35,000" && rowOf("Project management").children[2].textContent === "$5,000−$5,000", "rehab +$35,000 over plan; PM $5,000 under");
-  assert(rowOf("Selling").children[3].textContent.startsWith("$18,750"), "selling costs at the lower price: 5% of $375,000");
+  assert(!doc.querySelector(".fc-cmp") && !/Compare/.test(doc.querySelector(".fc").textContent), "v93: no Compare table (removed: the scenario cards say it)");
 
   console.log("4. Other changes, the forecast and the overview");
   await click(btn("Other change (a cost, or a negative amount for a saving)", cards()[1]));
   await commit(cards()[1].querySelector('[aria-label="Change"]'), "Contingency");
   await commit(cards()[1].querySelector('[aria-label="Change amount"]'), "5000");
   const p3 = profitOf({ price: 375000, rehab: 135000, pm: 5000, extra: 5000 });
-  assert(profit(1) === money(p3) && rowOf("Other").children[3].textContent.startsWith("$5,000"), "a $5,000 contingency: under Other, and interest on it");
+  assert(profit(1) === money(p3), "a $5,000 contingency, and interest on it");
   await click(btn("Use as forecast", cards()[1]));
   assert(cards()[1].querySelector(".fc-main") && !cards()[0].querySelector(".fc-main"), "Conservative is now the forecast");
   const sens = doc.querySelector(".fc-sens");
