@@ -542,6 +542,8 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
       <div className="milestones" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(230px,1fr))", gap: 6 }}>
         {r.milestones.map((x) => {
           const [lbl, c] = STATUS[x.status] || STATUS.todo;
+          // v92: the work package a stage belongs to, when there are several (the house, the garage)
+          const xpk = x.pk && pkList(mgmt).length > 1 ? pkById(mgmt, x.pk) : null;
           return (
             <div
               key={x.id}
@@ -575,8 +577,13 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
               </button>
               <span style={{ flex: 1, minWidth: 0 }} title={x.scope || ""}>
                 <span style={{ display: "block", fontSize: 12, color: x.status === "done" ? T.txtDim : T.txt }}>{x.label}</span>
-                {(num(x.budget) > 0 || x.scope) && (
+                {(num(x.budget) > 0 || x.scope || xpk) && (
                   <span style={{ display: "block", fontSize: 10.5, color: T.txtMute, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {xpk && (
+                      <span className={"ms-pk s-" + pkStatus(xpk)} title={`${xpk.name}: ${PK_STATUS_LABEL[pkStatus(xpk)]}`}>
+                        {xpk.name}
+                      </span>
+                    )}
                     {num(x.budget) > 0 && <b style={{ fontFamily: MONO, color: T.txtDim }}>{fmt(num(x.budget))}</b>}
                     {num(x.budget) > 0 && x.scope ? ", " : ""}
                     {x.scope}

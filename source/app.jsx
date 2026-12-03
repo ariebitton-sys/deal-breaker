@@ -2262,7 +2262,8 @@ function App() {
   const [drawFee, setDrawFee] = useState(DEFAULTS.drawFee);
   const [pm, setPm] = useState(DEFAULTS.pm);
   const [transition, setTransition] = useState(null);
-  const [aiModal, setAiModal] = useState(null); // {kind:'closing'|'sow', side, origin, existing}
+  const [aiModal, setAiModal] = useState(null); // {kind:'closing'|'sow'|'contract'|'invoice', side, origin, existing, targetPk}
+  const [pkWin, setPkWin] = useState(null); // v92: the work package open in its window (an id)
   const setImportSide = (sd, origin) => setAiModal(sd ? { kind: "closing", side: sd, origin: origin || "" } : null);
   const [conflict, setConflict] = useState(null);
   const [summaries, setSummaries] = useState(() => {
@@ -4011,52 +4012,139 @@ function App() {
     }
     if (ref) setActuals((p) => p.map((a) => (a.id === id ? { ...a, files: [...(a.files || []), ref] } : a)));
   };
-  const applySow = ({ analysisId, milestones, review, opts, repairTotal: rt, contractor, source, docType }) => {
-    const fresh = milestones.map((x) => ({ id: uid(), label: x.name, status: "todo", budget: x.cost, scope: x.scope, trade: x.trade, src: "sow" }));
+  // v92: a contractor's SOW, bid or agreement → work packages (mgmt.rehab.packages), their stages (the contractor's
+  // sections, with the line items as printed) and their payments in Lien waivers, to the package's contractor.
+  // Payments already paid, or with waivers sent, are never replaced. A stage read again under the same name keeps its
+  // id and progress (so expenses assigned to it, the Schedule and payments tied to it stay).
+  const applyScope = ({ analysisId, kind, packages, review, opts, repairTotal: rt, signed, startDate, contractor, source, docType }) => {
+    const c = contractor || {};
+    const today = todayISO();
     setMgmt((mm) => {
-      let next = { ...mm, rehab: { ...mm.rehab, milestones: opts.mode === "append" ? [...mm.rehab.milestones, ...fresh] : fresh } };
-      if (opts.addContact && contractor && !mm.contacts.some((c) => (c.name || c.company || "").toLowerCase() === contractor.toLowerCase()))
-        next = { ...next, contacts: [...next.contacts, { id: uid(), role: "Contractor", name: contractor, company: "", phone: "", email: "" }] };
+      let ms = [...mm.rehab.milestones];
+      let pkl = pkList(mm).map((x) => ({ ...x }));
+      const anyPays = packages.some((P) => P.pays && P.pays.length && P.status !== "dropped");
+      let L = mm.liens ? lwOf(mm) : anyPays ? lwStartFrom(mm, settings.lienCfg || {}) : null;
+      // stages from an earlier reading, in no package: replaced (one with the same name passes on its progress)
+      let legacyAt = -1;
+      const legacyPool = [];
+      if (opts.legacyMs && packages.some((P) => P.stages && P.stagesMode === "replace")) {
+        legacyAt = ms.findIndex((x) => !x.pk);
+        ms.forEach((x) => !x.pk && legacyPool.push(x));
+        ms = ms.filter((x) => !!x.pk);
+      }
+      // payments from an earlier reading, in no package, with nothing sent or paid: replaced by the document's
+      if (L && anyPays && opts.payMode === "replace") L = { ...L, payments: L.payments.filter((q) => q.pk || lwLocked(L, q)) };
+      const carry = ({ id, label, budget, scope, items, pk, src, scaled, ...rest }) => rest;
+      const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+      const ids = [];
+      const statusTo = [];
+      let lastAt = -1;
+      packages.forEach((P, n) => {
+        const ex = P.match ? pkl.find((x) => x.id === P.match) : null;
+        const id = ex ? ex.id : uid();
+        ids[n] = id;
+        const keep = P.status === "keep";
+        const pk = ex ? { ...ex } : { id, name: P.name, kind: P.kind, status: "open", optional: false, amount: 0, who: null, bid: null };
+        if (!keep) {
+          if (P.amount > 0) pk.amount = P.amount;
+          if (c.company || c.name) pk.who = { company: c.company || "", name: c.name || "", email: c.email || "", phone: c.phone || "" };
+          if (!pk.bid && P.amount > 0) pk.bid = { company: c.company || c.name || "", amount: P.amount, src: analysisId || "" };
+          if (analysisId) pk.src = analysisId;
+          pk.kind = P.kind;
+          if (P.status === "signed") pk.signedOn = (signed && signed.date) || pk.signedOn || today;
+          statusTo[n] = P.status;
+        }
+        const parked = pk.status === "dropped";
+        // the stages: the contractor's sections
+        let stages = parked ? pk.parked || [] : ms.filter((x) => x.pk === id);
+        if (P.stages && P.stagesMode === "replace") {
+          const own = [...stages];
+          const fresh = P.stages.map((st) => {
+            let k = own.findIndex((y) => same(y.label, st.label));
+            let prev = k >= 0 ? own.splice(k, 1)[0] : null;
+            if (!prev) {
+              k = legacyPool.findIndex((y) => same(y.label, st.label));
+              prev = k >= 0 ? legacyPool.splice(k, 1)[0] : null;
+            }
+            return { ...(prev ? carry(prev) : { status: "todo" }), id: prev ? prev.id : uid(), label: st.label, budget: st.budget, scope: st.scope, items: st.items, pk: id, src: "sow" };
+          });
+          if (parked) pk.parked = fresh;
+          else {
+            let at = ms.findIndex((x) => x.pk === id);
+            ms = ms.filter((x) => x.pk !== id);
+            if (at < 0) at = lastAt >= 0 ? lastAt : legacyAt >= 0 ? legacyAt : ms.length;
+            at = Math.min(at, ms.length);
+            ms = [...ms.slice(0, at), ...fresh, ...ms.slice(at)];
+            lastAt = at + fresh.length;
+          }
+          stages = fresh;
+        } else if (!parked && stages.length) lastAt = ms.lastIndexOf(stages[stages.length - 1]) + 1;
+        // the payments, to the package's contractor (listed in Who can file a lien, or added)
+        if (P.pays && P.pays.length && L && P.status !== "dropped") {
+          const w = pk.who || c;
+          let party = lwPartyFor(L, w);
+          if (!party && (w.company || w.name)) {
+            party = { id: uid(), role: "contractor", company: w.company || w.name || "", name: w.company ? w.name || "" : "", email: w.email || "", phone: w.phone || "", trade: "" };
+            L = { ...L, parties: [...L.parties, party] };
+          } else if (party) {
+            const fill = { email: party.email || w.email || "", phone: party.phone || w.phone || "", name: party.name || (party.company ? w.name || "" : "") };
+            L = { ...L, parties: L.parties.map((x) => (x.id === party.id ? { ...x, ...fill } : x)) };
+          }
+          const msFor = (x) => x.ms || (x.stage >= 0 && P.stagesMode === "replace" ? (stages[x.stage] || {}).id || "" : (stages.find((y) => same(y.label, x.stageName)) || {}).id || "");
+          const fresh = P.pays.map((x) => ({
+            id: uid(),
+            pk: id,
+            ...(party ? { party: party.id } : {}),
+            amount: x.amount,
+            note: x.note,
+            planned: x.wk ? "" : x.date || "",
+            ms: x.wk ? "" : msFor(x),
+            ...(x.wk > 0 ? { wk: x.wk } : {}),
+            ...(x.printed ? { printed: x.printed } : {}),
+            through: "",
+            final: !!x.final,
+            paidOn: "",
+            subs: [],
+          }));
+          let pays = L.payments.filter((q) => !(opts.payMode === "replace" && q.pk === id && !lwLocked(L, q)));
+          if (fresh.some((x) => x.final)) pays = pays.map((q) => (q.pk === id && q.final && !q.paidOn ? { ...q, final: false } : q));
+          const at = pays.map((q) => q.pk).lastIndexOf(id);
+          L = { ...L, payments: at >= 0 ? [...pays.slice(0, at + 1), ...fresh, ...pays.slice(at + 1)] : [...pays, ...fresh] };
+        }
+        pkl = ex ? pkl.map((x) => (x.id === id ? pk : x)) : [...pkl, pk];
+      });
+      // a package that starts after another one (the garage after the house): its weekly draws count from there
+      packages.forEach((P, n) => {
+        if (P.after == null || P.after < 0 || P.status === "keep") return;
+        const m = packages.findIndex((Q) => Q.idx === P.after);
+        if (m >= 0 && ids[m] !== ids[n]) pkl = pkl.map((x) => (x.id === ids[n] && !x.start ? { ...x, after: ids[m] } : x));
+      });
+      let next = { ...mm, rehab: { ...mm.rehab, milestones: ms, packages: pkl }, ...(L ? { liens: L } : {}) };
+      // statuses last: "Not doing" puts the stages aside and drops its unsent payments; picking one up brings them back
+      packages.forEach((P, n) => {
+        if (!statusTo[n]) return;
+        next = pkSetStatus(next, ids[n], statusTo[n] === "optional" ? "open" : statusTo[n], statusTo[n] === "optional");
+      });
+      if (opts.addContact && (c.company || c.name) && !next.contacts.some((x) => sameContact(x, c)))
+        next = { ...next, contacts: [...next.contacts, { id: uid(), role: "Contractor", name: c.name || "", company: c.company || "", phone: c.phone || "", email: c.email || "" }] };
       return next;
     });
     if (opts.setRepair && rt > 0) {
       setUseRepairBuilder(false);
       setManualRepair(Math.round(rt));
     }
-    const total = milestones.reduce((t, x) => t + x.cost, 0);
-    addLogEntry(
-      `${opts.mode === "append" ? "Added" : "Created"} ${milestones.length} milestones from the SOW${contractor ? ` (${contractor})` : ""}${total > 0 ? ` — ${fmt(total)}` : ""}${
-        opts.setRepair && rt > 0 ? `; rehab estimate set to ${fmt(rt)}` : ""
-      }`,
-    );
+    const what = packages
+      .map((P) => {
+        const st = P.status === "keep" ? "" : ` ${PK_STATUS_LABEL[P.status === "optional" ? "optional" : P.status] || ""}`.toLowerCase();
+        const bits = [P.stages && P.stagesMode === "replace" ? `${P.stages.length} stage${P.stages.length === 1 ? "" : "s"}` : "", P.pays && P.pays.length && P.status !== "dropped" ? `${P.pays.length} payment${P.pays.length === 1 ? "" : "s"}` : ""].filter(Boolean);
+        return `${P.name}${st}${P.amount > 0 && P.status !== "keep" ? ` ${fmt(P.amount)}` : ""}${bits.length ? ` (${bits.join(", ")})` : ""}`;
+      })
+      .join("; ");
+    addLogEntry(`Read ${kind === "contract" ? "the contractor agreement" : "the scope of work"}${c.company ? ` from ${c.company}` : ""}${signed ? " (signed)" : ""}: ${what}${opts.setRepair && rt > 0 ? `; rehab estimate set to ${fmt(rt)}` : ""}`);
     updateAnalysis(analysisId, { review, appliedAt: new Date().toISOString(), appliedBy: userEmail || "" });
     setAiModal(null);
-    if (opts.saveDoc && source) attachSource(source, analysisId, `Scope of Work${docType ? ` (${docType})` : ""}`, contractor ? { company: contractor } : null);
-    setDriveMsg("✓ Milestones created");
-    clearMsgLater(2500);
-  };
-  // v81: the payment schedule from the contractor agreement → Lien waivers. Payments already paid, or with waivers
-  // sent, are never replaced; the new ones come after them.
-  const applyContract = ({ analysisId, payments, review, opts, contractor, source, docType }) => {
-    const c = contractor || {};
-    setMgmt((mm) => {
-      const L = mm.liens ? lwOf(mm) : lwStartFrom(mm, settings.lienCfg || {});
-      const keep = opts.mode === "replace" ? L.payments.filter((p) => lwLocked(L, p)) : L.payments;
-      const anyFinal = payments.some((x) => x.final);
-      const fresh = payments.map((x) => ({ id: uid(), amount: x.amount, planned: x.planned || "", ms: x.ms || "", ...(x.wk > 0 ? { wk: x.wk } : {}), through: "", final: !!x.final, paidOn: "", subs: [], note: x.note || "" }));
-      let parties = L.parties;
-      const gcp = parties.find((p) => p.role === "contractor");
-      if (!gcp && opts.addGc && c.company)
-        parties = [...parties, { id: uid(), role: "contractor", company: c.company, name: c.name || "", email: c.email || "", phone: c.phone || "", trade: "" }];
-      else if (gcp && opts.fillGc) parties = parties.map((p) => (p === gcp ? { ...p, email: p.email || c.email || "", phone: p.phone || c.phone || "", name: p.name || c.name || "" } : p));
-      return { ...mm, liens: { ...L, parties, payments: [...keep.map((p) => (anyFinal && p.final && !p.paidOn ? { ...p, final: false } : p)), ...fresh] } };
-    });
-    const total = payments.reduce((t, x) => t + num(x.amount), 0);
-    addLogEntry(`Added ${payments.length} payment${payments.length === 1 ? "" : "s"} from the contractor agreement${c.company ? ` (${c.company})` : ""}${total > 0 ? ` — ${fmt(total)}` : ""}`);
-    updateAnalysis(analysisId, { review, appliedAt: new Date().toISOString(), appliedBy: userEmail || "" });
-    setAiModal(null);
-    if (opts.saveDoc && source) attachSource(source, analysisId, `Contractor agreement${docType ? ` (${docType})` : ""}`, c);
-    setDriveMsg("✓ Payments added");
+    if (opts.saveDoc && source) attachSource(source, analysisId, `${kind === "contract" ? "Contractor agreement" : "Scope of Work"}${docType ? ` (${docType})` : ""}`, c.company || c.name ? c : null);
+    setDriveMsg("✓ Applied");
     clearMsgLater(2500);
   };
   const applyImport = ({ analysisId, side, lines, review, price, purchaseEntry, credits, closingDate, opts, source, docType }) => {
@@ -4855,25 +4943,31 @@ function App() {
           }}
         />
       )}
-      {aiModal && aiModal.kind === "sow" && (
-        <SowImportModal
+      {aiModal && (aiModal.kind === "sow" || aiModal.kind === "contract") && (
+        <ScopeImportModal
           initialSource={aiModal.source || null}
           existing={aiModal.existing || null}
+          docKind={aiModal.kind}
           apiKey={settings.anthropicKey}
           driveApi={driveApi}
           ctx={{
             stage,
             address,
             repair: repairTotal,
-            milestones: mgmt.rehab.milestones,
+            mgmt,
             contacts: mgmt.contacts,
             analyses: mgmt.analyses,
             dealDocs: mgmt.docs,
             connected: !!accessToken && !!settings.folderId,
             hasBaseline: !!uwBaseline,
+            targetPk: aiModal.targetPk || "",
+            ...(() => {
+              const sa = rehabStartActs(mgmt, setMgmt, addLogEntry);
+              return { onPlan: sa.plan, onUnstart: sa.unstart, onKeep: sa.keep };
+            })(),
           }}
           onAnalyzed={saveAnalysis}
-          onApply={applySow}
+          onApply={applyScope}
           onClose={() => setAiModal(null)}
           onOpenSettings={() => {
             setAiModal(null);
@@ -4881,37 +4975,16 @@ function App() {
           }}
         />
       )}
-      {aiModal && aiModal.kind === "contract" && (
-        <ContractImportModal
-          initialSource={aiModal.source || null}
-          existing={aiModal.existing || null}
-          apiKey={settings.anthropicKey}
-          driveApi={driveApi}
-          ctx={(() => {
-            const Lc = lwOf(mgmt);
-            const sa = rehabStartActs(mgmt, setMgmt, addLogEntry);
-            return {
-              address,
-              mgmt,
-              onUnstart: sa.unstart,
-              onKeep: sa.keep,
-              onPlan: sa.plan,
-              milestones: lwMsChoices(mgmt, todayISO()),
-              schedSet: gtIsSet(mgmt.rehab),
-              payments: Lc.payments.map((p) => ({ id: p.id, amount: num(p.amount), locked: lwLocked(Lc, p) })),
-              gc: Lc.parties.find((p) => p.role === "contractor") || null,
-              analyses: mgmt.analyses,
-              dealDocs: mgmt.docs,
-              connected: !!accessToken && !!settings.folderId,
-            };
-          })()}
-          onAnalyzed={saveAnalysis}
-          onApply={applyContract}
-          onClose={() => setAiModal(null)}
-          onOpenSettings={() => {
-            setAiModal(null);
-            setShowSettings(true);
-          }}
+      {pkWin && pkById(mgmt, pkWin) && (
+        <PackageWindow
+          mgmt={mgmt}
+          setMgmt={setMgmt}
+          addLog={addLogEntry}
+          pkId={pkWin}
+          analyses={mgmt.analyses}
+          lienCfg={settings.lienCfg || {}}
+          onReadOffer={(id) => setAiModal({ kind: "sow", targetPk: id })}
+          onClose={() => setPkWin(null)}
         />
       )}
       {aiModal && aiModal.kind === "invoice" && (
@@ -5905,6 +5978,7 @@ function App() {
             onImportSow={(source) => setAiModal({ kind: "sow", origin: "ledger", source: source || null })}
             onReadInvoice={(source) => setAiModal({ kind: "invoice", source: source || null })}
             onReadContract={(source) => setAiModal({ kind: "contract", source: source || null })}
+            onEditPk={(id) => setPkWin(id)}
             directory={directory}
             onOpenContact={openContact}
             onOpenAnalysis={openAnalysis}

@@ -19,7 +19,8 @@ The source is in `source/`:
 | --- | --- |
 | `app.jsx` | Main app: calculator, state, Drive save/load |
 | `src/pipeline_core.jsx` | Deal model, stages, summaries, Drive and Claude helpers |
-| `src/pipeline_ui_*.jsx` | UI: stages and modals (a), deal cards (b), management (c), AI document import (d), icons, Flip analysis groups and results rail (e), navigation rail and header, dashboards with the pipeline funnel, project overview with Next up (f), utilities lookup, status and transfer tasks, with local rules for Indianapolis (Marion County), Cleveland (Cuyahoga County), Lake County and Northeast Ohio county defaults (g), Expenses & Documents: drop zone, ledger with category chips and search, expense window, budget rail, document viewer, invoice reader (h), Expense search across projects (i) |
+| `src/pipeline_ui_*.jsx` | UI: stages and modals (a), deal cards (b), management (c), AI document import (d), icons, Flip analysis groups and results rail (e), navigation rail and header, dashboards with the pipeline funnel, project overview with Next up (f), utilities lookup, status and transfer tasks, with local rules for Indianapolis (Marion County), Cleveland (Cuyahoga County), Lake County and Northeast Ohio county defaults (g), Expenses & Documents: drop zone, ledger with category chips and search, expense window, budget rail, document viewer, invoice reader, rehab budget by work package (h), Expense search across projects (i), Lien waivers, with a chain of payments per contractor and work package (o), work packages: the window to sign a package, keep it optional, give it to another contractor or drop it (r) |
+| Contractor documents | Since v92 one reader for the SOW, a bid or the agreement (`extractScope` in `pipeline_core.jsx`, the review window `ScopeImportModal` in `pipeline_ui_d.jsx`): it keeps the document's own structure, each work package (house, garage, permits) with its sections (the rehab stages) and line items as printed, and each package's payment schedule, which goes to Lien waivers with its contractor |
 | `head.html`, `extra.css`, `logo.html` | Page head, styles (v50 design tokens at the top of `extra.css`), embedded logo |
 | `VERSION` | Version label shown in the footer |
 | `test/` | Calculation regression tests and full-flow UI tests (jsdom) |
@@ -28,7 +29,7 @@ The source is in `source/`:
 cd source
 npm install        # once
 python3 build.py   # writes ../index.html
-npm test           # calc, flow, draft, key, utilities, navigation, sign-in, closing, team, PM, expenses, lien waiver, weekly draw, schedule, rehab start and other tests
+npm test           # calc, flow, draft, key, utilities, navigation, sign-in, closing, team, PM, expenses, lien waiver, weekly draw, schedule, rehab start, work package and other tests
 ```
 
 Then commit `index.html` together with the source change and push to `main`.

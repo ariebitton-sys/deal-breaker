@@ -1243,98 +1243,33 @@ const houseNo = (s) => {
   return m ? m[1] : null;
 };
 
-// ---------- Scope of Work (SOW) → rehab milestones ----------
-const SOW_TRADES = [
-  "demo",
-  "roof",
-  "exterior",
-  "structural",
-  "windows_doors",
-  "plumbing",
-  "electrical",
-  "hvac",
-  "permits",
-  "insulation_drywall",
-  "kitchen",
-  "bathrooms",
-  "flooring",
-  "paint",
-  "fixtures_finishes",
-  "landscaping",
-  "cleanup",
-  "other",
-];
-const SOW_SCHEMA = {
+// ---------- v92: contractor documents (SOW, bid, proposal, agreement) → work packages ----------
+// One reader for every contractor document. It keeps the document's own structure, exactly as printed: the
+// packages the job is priced in (e.g. the house and a detached garage, each with its own price, agreement and
+// draws; permits billed separately), each package's sections and line items with their amounts, its payment
+// schedule, the start and completion dates, and whether the document was signed. Nothing is regrouped or renamed.
+const SCOPE_DUE = ["date", "week", "stage", "signing", "start", "completion", "other"];
+const SCOPE_IN_DOC = ["included", "optional", "separate", "excluded"];
+const SCOPE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["document_type", "contractor", "property_address", "total", "payment_terms", "milestones"],
-  properties: {
-    document_type: { type: "string" },
-    contractor: { type: "string" },
-    property_address: { type: "string" },
-    total: { type: "number" },
-    payment_terms: { type: "string" },
-    milestones: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["name", "scope", "cost", "trade"],
-        properties: {
-          name: { type: "string" },
-          scope: { type: "string" },
-          cost: { type: "number" },
-          trade: { type: "string", enum: SOW_TRADES },
-        },
-      },
-    },
-  },
-};
-const SOW_PROMPT = `You are reading a Scope of Work (SOW) or contractor bid for a fix-and-flip rehab of a single-family house.
-
-Turn it into the project's rehab MILESTONES:
-- Group the line items into 5–15 practical milestones a project manager would track (e.g. "Demo & cleanout", "Roof", "Plumbing rough-in", "Kitchen", "Flooring", "Interior paint", "Final clean & punch list").
-- Order them the way the work is normally done: demo → roof/exterior → structural → windows/doors → rough-ins (plumbing, electrical, HVAC) → permits/inspections → insulation & drywall → kitchen & bathrooms → flooring → paint → fixtures & finishes → landscaping → final clean / punch list.
-- name: short (max 40 characters). scope: one or two sentences listing what is included, with quantities, sizes or materials when the document gives them.
-- cost: the sum of the prices of the line items in that milestone; 0 if the document shows no prices for them. Never invent prices.
-- trade: the closest category.
-- Only include work that is in the document. Keep permits/inspections, dumpsters and cleanup if they are listed.
-
-total: the document's grand total (if none is printed, the sum of all line-item prices; 0 if there are no prices).
-contractor: the contractor or company name ("" if not shown). property_address: as printed ("" if not shown).
-payment_terms: the payment or draw schedule as printed, condensed to one or two sentences ("" if none). document_type: a short name of the document.
-Return only the JSON object.`;
-async function extractSow(apiKey, payload) {
-  const out = await callClaudeDocWithFallback(apiKey, payload, SOW_PROMPT, SOW_SCHEMA);
-  if (!out || !Array.isArray(out.milestones) || !out.milestones.length) throw new Error("No scope items found in this document");
-  out.milestones = out.milestones.map((x) => ({
-    name: String(x.name || "").trim().slice(0, 60) || "Milestone",
-    scope: String(x.scope || "").trim(),
-    cost: Math.max(0, num(x.cost)),
-    trade: SOW_TRADES.includes(x.trade) ? x.trade : "other",
-  }));
-  out.total = num(out.total);
-  out.contractor = String(out.contractor || "").trim();
-  out.payment_terms = String(out.payment_terms || "").trim();
-  return out;
-}
-
-// ---------- Contractor agreement → the payment schedule for Lien waivers (v81) ----------
-const CONTRACT_DUE = ["date", "week", "milestone", "signing", "start", "completion", "other"];
-// v89: a weekly progress draw: the week of work it pays for (1 = the first week). From the model's "week"; in a
-// reading saved before v89, from the condition as printed ("verified work in week 3"). 0 = not a weekly draw.
-const contractWeek = (x) => {
-  if (!x) return 0;
-  const n = Math.round(num(x.week));
-  if (x.due === "week" && n > 0) return Math.min(n, 104);
-  if (["date", "signing", "start", "completion"].includes(x.due) || x.final || x.date) return 0;
-  const m = String(x.trigger || "").match(/\bweek\s*#?\s*(\d{1,3})\b/i);
-  return m && +m[1] > 0 && +m[1] <= 104 ? +m[1] : 0;
-};
-const CONTRACT_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["document_type", "contractor", "contact_name", "email", "phone", "property_address", "contract_date", "contract_total", "start_date", "completion_date", "payment_terms", "payments"],
+  required: [
+    "document_type",
+    "contractor",
+    "contact_name",
+    "email",
+    "phone",
+    "property_address",
+    "document_date",
+    "signed",
+    "signed_by",
+    "signed_date",
+    "start_date",
+    "completion_date",
+    "total",
+    "payment_terms",
+    "packages",
+  ],
   properties: {
     document_type: { type: "string" },
     contractor: { type: "string" },
@@ -1342,51 +1277,115 @@ const CONTRACT_SCHEMA = {
     email: { type: "string" },
     phone: { type: "string" },
     property_address: { type: "string" },
-    contract_date: { type: "string" },
-    contract_total: { type: "number" },
+    document_date: { type: "string" },
+    signed: { type: "boolean" },
+    signed_by: { type: "string" },
+    signed_date: { type: "string" },
     start_date: { type: "string" },
     completion_date: { type: "string" },
+    total: { type: "number" },
     payment_terms: { type: "string" },
-    payments: {
+    packages: {
       type: "array",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["covers", "amount", "percent", "due", "date", "week", "milestone", "trigger", "final"],
+        required: ["name", "kind", "in_document", "amount", "start_date", "completion_date", "duration_weeks", "starts_after", "sections", "options", "payments"],
         properties: {
-          covers: { type: "string" },
+          name: { type: "string" },
+          kind: { type: "string", enum: ["work", "fees"] },
+          in_document: { type: "string", enum: SCOPE_IN_DOC },
           amount: { type: "number" },
-          percent: { type: "number" },
-          due: { type: "string", enum: CONTRACT_DUE },
-          date: { type: "string" },
-          week: { type: "number" },
-          milestone: { type: "string" },
-          trigger: { type: "string" },
-          final: { type: "boolean" },
+          start_date: { type: "string" },
+          completion_date: { type: "string" },
+          duration_weeks: { type: "number" },
+          starts_after: { type: "string" },
+          sections: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["name", "amount", "items"],
+              properties: {
+                name: { type: "string" },
+                amount: { type: "number" },
+                items: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["name", "amount", "scope"],
+                    properties: { name: { type: "string" }, amount: { type: "number" }, scope: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["name", "amount", "scope"],
+              properties: { name: { type: "string" }, amount: { type: "number" }, scope: { type: "string" } },
+            },
+          },
+          payments: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["covers", "amount", "percent", "due", "date", "week", "stage", "trigger", "final"],
+              properties: {
+                covers: { type: "string" },
+                amount: { type: "number" },
+                percent: { type: "number" },
+                due: { type: "string", enum: SCOPE_DUE },
+                date: { type: "string" },
+                week: { type: "number" },
+                stage: { type: "string" },
+                trigger: { type: "string" },
+                final: { type: "boolean" },
+              },
+            },
+          },
         },
       },
     },
   },
 };
-const contractPrompt = (labels) => `You are reading an agreement between a real estate investor (the owner) and a general contractor for the rehab of a single-family house: a construction or contractor agreement, or a signed bid with a payment schedule.
+const scopePrompt = (labels) => `You are reading a contractor's document for the rehab of a single-family house: a scope of work (SOW), bid, proposal, estimate, invoice or construction agreement between the owner (a real estate investor) and the contractor.
 
-Find the PAYMENT SCHEDULE: every payment the owner makes to the contractor (deposit, draws, progress payments, retainage, final payment), in order. For each payment:
-- covers: what the payment is for, short (max 80 characters), e.g. "Deposit", "Demo, framing and rough plumbing", "Final payment after punch list".
-- amount: the dollar amount as printed; 0 when only a percentage is given.
-- percent: the percentage of the contract price as printed; 0 when none.
-- due: "date" when a calendar date is printed for it; "week" when it is a progress draw for a numbered week of the work (weekly draws, e.g. "invoice for work done in week 3"); "milestone" when it is due once a stage of the work is finished (e.g. "upon completion of rough-ins"); "signing" at signing of the agreement; "start" when work starts; "completion" at completion of all the work, final inspection or punch list; "other" for anything else.
-- date: YYYY-MM-DD when a calendar date is printed for this payment; otherwise "". Never compute a date from a duration.
-- week: for "week", the week of work it pays for (1 = the first week); otherwise 0.
-- milestone: for "milestone" or "completion", the rehab milestone below that the payment waits for, copied exactly as written in the list; "" when none clearly matches.
-- trigger: the condition as printed, condensed (max 120 characters).
-- final: true only for the last payment of the contract (final payment, completion payment or retainage release).
-Never invent payments, amounts or dates.
+Copy the document's own structure exactly as printed. Never regroup, merge, split, rename or reorder the contractor's work, and never invent amounts or dates.
 
-${labels.length ? `Rehab milestones on this deal:\n${labels.map((l) => "- " + l).join("\n")}` : "This deal has no rehab milestones yet: leave milestone empty."}
+PACKAGES: the parts of the job the document prices separately, each with its own price, agreement or payment schedule (e.g. "House renovation" and "Detached garage"). A document with one price for all the work has one package. A fixed charge billed separately from construction (e.g. permits, plans and fees) is its own package with kind "fees"; everything else is kind "work". List a package the document names even when it gives no price for it (amount 0). For each package:
+- name: as printed, short (max 60 characters).
+- amount: the package's price as printed, without optional add-ons; 0 if none.
+- in_document: "included" when this document prices or commits to it; "optional" when it is offered as an option the owner may take, decline or give to another contractor; "separate" when the document says it is handled under a separate agreement or contract and does not commit to it here; "excluded" when listed as not included.
+- sections: the package's sections (categories) in the printed order, with the printed name (max 60 characters) and subtotal. A package with no sections has one section named like the package.
+  - items: every line of the section in order: name as printed (max 80 characters); amount: the line's amount as printed (0 when it says "included above" or has no price); scope: what it includes, one or two sentences with the quantities, sizes and materials the document gives.
+- options: add-ons offered for this package with their price (e.g. "Optional gutters: add $500"); not part of amount.
+- payments: this package's payment or draw schedule in order, wherever the document prints it (payment plan, draw plan, payment terms). For each payment:
+  - covers: the work it pays for, as printed, short (max 90 characters), e.g. "Mobilization, protection, and selective demolition".
+  - amount: the dollar amount as printed (0 when only a percentage is given); percent: the percentage of the package price as printed (0 if none).
+  - due: "date" when a calendar date is printed for it; "week" when it is a draw for a numbered week of the package's work (week 1, week 2...); "stage" when it is due once a section of the work is finished; "signing" at signing; "start" when work starts; "completion" at completion or closeout of the package (final inspection, punch list, cleanup); "other" for anything else.
+  - date: YYYY-MM-DD when a calendar date is printed for this payment, otherwise "". Never compute a date from a duration.
+  - week: for "week", the week number (1 = the first week of this package's work); otherwise 0.
+  - stage: for "stage", the section of this package it waits for, copied exactly as in sections; when it waits for a stage of work that isn't one of this package's sections, that stage's name (from the deal's stages below, copied exactly, when one matches); otherwise "".
+  - trigger: the condition as printed, condensed (max 160 characters).
+  - final: true only for the package's last payment (final payment, completion payment or retainage release).
+- start_date, completion_date: the package's start and target completion as printed (YYYY-MM-DD), "" if none or only a duration.
+- duration_weeks: the package's duration in weeks when one is given (e.g. "approximately one month" = 4); 0 if none.
+- starts_after: when the document says this package starts after another one finishes (e.g. "The garage begins after house completion"), that package's name exactly as in packages; otherwise "".
 
-contract_total: the contract price (0 if not shown). contract_date: the date the agreement is dated or signed (YYYY-MM-DD, "" if none). start_date, completion_date: the work start and completion dates as printed (YYYY-MM-DD; "" if none or if only a duration is given).
-contractor: the contractor's company name. contact_name: the contractor's signer or contact person. email, phone: the contractor's ("" when not shown).
-property_address: as printed. payment_terms: the payment schedule as printed, condensed to one or two sentences ("" if none). document_type: a short name of the document.
+The whole document:
+- total: the largest grand total printed (all packages and separate charges together); 0 if none.
+- start_date, completion_date: the work's start and target completion as printed (YYYY-MM-DD), "" if none.
+- signed: true only when the document shows the owner or customer signed or accepted it (a signature, "Signed on", an e-signature record); false for an unsigned proposal or blank signature lines. signed_by: who signed for the owner; signed_date: YYYY-MM-DD ("" if not signed). document_date: the date the document is dated (YYYY-MM-DD, "" if none).
+- contractor: the contractor's company name. contact_name: the contractor's signer or contact person. email, phone: the contractor's ("" when not shown). property_address: as printed.
+- payment_terms: how and when payments are made, condensed to one or two sentences ("" if none). document_type: a short name of the document.
+
+${(labels || []).length ? `The deal's rehab stages so far:\n${labels.map((l) => "- " + l).join("\n")}` : "The deal has no rehab stages yet."}
 Return only the JSON object.`;
 // a real calendar day as YYYY-MM-DD, else "" (Feb 30 isn't one, though Date.parse rolls it over to March 2)
 const isoDay = (s) => {
@@ -1396,60 +1395,318 @@ const isoDay = (s) => {
   const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? v : "";
 };
-// what the model returned → payments ready for review. ms: the deal's rehab milestones ({ id, label })
-function normContract(out, ms) {
-  const list = (ms || []).filter((x) => x && x.label);
-  const byLabel = (s) => {
-    const k = String(s || "").trim().toLowerCase();
-    return (k && list.find((x) => String(x.label).trim().toLowerCase() === k)) || null;
-  };
-  const total = Math.max(0, num(out.contract_total));
-  let pays = (Array.isArray(out.payments) ? out.payments : [])
-    .map((x) => {
-      const percent = Math.max(0, num(x.percent));
-      let amount = Math.max(0, Math.round(num(x.amount) * 100) / 100);
-      // a percentage of the contract price: in dollars, to the dollar
-      if (!amount && percent && total) amount = Math.round((total * percent) / 100);
-      const m = byLabel(x.milestone);
-      return {
-        covers: String(x.covers || "").trim().slice(0, 120),
-        amount,
-        percent,
-        due: CONTRACT_DUE.includes(x.due) ? x.due : "other",
-        date: isoDay(x.date),
-        week: contractWeek({ ...x, due: CONTRACT_DUE.includes(x.due) ? x.due : "other", date: isoDay(x.date) }),
-        ms: m ? m.id : "",
-        trigger: String(x.trigger || "").trim().slice(0, 200),
-        final: !!x.final,
-      };
-    })
-    .filter((x) => x.amount > 0 || x.covers || x.trigger);
-  // one final payment at most: the last one the document marks
-  const lastFinal = pays.map((x) => x.final).lastIndexOf(true);
-  pays = pays.map((x, i) => ({ ...x, final: i === lastFinal }));
-  const email = String(out.email || "").trim();
+const r2c = (v) => Math.round(Math.max(0, num(v)) * 100) / 100;
+// words that say which part of a job a name is about ("house", "garage", "permits"), to match a package by name
+const PK_NOISE = new Set(["work", "works", "scope", "phase", "package", "total", "price", "subtotal", "construction", "renovation", "rehab", "separate", "project", "with", "and", "the", "for", "from", "under"]);
+const pkWords = (s) =>
+  String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !PK_NOISE.has(w));
+// how well two package names match: 3 = the same name, otherwise the words they share
+const pkScore = (a, b) => {
+  const x = String(a || "").trim().toLowerCase(),
+    y = String(b || "").trim().toLowerCase();
+  if (x && x === y) return 3;
+  const wb = new Set(pkWords(b));
+  const shared = [...new Set(pkWords(a))].filter((w) => wb.has(w)).length;
+  return shared ? Math.min(2, shared) : 0;
+};
+// the package (from list) that a name refers to, or null
+const pkFind = (name, list, nameOf) => {
+  let best = null,
+    bs = 0;
+  (list || []).forEach((p) => {
+    const s = pkScore(name, nameOf ? nameOf(p) : p.name);
+    if (s > bs) (best = p), (bs = s);
+  });
+  return best;
+};
+const sumBy = (xs, f) => (xs || []).reduce((t, x) => t + f(x), 0);
+// what the model returned → packages ready for review
+function normScope(out) {
+  const o = out || {};
+  let pks = (Array.isArray(o.packages) ? o.packages : []).map((p, i) => {
+    const sections = (Array.isArray(p.sections) ? p.sections : [])
+      .map((s) => {
+        const items = (Array.isArray(s.items) ? s.items : [])
+          .map((it) => ({ name: String(it.name || "").trim().slice(0, 120), amount: r2c(it.amount), scope: String(it.scope || "").trim() }))
+          .filter((it) => it.name || it.amount > 0);
+        const amount = r2c(s.amount) || r2c(sumBy(items, (it) => it.amount));
+        return { name: String(s.name || "").trim().slice(0, 80), amount, items };
+      })
+      .filter((s) => s.name || s.amount > 0 || s.items.length);
+    const name = String(p.name || "").trim().slice(0, 80) || (sections.length === 1 && sections[0].name) || `Package ${i + 1}`;
+    sections.forEach((s) => (s.name = s.name || name));
+    const amount = r2c(p.amount) || r2c(sumBy(sections, (s) => s.amount));
+    const secByName = (v) => {
+      const k = String(v || "").trim().toLowerCase();
+      if (!k) return -1;
+      const exact = sections.findIndex((s) => s.name.toLowerCase() === k);
+      if (exact >= 0) return exact;
+      const s = pkFind(v, sections);
+      return s ? sections.indexOf(s) : -1;
+    };
+    let payments = (Array.isArray(p.payments) ? p.payments : [])
+      .map((x) => {
+        const due = SCOPE_DUE.includes(x.due) ? x.due : x.due === "milestone" ? "stage" : "other";
+        const percent = Math.max(0, num(x.percent));
+        let amt = r2c(x.amount);
+        if (!amt && percent && amount) amt = Math.round((amount * percent) / 100);
+        const wk = Math.round(num(x.week));
+        const stage = due === "stage" || due === "completion" ? secByName(x.stage) : -1;
+        return {
+          covers: String(x.covers || "").trim().slice(0, 120),
+          amount: amt,
+          percent,
+          due,
+          date: isoDay(x.date),
+          week: due === "week" && wk > 0 ? Math.min(wk, 104) : 0,
+          stage,
+          // a stage of the deal it waits for (not one of this package's sections): matched to the deal's stages later
+          stageName: stage < 0 && (due === "stage" || due === "completion") ? String(x.stage || "").trim().slice(0, 120) : "",
+          trigger: String(x.trigger || "").trim().slice(0, 200),
+          final: !!x.final,
+        };
+      })
+      .filter((x) => x.amount > 0 || x.covers || x.trigger);
+    // one final payment per package at most: the last one the document marks
+    const lastFinal = payments.map((x) => x.final).lastIndexOf(true);
+    payments = payments.map((x, j) => ({ ...x, final: j === lastFinal }));
+    return {
+      name,
+      kind: p.kind === "fees" ? "fees" : "work",
+      in_document: SCOPE_IN_DOC.includes(p.in_document) ? p.in_document : "included",
+      amount,
+      start_date: isoDay(p.start_date),
+      completion_date: isoDay(p.completion_date),
+      duration_weeks: Math.max(0, Math.round(num(p.duration_weeks))),
+      starts_after: String(p.starts_after || "").trim(),
+      sections,
+      options: (Array.isArray(p.options) ? p.options : []).map((x) => ({ name: String(x.name || "").trim().slice(0, 120), amount: r2c(x.amount), scope: String(x.scope || "").trim() })).filter((x) => x.name),
+      payments,
+    };
+  });
+  pks = pks.filter((p) => p.name && (p.amount > 0 || p.sections.length || p.payments.length || p.in_document !== "included"));
+  // "starts after": the index of the package it follows
+  pks.forEach((p, i) => {
+    const a = p.starts_after ? pkFind(p.starts_after, pks.filter((q) => q !== p)) : null;
+    p.after = a ? pks.indexOf(a) : -1;
+    delete p.starts_after;
+    if (p.after === i) p.after = -1;
+  });
+  const email = String(o.email || "").trim();
+  const signed = !!o.signed;
   return {
-    document_type: String(out.document_type || "").trim(),
-    contractor: String(out.contractor || "").trim(),
-    contact_name: String(out.contact_name || "").trim(),
+    v: 2,
+    document_type: String(o.document_type || "").trim(),
+    contractor: String(o.contractor || "").trim(),
+    contact_name: String(o.contact_name || "").trim(),
     email: /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) ? email : "",
-    phone: String(out.phone || "").trim(),
-    property_address: String(out.property_address || "").trim(),
-    contract_date: isoDay(out.contract_date),
-    contract_total: total,
-    start_date: isoDay(out.start_date),
-    completion_date: isoDay(out.completion_date),
-    payment_terms: String(out.payment_terms || "").trim(),
-    payments: pays,
+    phone: String(o.phone || "").trim(),
+    property_address: String(o.property_address || "").trim(),
+    document_date: isoDay(o.document_date),
+    signed,
+    signed_by: signed ? String(o.signed_by || "").trim() : "",
+    signed_date: signed ? isoDay(o.signed_date) : "",
+    start_date: isoDay(o.start_date),
+    completion_date: isoDay(o.completion_date),
+    total: r2c(o.total),
+    payment_terms: String(o.payment_terms || "").trim(),
+    packages: pks,
   };
 }
-async function extractContract(apiKey, payload, ms) {
-  const list = (ms || []).filter((x) => x && x.label);
-  const out = await callClaudeDocWithFallback(apiKey, payload, contractPrompt(list.map((x) => x.label)), CONTRACT_SCHEMA);
-  const o = normContract(out || {}, list);
-  if (!o.payments.length) throw new Error("No payment schedule found in this document. If the payments are in a separate agreement, read that one");
+// labels: the deal's rehab stages, for payments that wait for one of them
+async function extractScope(apiKey, payload, labels) {
+  const o = normScope(await callClaudeDocWithFallback(apiKey, payload, scopePrompt(labels), SCOPE_SCHEMA));
+  if (!o.packages.length || !o.packages.some((p) => p.sections.length || p.payments.length || p.amount > 0)) throw new Error("No scope of work or payment schedule found in this document");
   return o;
 }
+// v89: a weekly progress draw in a reading saved before v92: the week from the reader, else (readings before v89) from
+// the condition as printed ("verified work in week 3"). 0 = not a weekly draw.
+const legacyWeek = (x) => {
+  if (!x) return 0;
+  const n = Math.round(num(x.week));
+  if (x.due === "week" && n > 0) return Math.min(n, 104);
+  if (["date", "signing", "start", "completion"].includes(x.due) || x.final || x.date) return 0;
+  const m = String(x.trigger || "").match(/\bweek\s*#?\s*(\d{1,3})\b/i);
+  return m && +m[1] > 0 && +m[1] <= 104 ? +m[1] : 0;
+};
+// A reading saved before v92 (an SOW's milestones, or a contractor agreement's payments) in the v92 shape, so it
+// still opens in the review window.
+function scopeOfRecord(a) {
+  const r = (a && a.result) || {};
+  if (r.v === 2) return r;
+  const base = {
+    v: 2,
+    legacy: true,
+    document_type: String(r.document_type || "").trim(),
+    contractor: String(r.contractor || "").trim(),
+    contact_name: String(r.contact_name || "").trim(),
+    email: String(r.email || "").trim(),
+    phone: String(r.phone || "").trim(),
+    property_address: String(r.property_address || "").trim(),
+    document_date: r.contract_date || "",
+    signed: false,
+    signed_by: "",
+    signed_date: "",
+    start_date: r.start_date || "",
+    completion_date: r.completion_date || "",
+    payment_terms: String(r.payment_terms || "").trim(),
+  };
+  if (a && a.kind === "contract") {
+    const total = num(r.contract_total);
+    return {
+      ...base,
+      total,
+      packages: [
+        {
+          name: "Rehab",
+          kind: "work",
+          in_document: "included",
+          amount: total || sumBy(r.payments, (x) => num(x.amount)),
+          start_date: base.start_date,
+          completion_date: base.completion_date,
+          duration_weeks: 0,
+          after: -1,
+          sections: [],
+          options: [],
+          payments: (r.payments || []).map((x) => {
+            const wk = legacyWeek(x);
+            return {
+              covers: x.covers || "",
+              amount: num(x.amount),
+              percent: num(x.percent),
+              due: wk ? "week" : x.due === "milestone" ? "stage" : SCOPE_DUE.includes(x.due) ? x.due : "other",
+              date: x.date || "",
+              week: wk,
+              stage: -1,
+              stageName: "",
+              ms: wk ? "" : x.ms || "", // the deal's milestone it was tied to
+              trigger: x.trigger || "",
+              final: !!x.final,
+            };
+          }),
+        },
+      ],
+    };
+  }
+  const ms = Array.isArray(r.milestones) ? r.milestones : [];
+  return {
+    ...base,
+    total: num(r.total),
+    packages: [
+      {
+        name: "Rehab",
+        kind: "work",
+        in_document: "included",
+        amount: num(r.total) || sumBy(ms, (x) => num(x.cost)),
+        start_date: "",
+        completion_date: "",
+        duration_weeks: 0,
+        after: -1,
+        sections: ms.map((x) => ({ name: x.name || "Milestone", amount: num(x.cost), items: x.scope ? [{ name: x.name || "", amount: num(x.cost), scope: x.scope }] : [] })),
+        options: [],
+        payments: [],
+      },
+    ],
+  };
+}
+// When a payment printed on a calendar date is a whole number of weeks after the package's printed start, it's
+// kept as that many weeks after the start: the document's dates are targets that move with the work (the start
+// slips a week, so do the draws). The printed date stays with it, for reference.
+function scopeWhen(pay, start) {
+  if (pay.week > 0) return { wk: pay.week, date: "", printed: "" };
+  if (pay.date && start) {
+    const d = daysBetween(start, pay.date);
+    if (d > 0 && d % 7 === 0 && d / 7 <= 104) return { wk: d / 7, date: "", printed: pay.date };
+  }
+  return { wk: 0, date: pay.date || "", printed: "" };
+}
+// A package paid in weekly draws (by date or by week) with a payment at closeout: that payment is planned the week after
+// the last draw (it waits for the work to be finished, inspected and cleaned up), so it moves with the draws. Tied to
+// the last stage instead, its date would come from the Schedule's default durations, often before the last draws.
+// raw: the payments as read; pays: when each one is planned ({ wk, date, stage, ms, ... })
+function scopeCloseoutWeek(raw, pays) {
+  const last = Math.max(0, ...pays.map((y) => y.wk || 0));
+  if (!last) return pays;
+  // (a reading saved before v92 keeps the stage its payment was tied to: someone chose it)
+  return pays.map((y, k) => (raw[k] && raw[k].due === "completion" && !raw[k].ms && !y.wk && !y.date ? { ...y, wk: Math.min(104, last + 1), stage: -1, ms: "" } : y));
+}
+// the start a package's printed dates count from: its own, else the document's (for the first package of work)
+const scopeStartOf = (o, p, i) => p.start_date || (i === o.packages.findIndex((q) => q.kind === "work") ? o.start_date : "");
+
+// ---------- v92: work packages on the deal ----------
+// mgmt.rehab.packages = [{ id, name, kind: "work" | "fees", status: "signed" | "open" | "dropped", optional,
+//   who {company, name, email, phone}: the contractor doing it (or bidding for it), bid {company, amount, src}: the
+//   offer it was first read from, amount: the price, signedOn, start (a date), after (the id of the package it
+//   starts after), src (the reading it came from), parked: the stages put aside while it's "Not doing" }]
+// Each rehab milestone (a stage: one of the contractor's sections) may carry pk (its package) and items (the
+// section's line items as printed: [{ name, amount, scope }]). A dropped package's stages leave the milestones
+// (pk.parked), so the budget, the Schedule and the % done leave them out; they come back when it's picked up again.
+const pkList = (mg) => ((mg && mg.rehab && mg.rehab.packages) || []).filter((x) => x && x.id);
+const pkById = (mg, id) => (id ? pkList(mg).find((x) => x.id === id) || null : null);
+const pkStatus = (p) => (!p ? "" : p.status === "signed" ? "signed" : p.status === "dropped" ? "dropped" : p.optional ? "optional" : "open");
+const PK_STATUS_LABEL = { signed: "Signed", open: "Proposed", optional: "Optional", dropped: "Not doing" };
+const PK_STATUS_TIP = {
+  signed: "Signed with the contractor: committed work.",
+  open: "Offered, not signed yet. Counts in the budget at its price.",
+  optional: "Optional: you may take it, give it to another contractor, or drop it. Counts in the budget at its price until you decide.",
+  dropped: "Not doing it: left out of the budget, the Schedule and the payments.",
+};
+const pkWho = (p) => (p && p.who && (p.who.company || p.who.name)) || "";
+// the stages of a package (on the deal; a dropped one's are parked)
+const pkStages = (mg, id) => {
+  const p = pkById(mg, id);
+  if (p && p.status === "dropped") return p.parked || [];
+  return ((mg && mg.rehab && mg.rehab.milestones) || []).filter((x) => x.pk === id);
+};
+const pkBudget = (mg, id) => sumBy(pkStages(mg, id), (x) => num(x.budget));
+// set a package's status; "Not doing" parks its stages and removes its payments nothing was sent or paid for
+function pkSetStatus(mm, id, status, optional) {
+  const p = pkById(mm, id);
+  if (!p) return mm;
+  const was = p.status;
+  let rehab = { ...mm.rehab };
+  let pk = { ...p, status, optional: status === "open" ? !!optional : status === "signed" ? false : !!p.optional };
+  if (status === "dropped" && was !== "dropped") {
+    pk.parked = rehab.milestones.filter((x) => x.pk === id);
+    rehab.milestones = rehab.milestones.filter((x) => x.pk !== id);
+  } else if (status !== "dropped" && was === "dropped") {
+    rehab.milestones = [...rehab.milestones, ...(p.parked || []).filter((x) => !rehab.milestones.some((y) => y.id === x.id))];
+    delete pk.parked;
+  }
+  rehab.packages = pkList(mm).map((x) => (x.id === id ? pk : x));
+  let next = { ...mm, rehab };
+  if (status === "dropped" && mm.liens) {
+    const L = mm.liens;
+    next = { ...next, liens: { ...L, payments: (L.payments || []).filter((q) => q.pk !== id || lwLocked(L, q)) } };
+  }
+  return next;
+}
+// set a package's price: its stages' budgets (and their line items) scale to it, so the budget follows the price
+function pkScale(milestones, id, amount) {
+  const ms = milestones.filter((x) => x.pk === id);
+  const was = sumBy(ms, (x) => num(x.budget));
+  if (!ms.length || !(was > 0) || Math.abs(was - amount) < 0.5) return milestones;
+  const f = amount / was;
+  let left = Math.round(amount);
+  const last = ms[ms.length - 1].id;
+  return milestones.map((x) => {
+    if (x.pk !== id) return x;
+    const b = x.id === last ? left : Math.round(num(x.budget) * f);
+    if (x.id !== last) left -= b;
+    return { ...x, budget: b, scaled: true };
+  });
+}
+// a contact already on the deal for this contractor? (by company, or by the person's name)
+const sameContact = (c, who) => {
+  const lc = (v) => String(v || "").trim().toLowerCase();
+  const co = lc(who.company),
+    nm = lc(who.name);
+  return (co && (lc(c.company) === co || lc(c.name) === co)) || (nm && lc(c.name) === nm) || (!!who.email && lc(c.email) === lc(who.email));
+};
 
 // ---------- Saved AI analyses (kept on the deal so they can be reopened for free) ----------
 const ANALYSIS_LABEL = { closing_buy: "Purchase closing statement", closing_sell: "Sale closing statement", sow: "Scope of work", contract: "Contractor agreement" };

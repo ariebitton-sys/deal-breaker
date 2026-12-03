@@ -1,6 +1,7 @@
-// v81: the contractor agreement → the payments in Lien waivers. Reading it (the model's answer normalized: percentages
-// to dollars, the milestone each payment waits for, one final payment), a payment tied to a rehab milestone taking its
-// planned date from the Schedule, and the tab: Read contract, review, apply (paid payments stay), the Tasks board.
+// v81 → v92: the contractor agreement → the payments in Lien waivers. Since v92 the agreement is read by the same reader
+// as an SOW (packages, sections, payments): a payment due when a stage of the deal is finished is tied to that stage,
+// percentages become dollars, signing/completion take the document's dates and the deal's last stage. Then the tab:
+// Read SOW / contract, review, apply (paid payments stay), the Tasks board.
 const fs = require("fs"),
   vm = require("vm"),
   babel = require("@babel/core");
@@ -14,7 +15,7 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console, TextEncoder };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={normContract,contractPrompt,lwResolve,lwMsChoices,lwMsDates,lwTasks,lwLocked,guessDocKind,docKindsFor,analysisKey,ANALYSIS_LABEL,schedOf,fmtDate};", C);
+vm.runInContext(code + ";this.__g={normScope,scopePrompt,lwResolve,lwMsChoices,lwMsDates,lwTasks,lwLocked,guessDocKind,docKindsFor,analysisKey,ANALYSIS_LABEL,schedOf,fmtDate};", C);
 const G = C.__g;
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -39,40 +40,43 @@ const AI = {
   email: "m@example.com",
   phone: "317-555-0101",
   property_address: "4623 Lien Ave, Indianapolis, IN 46205",
-  contract_date: "2026-11-20",
-  contract_total: 40000,
-  start_date: "2026-11-23",
+  document_date: "2026-11-20",
+  signed: true,
+  signed_by: "Arie Bitton",
+  signed_date: "2026-11-20",
+  start_date: "",
   completion_date: "",
+  total: 40000,
   payment_terms: "10% at signing, $12,000 after plumbing rough-in, $14,000 on Dec 20, $10,000 after the final walkthrough.",
-  payments: [
-    { covers: "Deposit", amount: 0, percent: 10, due: "signing", date: "", milestone: "", trigger: "Upon signing", final: false },
-    { covers: "Demo and rough plumbing", amount: 12000, percent: 0, due: "milestone", date: "", milestone: "plumbing rough-in", trigger: "Upon completion of plumbing rough-in", final: false },
-    { covers: "Kitchen install", amount: 14000, percent: 0, due: "date", date: "2026-12-20", milestone: "", trigger: "December 20, 2026", final: false },
-    { covers: "Final payment", amount: 10000, percent: 0, due: "completion", date: "", milestone: "", trigger: "After the final walkthrough", final: true },
+  packages: [
+    {
+      name: "Construction agreement",
+      kind: "work",
+      in_document: "included",
+      amount: 40000,
+      start_date: "",
+      completion_date: "",
+      duration_weeks: 0,
+      starts_after: "",
+      sections: [],
+      options: [],
+      payments: [
+        { covers: "Deposit", amount: 0, percent: 10, due: "signing", date: "", week: 0, stage: "", trigger: "Upon signing", final: false },
+        { covers: "Demo and rough plumbing", amount: 12000, percent: 0, due: "stage", date: "", week: 0, stage: "Plumbing rough-in", trigger: "Upon completion of plumbing rough-in", final: false },
+        { covers: "Kitchen install", amount: 14000, percent: 0, due: "date", date: "2026-12-20", week: 0, stage: "", trigger: "December 20, 2026", final: false },
+        { covers: "Final payment", amount: 10000, percent: 0, due: "completion", date: "", week: 0, stage: "", trigger: "After the final walkthrough", final: true },
+      ],
+    },
   ],
 };
-const n = G.normContract(AI, MS);
-assert(n.payments.length === 4 && n.payments[0].amount === 4000 && n.payments[0].percent === 10, "10% of a $40,000 contract: $4,000");
-assert(n.payments[1].ms === "m2" && n.payments[1].due === "milestone", "the milestone it waits for, matched to the deal's own (any case)");
-assert(n.payments[2].date === "2026-12-20" && !n.payments[2].ms, "a printed date stays a date");
-assert(n.payments.map((x) => x.final).join() === "false,false,false,true" && n.email === "m@example.com" && n.contract_total === 40000, "the last payment is the final one; the contractor's email; the contract price");
-const odd = G.normContract(
-  {
-    email: "not an email",
-    contract_date: "Nov 20",
-    payments: [
-      { covers: "A", amount: 100, due: "whenever", date: "2026-02-30", milestone: "Roof", final: true },
-      { covers: "", amount: 0, trigger: "" },
-      { covers: "B", amount: 200, due: "completion", final: true },
-    ],
-  },
-  MS,
-);
-assert(odd.payments.length === 2 && odd.payments[0].due === "other" && odd.payments[0].date === "" && odd.payments[0].ms === "" && !odd.payments[0].final && odd.payments[1].final, "unknown due → other; an impossible date, a milestone not on the deal, an empty row are dropped; one final payment, the last marked");
-assert(odd.email === "" && odd.contract_date === "", "a malformed email or date isn't kept");
-const prompt = G.contractPrompt(MS.map((x) => x.label));
-assert(/- Plumbing rough-in/.test(prompt) && /copied exactly/.test(prompt) && /Never compute a date from a duration/.test(prompt), "the model gets the deal's milestones to match, and never makes up dates");
-assert(/no rehab milestones yet/.test(G.contractPrompt([])), "a deal with no milestones: it's told to leave them empty");
+const n = G.normScope(AI);
+const np = n.packages[0].payments;
+assert(np.length === 4 && np[0].amount === 4000 && np[0].percent === 10, "10% of a $40,000 contract: $4,000");
+assert(np[1].stage === -1 && np[1].stageName === "Plumbing rough-in" && np[1].due === "stage", "a stage of the deal it waits for (no sections of its own): kept by name, matched in the review");
+assert(np[2].date === "2026-12-20" && np.map((x) => x.final).join() === "false,false,false,true" && n.email === "m@example.com" && n.total === 40000 && n.signed, "a printed date; the last payment is the final one; the email; the total; signed");
+const prompt = G.scopePrompt(MS.map((x) => x.label));
+assert(/- Plumbing rough-in/.test(prompt) && /copied exactly/.test(prompt) && /Never compute a date from a duration/.test(prompt), "the model gets the deal's stages to match, and never makes up dates");
+assert(/The deal has no rehab stages yet/.test(G.scopePrompt([])), "a deal with no stages: it's told so");
 
 console.log("2. A payment tied to a milestone follows the Schedule");
 const mg = { rehab, liens: { payments: [{ id: "p1", amount: 4000, planned: "2026-11-20" }, { id: "p2", amount: 12000, planned: "", ms: "m2" }, { id: "p3", amount: 5000, planned: "2026-12-01", ms: "gone" }, { id: "p4", amount: 1, ms: "m1" }], waivers: [] } };
@@ -90,7 +94,7 @@ assert(G.lwResolve(mg.liens, unset, day(0)).payments[3].planned === day(-1), "�
 const ch = G.lwMsChoices(mg, day(0));
 assert(ch.map((x) => x.id).join() === "m1,m2,m3,m4" && ch[1].date === end("m2") && ch[0].done, "the milestones to choose from, in Schedule order, with their dates");
 // the Tasks board reads the date from the Schedule
-const soon = { rehab: { ...rehab, milestones: MS.map((x) => (x.id === "m2" ? { ...x, dur: 2 } : x)) }, liens: { parties: [{ id: "gc", role: "contractor", company: "Mauricio Construction LLC" }], payments: [{ id: "q1", amount: 12000, planned: "", ms: "m2" }], waivers: [] } };
+const soon = { rehab: { ...rehab, milestones: MS.map((x) => (x.id === "m2" ? { ...x, dur: 2, after: [] } : x)) }, liens: { parties: [{ id: "gc", role: "contractor", company: "Mauricio Construction LLC" }], payments: [{ id: "q1", amount: 12000, planned: "", ms: "m2" }], waivers: [] } };
 const due = G.lwResolve(soon.liens, soon, day(0)).payments[0].planned;
 const tk = G.lwTasks(soon, "rehab", day(0));
 assert(tk.some((x) => x.id === "lw-pay-q1" && x.due === due && x.dueSet), "a task on the board, due when the milestone is scheduled to finish");
@@ -137,7 +141,7 @@ const deal = {
   const LW = () => d.querySelector(".lw");
   const pay = (i) => LW().querySelectorAll(".lw-pay")[i];
 
-  console.log("4. Read contract");
+  console.log("4. Read SOW / contract");
   await click(btn("Connect Google", d.querySelector(".pf-empty")));
   await sleep(80);
   await settle(14);
@@ -146,77 +150,79 @@ const deal = {
   await sleep(30);
   await settle(8);
   await click(nav(/^Lien waivers/));
-  assert(LW().querySelectorAll(".lw-pay").length === 2 && btn("Read contract", LW()), "the Payments card has Read contract");
-  await click(btn("Read contract", LW()));
+  assert(LW().querySelectorAll(".lw-pay").length === 2 && btn("Read SOW / contract", LW()), "the Payments card has Read SOW / contract");
+  await click(btn("Read SOW / contract", LW()));
   let md = modal();
-  assert(/Read the payment schedule from the contractor agreement/.test(md.textContent), "the window asks for the agreement");
+  assert(/Read a contractor's SOW, bid or agreement/.test(md.textContent) && /Contractor agreement/.test(md.textContent), "the window asks for the document");
   const finput = md.querySelector('input[type="file"]');
   Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "Construction Agreement 4623.pdf", { type: "application/pdf" })], configurable: true });
   finput.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
-  await click(btn("Read the agreement", md));
+  await click(btn("Read the document", md));
   await sleep(60);
   await settle(10);
   md = modal();
   const sent = t.anthropicCalls[t.anthropicCalls.length - 1].body;
-  assert(/- Plumbing rough-in\n- Kitchen/.test(sent.messages[0].content[1].text) && sent.output_config, "the deal's milestones go with the request, in Schedule order; structured output");
-  const rows = [...md.querySelectorAll("tr[data-ct]")];
+  assert(/- Plumbing rough-in\n- Kitchen/.test(sent.messages[0].content[1].text) && sent.output_config, "the deal's stages go with the request, in Schedule order; structured output");
+  const rows = () => [...md.querySelectorAll(".sc-paytab tr[data-pay]")];
   const R0 = G.lwMsChoices(saved().mgmt, day(0));
   const dateOf = (id) => R0.find((x) => x.id === id).date;
-  assert(rows.length === 4 && /Payments from the contractor agreement/.test(md.textContent) && /Contract price\s*\$40,000/.test(md.textContent), "4 payments, the contract price");
-  assert(rows[0].querySelector('[aria-label="Payment 1: amount"]').value === "4000" && rows[0].querySelector('[aria-label="Payment 1: planned date"]').value === "2026-11-20" && /10% of the contract · Upon signing/.test(rows[0].textContent), "the deposit: 10% → $4,000, at signing: the agreement's date");
-  assert(rows[1].querySelector("select").value === "m2" && rows[1].querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m2")), "after the rough-in: tied to Plumbing rough-in, with its date from the Schedule");
-  assert(rows[2].querySelector('[aria-label="Payment 3: planned date"]').value === "2026-12-20", "a printed date");
-  assert(rows[3].querySelector("select").value === "m4" && rows[3].querySelector('[aria-label="Payment 4: final"]').checked, "the final payment at completion: tied to the last milestone, marked final");
-  assert(!/Difference from the contract price/.test(md.textContent) && /4 payments selected\s*\$40,000/.test(md.textContent), "they add up to the contract price");
-  assert(/Replace the payment with nothing sent yet/.test(md.textContent) && /1 payment is paid or has waivers sent: it stays as it is, and these come after/.test(md.textContent), "the empty payment is replaced; the paid one stays");
-  const addGc = [...md.querySelectorAll("label")].find((l) => /Add Mauricio Construction LLC as the general contractor in Who can file a lien \(m@example\.com\)/.test(l.textContent));
-  assert(addGc && addGc.querySelector("input").checked, "offers to add the contractor to Who can file a lien");
-  // the reviewer moves the kitchen payment onto the Kitchen milestone
-  await setVal(rows[2].querySelector("select"), "m3");
-  assert(rows[2].querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m3")), "tie a row to another milestone: its date follows");
-  await click(btn("Add 4 payments", md));
+  assert(rows().length === 4 && md.textContent.includes(`Signed by Arie Bitton on ${G.fmtDate("2026-11-20")}`) && /Total\s*\$40,000/.test(md.textContent), "4 payments, signed, the contract price");
+  assert(rows()[0].querySelector('[aria-label="Payment 1: amount"]').value === "4000" && rows()[0].querySelector('[aria-label="Payment 1: date"]').value === "2026-11-20" && /Upon signing/.test(rows()[0].textContent), "the deposit: 10% → $4,000, at signing: the day it was signed");
+  assert(rows()[1].querySelector("select").value === "mm2" && rows()[1].querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m2")), "after the rough-in: tied to Plumbing rough-in, with its date from the Schedule");
+  assert(rows()[2].querySelector('[aria-label="Payment 3: date"]').value === "2026-12-20", "a printed date");
+  assert(rows()[3].querySelector("select").value === "mm4" && rows()[3].querySelector('[aria-label="Payment 4: final"]').checked, "the final payment at completion: tied to the last stage, marked final");
+  assert(/Payment schedule: 4 payments, \$40,000/.test(md.textContent) && !/the price is/.test(md.textContent), "they add up to the contract price");
+  assert(/replace the 1 payment of these packages with nothing sent or paid yet; the 1 paid or sent stay/.test(md.textContent), "the empty payment is replaced; the paid one stays");
+  assert(/Add Mauricio Construction LLC to Contacts/.test(md.textContent), "offers to add the contractor to Contacts");
+  // the reviewer moves the kitchen payment onto the Kitchen stage
+  await setVal(rows()[2].querySelector("select"), "mm3");
+  md = modal();
+  assert(rows()[2].querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m3")), "tie a row to another stage: its date follows");
+  await click(btn(/^Apply$/, md));
   await sleep(40);
   await settle(10);
 
   console.log("5. On the tab");
   assert(!modal() && LW().querySelectorAll(".lw-pay").length === 5, "the paid payment, then the 4 from the agreement");
-  assert(/Paid/.test(pay(0).querySelector(".lw-pay-st").textContent), "the paid payment is untouched, first");
-  assert(pay(1).querySelector('[aria-label="Planned date"]').value === "2026-11-20" && pay(1).querySelector('[aria-label="Planned for"]').value === "", "payment 2: on a date");
-  assert(pay(2).querySelector('[aria-label="Planned for"]').value === "m2" && pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m2")), "payment 3: when Plumbing rough-in is done, the date from the Schedule");
-  assert(/final/.test(pay(4).querySelector("b").textContent) && pay(4).querySelector('[aria-label="Planned for"]').value === "m4", "payment 5: the final one, when the punch list is done");
+  assert(/Paid/.test(pay(0).querySelector(".lw-pay-st").textContent) && /Other payments/.test(LW().querySelector(".lw-grp").textContent), "the paid payment is untouched, first (not in a package)");
+  assert(pay(1).querySelector('[aria-label="Planned date"]').value === "2026-11-20" && pay(1).querySelector('[aria-label="Planned for"]').value === "", "payment 1 of the agreement: on a date");
+  assert(pay(2).querySelector('[aria-label="Planned for"]').value === "m2" && pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m2")), "then: when Plumbing rough-in is done, the date from the Schedule");
+  assert(/final/.test(pay(4).querySelector("b").textContent) && pay(4).querySelector('[aria-label="Planned for"]').value === "m4", "the final one, when the punch list is done");
   assert(/Mauricio Construction LLC/.test(LW().textContent) && [...LW().querySelectorAll("select")].some((s) => s.value === "contractor"), "the contractor is in Who can file a lien");
   await click(btn("Save deal"));
   await sleep(40);
   await settle(8);
   let s = saved();
   const P = s.mgmt.liens.payments;
-  assert(P.length === 5 && P[0].id === "old1" && P[2].ms === "m2" && P[2].planned === "" && P[2].note === "Demo and rough plumbing" && P[1].amount === 4000 && P[4].final, "saved: the tie to the milestone, not a copied date; what each covers; the final payment");
   const gc = s.mgmt.liens.parties.find((p) => p.role === "contractor");
+  assert(P.length === 5 && P[0].id === "old1" && P[2].ms === "m2" && P[2].planned === "" && P[2].note === "Demo and rough plumbing" && P[1].amount === 4000 && P[4].final && P[1].party === gc.id && P[1].pk, "saved: the tie to the stage, not a copied date; what each covers; the final payment; its contractor and package");
   assert(gc && gc.company === "Mauricio Construction LLC" && gc.email === "m@example.com" && gc.phone === "317-555-0101" && gc.name === "Mauricio Lopez", "the contractor with the agreement's contact, email and phone");
+  const k = s.mgmt.rehab.packages[0];
+  assert(k && k.status === "signed" && k.signedOn === "2026-11-20" && k.amount === 40000 && s.mgmt.rehab.milestones.length === 4, "the agreement is a signed package; the deal's stages stay");
   const an = (s.mgmt.analyses || []).find((a) => a.kind === "contract");
-  assert(an && an.appliedAt && an.result.payments.length === 4, "the reading is saved on the deal, applied");
-  assert((s.mgmt.log || []).some((l) => /Added 4 payments from the contractor agreement \(Mauricio Construction LLC\) — \$40,000/.test(l.text || l.msg || l.label || JSON.stringify(l))), "the activity log says so");
+  assert(an && an.appliedAt && an.result.v === 2 && an.result.packages[0].payments.length === 4, "the reading is saved on the deal, applied");
+  assert((s.mgmt.log || []).some((l) => /Read the contractor agreement from Mauricio Construction LLC \(signed\): Construction agreement signed \$40,000 \(4 payments\)/.test(l.text)), "the activity log says so");
   assert(Object.values(drive.files).some((f) => f.name === "Construction Agreement 4623.pdf"), "the agreement is kept with the deal's documents");
 
   console.log("6. Changing your mind on the tab");
   await setVal(pay(2).querySelector('[aria-label="Planned for"]'), "");
   assert(pay(2).querySelector('input[aria-label="Planned date"]').value === dateOf("m2"), "back to a date: the date it had stays, nothing jumps");
   await setVal(pay(2).querySelector('[aria-label="Planned for"]'), "m3");
-  assert(pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m3")), "tied to another milestone: its date");
+  assert(pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m3")), "tied to another stage: its date");
   const tip = pay(2).querySelector("label.lw-tip").getAttribute("data-tip");
   assert(/link it to a rehab stage/.test(tip) && /moves with the Schedule/.test(tip), "hovering Planned says it can follow the Schedule");
 
   console.log("7. The saved reading reopens for free");
   const before = t.anthropicCalls.length;
-  await click(btn("Read contract", LW()));
+  await click(btn("Read SOW / contract", LW()));
   md = modal();
-  assert(/Already read for this deal/.test(md.textContent) && /Contractor agreement/.test(md.textContent) && /4 payments, \$40,000, Mauricio Construction LLC/.test(md.textContent), "listed: Contractor agreement, 4 payments, $40,000, the contractor");
+  assert(/Already read for this deal/.test(md.textContent) && /Contractor agreement/.test(md.textContent) && /Construction agreement: 0 sections, 4 payments, \$40,000, signed/.test(md.textContent), "listed: Contractor agreement, its package, 4 payments, $40,000, signed");
   await click(btn("Open", md));
   await settle(4);
   md = modal();
-  assert([...md.querySelectorAll("tr[data-ct]")][2].querySelector("select").value === "m3" && t.anthropicCalls.length === before, "the review as it was applied (the kitchen payment on Kitchen), no new AI read");
-  assert(/Replace the 4 payments with nothing sent yet/.test(md.textContent) && /1 payment is paid or has waivers sent: it stays/.test(md.textContent), "applying it again replaces the 4 it added (nothing sent for them yet): no duplicates; the paid one stays");
+  assert(rows()[2].querySelector("select").value === "mm3" && t.anthropicCalls.length === before, "the review as it was applied (the kitchen payment on Kitchen), no new AI read");
+  assert(md.querySelector(".sc-pk select").value === saved().mgmt.rehab.packages[0].id && /replace the 4 payments of these packages with nothing sent or paid yet/.test(md.textContent), "applying it again finds its package and replaces the 4 it added (nothing sent for them yet): no duplicates");
   await click(btn("Close", md));
   await settle(3);
 

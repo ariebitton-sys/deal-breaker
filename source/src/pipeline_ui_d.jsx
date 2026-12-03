@@ -194,7 +194,14 @@ function AnalysesList({ analyses, kinds, onOpen, onView, onDelete, empty }) {
       {list.map((a) => {
         const k = analysisKey(a);
         const meta =
-          a.kind === "sow"
+          a.result && a.result.v === 2
+            ? (() => {
+                const P = a.result.packages || [];
+                const n = P.reduce((t, p) => t + (p.sections || []).length, 0),
+                  q = P.reduce((t, p) => t + (p.payments || []).length, 0);
+                return `${P.length === 1 ? P[0].name : `${P.length} packages`}: ${n} section${n === 1 ? "" : "s"}, ${q} payment${q === 1 ? "" : "s"}${a.result.total ? `, ${fmt(a.result.total)}` : ""}${a.result.signed ? ", signed" : ""}`;
+              })()
+            : a.kind === "sow"
             ? `${(a.result && a.result.milestones && a.result.milestones.length) || 0} milestones${a.result && a.result.total ? `, ${fmt(a.result.total)}` : ""}`
             : a.kind === "contract"
             ? `${(a.result && a.result.payments && a.result.payments.length) || 0} payments${a.result && a.result.contract_total ? `, ${fmt(a.result.contract_total)}` : ""}${a.result && a.result.contractor ? `, ${a.result.contractor}` : ""}`
@@ -727,37 +734,117 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
   );
 }
 
-// ---------- Scope of Work → milestones ----------
-function SowImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed, onApply, onClose, onOpenSettings, driveApi }) {
+// ---------- v92: a contractor's SOW, bid or agreement → work packages, stages, budget lines, payments ----------
+// One window for every contractor document (it replaces the SOW and contract windows of v28 and v81). The document's
+// own structure is kept: each package (the house, a garage, permits) with its sections as the rehab stages and their
+// line items as printed; each package's payment schedule goes to Lien waivers with its contractor. The packages are
+// matched to the ones already on the deal, so a signed agreement read after the SOW marks the house signed without
+// touching the garage, and an agreement with no payment schedule keeps the one read from the SOW.
+// ctx: { stage, address, repair, mgmt, contacts, analyses, dealDocs, connected, hasBaseline, onPlan, onUnstart, onKeep,
+//        targetPk (reading another contractor's offer for this package) }
+const SC_STATUSES = [
+  ["signed", "Signed"],
+  ["open", "Proposed"],
+  ["optional", "Optional"],
+  ["dropped", "Not doing"],
+];
+const SC_DOC = { included: "In this document", optional: "Offered as an option", separate: "Separate agreement", excluded: "Not included" };
+function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAnalyzed, onApply, onClose, onOpenSettings, driveApi }) {
   const [source, setSource] = useState(initialSource || null);
   const [step, setStep] = useState("pick");
   const [err, setErr] = useState("");
   const [out, setOut] = useState(null);
   const [rec, setRec] = useState(existing || null);
-  const [items, setItems] = useState([]);
+  const [plan, setPlan] = useState([]);
   const [opts, setOpts] = useState({});
-  const hasProgress = (ctx.milestones || []).some((m) => m.status && m.status !== "todo");
-  const build = (o, review) => {
-    let its = o.milestones.map((m, i) => ({ id: i, include: true, name: m.name, scope: m.scope, cost: m.cost, trade: m.trade }));
-    if (review && Array.isArray(review.items)) its = review.items.map((x) => ({ ...x }));
-    setItems(its);
-    const total = o.total || its.reduce((s, x) => s + x.cost, 0);
+  const [openSec, setOpenSec] = useState({});
+  const mg = ctx.mgmt || { rehab: { milestones: [] } };
+  const deal = pkList(mg);
+  const kind = (existing && existing.kind) || docKind || "sow";
+  const allMs = (mg.rehab && mg.rehab.milestones) || [];
+  const legacy = allMs.filter((x) => !x.pk);
+  const L0 = lwOf(mg);
+  const lockedN = (L0.payments || []).filter((p) => lwLocked(L0, p)).length;
+  const looseOf = (pkId) => (L0.payments || []).filter((p) => !lwLocked(L0, p) && (pkId ? p.pk === pkId : !p.pk));
+  // the deal's stages a payment can wait for (in Schedule order, with their dates)
+  const msChoices = lwMsChoices(mg, todayISO());
+  const msById = {};
+  msChoices.forEach((m) => (msById[m.id] = m));
+  const sameLbl = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+  const dealMs = (name) => (name ? msChoices.find((m) => sameLbl(m.label, name)) || pkFind(name, msChoices, (m) => m.label) : null);
+  // the plan for one package read from the document: what happens to it on the deal
+  const planFor = (o, p, i) => {
+    const tgt = ctx.targetPk && o.packages.length === 1 ? deal.find((d) => d.id === ctx.targetPk) : null;
+    const m = tgt || pkFind(p.name, deal);
+    const ex = m ? pkStages(mg, m.id) : [];
+    const noPrice = !(p.amount > 0) && !p.sections.length;
+    let status =
+      p.in_document === "optional" ? "optional" : p.in_document === "excluded" ? "dropped" : p.in_document === "separate" && noPrice ? "keep" : o.signed && p.in_document === "included" ? "signed" : "open";
+    if (m && (noPrice || status === "dropped")) status = "keep";
+    if (m && status === "open" && m.status === "signed" && !tgt) status = "keep"; // an unsigned copy doesn't undo a signature
+    const start = scopeStartOf(o, p, i);
+    const lastSec = p.sections.length - 1;
+    // with no sections of its own, a payment at completion waits for the package's last stage on the deal (else the deal's last)
+    const lastMs = (() => {
+      const own = ex.length ? ex[ex.length - 1] : null;
+      return own ? own.id : msChoices.length ? msChoices[msChoices.length - 1].id : "";
+    })();
+    const whenOf = (x) => {
+      const w = scopeWhen(x, start);
+      if (w.wk) return { ...w, stage: -1, ms: "" };
+      const stage = x.stage >= 0 ? x.stage : x.due === "completion" && lastSec >= 0 ? lastSec : -1;
+      if (stage >= 0) return { ...w, stage, ms: "" };
+      const ms = (x.ms && msById[x.ms] && x.ms) || (dealMs(x.stageName) || {}).id || (x.due === "completion" && !w.date ? lastMs : "");
+      if (ms) return { ...w, stage: -1, ms };
+      if (!w.date && x.due === "signing") return { ...w, date: o.signed_date || o.document_date || "", stage: -1, ms: "" };
+      if (!w.date && x.due === "start") return { ...w, date: start || "", stage: -1, ms: "" };
+      if (!w.date && x.due === "completion") return { ...w, date: p.completion_date || o.completion_date || "", stage: -1, ms: "" };
+      return { ...w, stage: -1, ms: "" };
+    };
+    return {
+      include: !(p.in_document === "excluded" && !m),
+      match: m ? m.id : "",
+      status,
+      // a signed agreement read after the SOW usually repeats its breakdown: the stages stay as they are
+      stages: !p.sections.length ? "none" : ex.length && kind === "contract" ? "keep" : "replace",
+      secs: p.sections.map((s) => ({ include: true, name: s.name })),
+      opts: p.options.map(() => false),
+      pays: scopeCloseoutWeek(
+        p.payments,
+        p.payments.map((x) => ({ include: true, covers: x.covers, amount: x.amount, final: x.final, trigger: x.trigger, percent: x.percent, ...whenOf(x) })),
+      ),
+      toLien: null, // null: follows the status (signed or proposed: yes)
+    };
+  };
+  const build = (o, review, recId) => {
+    // a reading reopened after it was applied: its packages are on the deal now (made from it, or found by name)
+    const again = (x, i) => {
+      if (x.match && deal.some((d) => d.id === x.match)) return x.match;
+      const nm = o.packages[i] && o.packages[i].name;
+      const m = (recId && deal.find((d) => d.src === recId && (pkScore(d.name, nm) > 0 || o.packages.length === 1))) || pkFind(nm, deal);
+      return m ? m.id : "";
+    };
+    if (review && Array.isArray(review.plan) && review.plan.length === o.packages.length)
+      setPlan(review.plan.map((x, i) => ({ ...x, match: again(x, i), pays: (x.pays || []).map((y) => ({ ...y, ms: y.ms && msById[y.ms] ? y.ms : "" })) })));
+    else setPlan(o.packages.map((p, i) => planFor(o, p, i)));
     setOpts({
-      mode: hasProgress ? "append" : "replace",
-      setRepair: ctx.stage === "analyzing" && total > 0 && Math.abs(total - (ctx.repair || 0)) >= 1,
-      addContact: !!o.contractor && !(ctx.contacts || []).some((c) => (c.name || c.company || "").toLowerCase() === o.contractor.toLowerCase()),
+      legacyMs: legacy.length > 0 && !legacy.some((x) => x.status && x.status !== "todo"),
+      payMode: "replace",
+      setRepair: ctx.stage === "analyzing",
+      addContact: !!o.contractor && !(ctx.contacts || []).some((c) => sameContact(c, { company: o.contractor, name: o.contact_name, email: o.email })),
       saveDoc: true,
+      ...((review && review.opts) || {}),
     });
   };
   const openRecord = (r) => {
+    const o = scopeOfRecord(r);
     setRec(r);
-    setOut(r.result);
-    build(r.result, r.review);
+    setOut(o);
+    build(o, r.review, r.id);
     setStep("review");
   };
   useEffect(() => {
     if (existing) openRecord(existing);
-    // a file dropped on Expenses & Documents: start reading straight away
     else if (initialSource && apiKey) run();
   }, []);
   const run = async () => {
@@ -766,15 +853,11 @@ function SowImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed, onAp
     setErr("");
     try {
       const payload = await loadPayload(source, driveApi);
-      const o = await extractSow(apiKey, payload);
-      const r = onAnalyzed({
-        kind: "sow",
-        fileName: payload.name,
-        driveFileId: payload.driveSourceId || null,
-        mimeType: payload.sourceMime || payload.mediaType,
-        docType: o.document_type || "",
-        result: o,
-      });
+      const o = await extractScope(apiKey, payload, msChoices.map((m) => m.label));
+      // v88: the document's start date becomes the planned start, unless the rehab started or one is planned already
+      const rg = mg.rehab || {};
+      if (o.start_date && ctx.onPlan && !rg.startDate && !(rg.sched && rg.sched.start)) ctx.onPlan(o.start_date);
+      const r = onAnalyzed({ kind, fileName: payload.name, driveFileId: payload.driveSourceId || null, mimeType: payload.sourceMime || payload.mediaType, docType: o.document_type || "", result: o });
       setRec(r);
       setOut(o);
       build(o);
@@ -784,305 +867,344 @@ function SowImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed, onAp
       setStep("error");
     }
   };
-  const setItem = (id, k, v) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, [k]: v } : x)));
-  const move = (idx, d) =>
-    setItems((xs) => {
-      const j = idx + d;
-      if (j < 0 || j >= xs.length) return xs;
-      const c = [...xs];
-      [c[idx], c[j]] = [c[j], c[idx]];
-      return c;
-    });
-  const included = items.filter((x) => x.include && x.name.trim());
-  const sum = included.reduce((s, x) => s + num(x.cost), 0);
-  const docTotal = out ? out.total : 0;
+  const setP = (i, patch) => setPlan((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const setSec = (i, k, patch) => setPlan((xs) => xs.map((x, j) => (j === i ? { ...x, secs: x.secs.map((s, n) => (n === k ? { ...s, ...patch } : s)) } : x)));
+  const setPay = (i, k, patch) => setPlan((xs) => xs.map((x, j) => (j === i ? { ...x, pays: x.pays.map((s, n) => (n === k ? { ...s, ...patch } : s)) } : x)));
+  const setFinal = (i, k, v) => setPlan((xs) => xs.map((x, j) => (j === i ? { ...x, pays: x.pays.map((s, n) => ({ ...s, final: n === k ? v : v ? false : s.final })) } : x)));
   const o = (k) => (v) => setOpts((p) => ({ ...p, [k]: v }));
   const dn = houseNo(out && out.property_address),
     an = houseNo(ctx.address);
   const addrMismatch = dn && an && dn !== an;
-  const saved = (ctx.analyses || []).filter((a) => a.kind === "sow");
-  const repairTarget = sum > 0 ? sum : docTotal;
+  const saved = (ctx.analyses || []).filter((a) => a.kind === "sow" || a.kind === "contract");
+
+  // ---------- what applying would do ----------
+  const pkOut = (i) => out.packages[i];
+  const lienOn = (x) => (x.toLien == null ? x.status === "signed" || x.status === "open" || (x.status === "keep" && !!x.match) : x.toLien);
+  const amountOf = (x, p) => {
+    const secs = p.sections.filter((s, k) => x.secs[k] && x.secs[k].include);
+    const base = p.sections.length ? secs.reduce((t, s) => t + s.amount, 0) : p.amount;
+    return base + p.options.reduce((t, op, k) => t + (x.opts[k] ? op.amount : 0), 0);
+  };
+  const used = plan.filter((x) => x.include);
+  // the rehab budget after applying: every package that counts (not "Not doing"), and stages from before that stay
+  const budgetAfter = (() => {
+    if (!out) return 0;
+    let t = 0;
+    const touched = new Set();
+    plan.forEach((x, i) => {
+      if (!x.include) return;
+      const p = pkOut(i);
+      if (x.match) touched.add(x.match);
+      const cur = x.match ? deal.find((d) => d.id === x.match) : null;
+      const st = x.status === "keep" ? (cur ? pkStatus(cur) : "open") : x.status;
+      if (st === "dropped") return;
+      t += x.stages === "replace" ? amountOf(x, p) : x.match ? pkBudget(mg, x.match) : 0;
+    });
+    deal.forEach((d) => !touched.has(d.id) && d.status !== "dropped" && (t += pkBudget(mg, d.id)));
+    if (!opts.legacyMs) t += legacy.reduce((s, x) => s + num(x.budget), 0);
+    return Math.round(t);
+  })();
+  const payPlan = used.filter((x, i) => lienOn(x) && x.pays.some((y) => y.include));
+  const replacing = (() => {
+    const ids = new Set();
+    plan.forEach((x) => x.include && lienOn(x) && x.pays.some((y) => y.include) && x.match && looseOf(x.match).forEach((p) => ids.add(p.id)));
+    if (payPlan.length) looseOf("").forEach((p) => ids.add(p.id));
+    return ids.size;
+  })();
   const apply = () =>
     onApply({
       analysisId: rec && rec.id,
-      milestones: included.map((x) => ({ name: x.name.trim(), scope: x.scope, cost: num(x.cost), trade: x.trade })),
-      review: { items },
+      kind,
+      review: { plan, opts },
       opts,
-      repairTotal: repairTarget,
-      contractor: out.contractor,
+      repairTotal: budgetAfter,
+      signed: out.signed ? { by: out.signed_by, date: out.signed_date } : null,
+      startDate: out.start_date,
+      contractor: { company: out.contractor, name: out.contact_name, email: out.email, phone: out.phone },
       source,
       docType: out.document_type,
+      packages: plan
+        .map((x, i) => {
+          if (!x.include) return null;
+          const p = pkOut(i);
+          const secs = p.sections.map((s, k) => ({ s, k, pl: x.secs[k] || { include: true, name: s.name } })).filter((y) => y.pl.include);
+          const extra = p.options.filter((op, k) => x.opts[k]);
+          const stages = secs.map(({ s, pl }, n) => ({
+            label: String(pl.name || s.name).trim() || s.name,
+            budget: Math.round(s.amount + (n === secs.length - 1 ? extra.reduce((t, op) => t + op.amount, 0) : 0)),
+            items: [...s.items, ...(n === secs.length - 1 ? extra.map((op) => ({ name: op.name, amount: op.amount, scope: op.scope, option: true })) : [])],
+            scope: s.items.map((it) => it.name).join(", "),
+            from: s.name,
+          }));
+          // a payment due when a section is done waits for that section's stage (by its place among the kept ones)
+          const stageAt = (k) => secs.findIndex((y) => y.k === k);
+          return {
+            idx: i,
+            match: x.match,
+            name: p.name,
+            kind: p.kind,
+            status: x.status,
+            amount: Math.round(amountOf(x, p)),
+            who: { company: out.contractor, name: out.contact_name, email: out.email, phone: out.phone },
+            stagesMode: x.stages,
+            stages: x.stages === "none" ? null : stages,
+            pays: lienOn(x)
+              ? x.pays
+                  .filter((y) => y.include)
+                  .map((y) => ({
+                    amount: Math.max(0, num(y.amount)),
+                    note: String(y.covers || "").trim(),
+                    wk: y.wk || 0,
+                    date: y.wk || y.ms ? "" : y.date || "",
+                    printed: y.printed || "",
+                    stage: y.wk || y.ms ? -1 : stageAt(y.stage),
+                    stageName: !y.wk && y.stage >= 0 && p.sections[y.stage] ? p.sections[y.stage].name : "",
+                    ms: y.wk ? "" : y.ms || "",
+                    final: !!y.final,
+                  }))
+              : null,
+            after: p.after,
+          };
+        })
+        .filter(Boolean),
     });
-  return (
-    <Modal kicker="Scope of Work" title={step === "review" ? "Milestones from the SOW" : "Create milestones from a Scope of Work"} onClose={step === "loading" ? () => {} : onClose} width={step === "review" ? 800 : 560}>
-      {(step === "pick" || step === "error") && (
-        <React.Fragment>
-          {saved.length > 0 && (
-            <div style={{ marginBottom: 12 }}>
-              <div style={subHead(T.violet)}>Already analyzed for this deal</div>
-              <AnalysesList analyses={saved} onOpen={openRecord} />
-            </div>
-          )}
-          {!apiKey ? (
-            <ApiKeyNote onOpenSettings={onOpenSettings} />
-          ) : (
-            <React.Fragment>
-              <div style={subHead()}>New document</div>
-              <DocSourcePicker source={source} onSource={setSource} connected={ctx.connected} driveApi={driveApi} dealDocs={ctx.dealDocs} />
-            </React.Fragment>
-          )}
-          {step === "error" && readErrorNote(err, onOpenSettings)}
-          <Note>
-            Claude groups the SOW line items into rehab milestones in the usual order of work, with a budget for each. You review and edit them before anything changes. The
-            result is saved on the deal.
-          </Note>
-          <div style={{ display: "flex", gap: 9, justifyContent: "flex-end" }}>
-            <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
-              Cancel
-            </button>
-            {apiKey && (
-              <button
-                onClick={run}
-                disabled={!source}
-                style={{ ...bs(source ? T.violet : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}
-              >
-                Read SOW
-              </button>
-            )}
-          </div>
-        </React.Fragment>
-      )}
-      {step === "loading" && (
-        <div style={{ textAlign: "center", padding: "26px 10px" }}>
-          <div className="spin" />
-          <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
-          <div style={{ fontSize: 12, color: T.txtMute, marginTop: 4 }}>Usually 20–60 seconds.</div>
-        </div>
-      )}
-      {step === "review" && out && (
-        <React.Fragment>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12.5, color: T.txtDim, marginBottom: 6 }}>
-            <Chip color={T.violet}>{out.document_type || "Scope of Work"}</Chip>
-            {out.contractor && <b style={{ color: T.txt }}>{out.contractor}</b>}
-            <span>{out.property_address}</span>
-            <span style={{ flex: 1 }} />
-            {docTotal > 0 && (
-              <span>
-                SOW total <b style={{ fontFamily: MONO, color: T.txt }}>{fmt(docTotal)}</b>
-              </span>
-            )}
-          </div>
-          {rec && (
-            <div style={{ fontSize: 11, color: T.txtMute, marginBottom: 8 }}>
-              Saved analysis of <b>{rec.fileName}</b>, read {fmtTs(rec.date)}
-              {rec.appliedAt ? `, last applied ${fmtTs(rec.appliedAt)}` : ""}
-            </div>
-          )}
-          {addrMismatch && <Note tone={T.red}>The SOW's address ({out.property_address}) doesn't match this deal ({ctx.address}). Check you picked the right file.</Note>}
-          {out.payment_terms && <Note>Payment terms: {out.payment_terms}</Note>}
-          <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-              <thead>
-                <tr style={{ background: T.inputBg, fontSize: 12, fontWeight: 500, color: T.txtMute }}>
-                  <th style={{ padding: "6px 8px", width: 28 }}></th>
-                  <th style={{ padding: "6px 4px", width: 46 }}>Order</th>
-                  <th style={{ padding: "6px 8px", textAlign: "left", width: 245 }}>Milestone</th>
-                  <th style={{ padding: "6px 8px", textAlign: "left" }}>Scope</th>
-                  <th style={{ padding: "6px 8px", textAlign: "right", width: 110 }}>Budget</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((x, i) => (
-                  <tr key={x.id} style={{ borderTop: `1px solid ${T.border}`, opacity: x.include ? 1 : 0.5, verticalAlign: "top" }}>
-                    <td style={{ padding: "6px 8px", textAlign: "center" }}>
-                      <input type="checkbox" checked={x.include} onChange={(e) => setItem(x.id, "include", e.target.checked)} />
-                    </td>
-                    <td style={{ padding: "4px", textAlign: "center", whiteSpace: "nowrap" }}>
-                      <button onClick={() => move(i, -1)} disabled={i === 0} style={{ ...iconBtn(), fontSize: 11, padding: "1px 3px" }} title="Move up">
-                        ▲
-                      </button>
-                      <button onClick={() => move(i, 1)} disabled={i === items.length - 1} style={{ ...iconBtn(), fontSize: 11, padding: "1px 3px" }} title="Move down">
-                        ▼
-                      </button>
-                    </td>
-                    <td style={{ padding: "4px 8px" }}>
-                      <input value={x.name} onChange={(e) => setItem(x.id, "name", e.target.value)} style={{ ...inSt(), padding: "5px 7px", fontSize: 12.5, fontWeight: 700 }} />
-                    </td>
-                    <td style={{ padding: "6px 8px", fontSize: 11.5, color: T.txtDim, lineHeight: 1.45 }}>{x.scope}</td>
-                    <td style={{ padding: "4px 8px", textAlign: "right" }}>
-                      <input
-                        type="number"
-                        value={x.cost}
-                        onChange={(e) => setItem(x.id, "cost", num(e.target.value))}
-                        style={{ ...inSt(), width: 100, padding: "5px 6px", fontSize: 12, fontFamily: MONO, textAlign: "right" }}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div style={{ background: T.inputBg, borderRadius: 4, padding: "8px 14px", margin: "10px 0" }}>
-            <MiniRow label={`${included.length} milestones selected`} value={fmt(sum)} strong color={T.violet} />
-            {docTotal > 0 && Math.abs(docTotal - sum) >= 1 && <MiniRow label="Difference from the SOW total" value={(sum - docTotal > 0 ? "+" : "") + fmt(sum - docTotal)} color={T.amber} />}
-            <MiniRow label="Current rehab estimate (Underwrite)" value={fmt(ctx.repair || 0)} />
-          </div>
-          <div style={subHead(T.violet)}>Apply to this deal</div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 6px" }}>
-            {[
-              ["replace", `Replace the ${(ctx.milestones || []).length} current milestones`],
-              ["append", "Add to the current milestones"],
-            ].map(([k, l]) => (
-              <button
-                key={k}
-                onClick={() => setOpts((p) => ({ ...p, mode: k }))}
-                style={{
-                  ...smallBtn(opts.mode === k ? `${T.violet}1c` : T.glass, opts.mode === k ? T.violet : T.txtDim),
-                  border: `1px solid ${opts.mode === k ? T.violet : T.border}`,
-                  fontWeight: opts.mode === k ? 800 : 600,
-                }}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-          {opts.mode === "replace" && hasProgress && (
-            <Note tone={T.amber}>Some current milestones already have progress — replacing removes them and their status.</Note>
-          )}
-          {repairTarget > 0 && (
-            <CheckRow checked={opts.setRepair} onChange={o("setRepair")}>
-              Set the rehab estimate to {fmt(repairTarget)} (now {fmt(ctx.repair || 0)}) — the Repair Estimator switches to a single amount
-              {ctx.hasBaseline ? "; the original underwriting stays frozen" : ""}
-            </CheckRow>
-          )}
-          {out.contractor && (
-            <CheckRow checked={opts.addContact} onChange={o("addContact")}>
-              Add {out.contractor} to Contacts as the contractor
-            </CheckRow>
-          )}
-          <SaveDocOption source={source} existing={rec} opts={opts} o={o} connected={ctx.connected} dealDocs={ctx.dealDocs} />
-          {stageIdx(ctx.stage) < 2 && <Note>Milestones show up in Flip Management once the deal reaches Rehab.</Note>}
-          <div style={{ display: "flex", gap: 9, justifyContent: "flex-end", marginTop: 6 }}>
-            <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
-              Close
-            </button>
-            <button onClick={apply} disabled={!included.length} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
-              Create {included.length} milestone{included.length === 1 ? "" : "s"}
-            </button>
-          </div>
-        </React.Fragment>
-      )}
-    </Modal>
-  );
-}
 
-// ---------- Contractor agreement → the payments in Lien waivers (v81) ----------
-// ctx.milestones: [{ id, label, date, done }] in Schedule order; ctx.payments: [{ id, amount, locked }] (locked: paid,
-// or waivers sent for it); ctx.gc: the general contractor already in Who can file a lien, if any.
-function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed, onApply, onClose, onOpenSettings, driveApi }) {
-  const [source, setSource] = useState(initialSource || null);
-  const [step, setStep] = useState("pick");
-  const [err, setErr] = useState("");
-  const [out, setOut] = useState(null);
-  const [rec, setRec] = useState(existing || null);
-  const [items, setItems] = useState([]);
-  const [opts, setOpts] = useState({});
-  const ms = ctx.milestones || [];
-  const msById = {};
-  ms.forEach((m) => (msById[m.id] = m));
-  const cur = ctx.payments || [];
-  const loose = cur.filter((p) => !p.locked);
-  const gc = ctx.gc || null;
-  // when each payment is planned: a printed date; else the week of work it pays for (v89: weekly draws, so many weeks
-  // after the start); else the milestone it waits for; else the agreement's own dates
-  const whenOf = (o, x) => {
-    if (x.date) return { ms: "", date: x.date };
-    const wk = contractWeek(x);
-    if (wk) return { ms: "", wk, date: "" };
-    if (x.ms && msById[x.ms]) return { ms: x.ms, date: "" };
-    if (x.due === "signing") return { ms: "", date: o.contract_date || "" };
-    if (x.due === "start") return { ms: "", date: o.start_date || "" };
-    if (x.due === "completion") return o.completion_date ? { ms: "", date: o.completion_date } : ms.length ? { ms: ms[ms.length - 1].id, date: "" } : { ms: "", date: "" };
-    return { ms: "", date: "" };
+  // ---------- rendering ----------
+  const statusBtn = (i, x, k, l, tip) => (
+    <button key={k} className={"sc-st" + (x.status === k ? " on s-" + k : "")} onClick={() => setP(i, { status: k })} title={tip}>
+      {l}
+    </button>
+  );
+  const pkCard = (p, i) => {
+    const x = plan[i];
+    if (!x) return null;
+    const cur = x.match ? deal.find((d) => d.id === x.match) : null;
+    const exStages = cur ? pkStages(mg, cur.id) : [];
+    const amt = amountOf(x, p);
+    const pays = x.pays.filter((y) => y.include);
+    const paySum = pays.reduce((t, y) => t + num(y.amount), 0);
+    const toL = lienOn(x);
+    const loose = cur ? looseOf(cur.id).length : 0;
+    const after = p.after >= 0 ? out.packages[p.after] : null;
+    // the payments can wait for this package's own sections (when they become its stages), else for the deal's stages
+    const secOpts = p.sections.length > 0 && x.stages === "replace";
+    // what its weeks count from: a package that starts after another one has no date yet; else the deal's start
+    const wkBase = after ? (cur && (cur.start || cur.after) ? lwPkStart(mg, cur.id).iso : "") : cur && cur.start ? cur.start : gtAnchor(mg, todayISO()).iso;
+    return (
+      <div key={i} className={"sc-pk" + (x.include ? "" : " off") + (x.status === "dropped" ? " dropped" : "")} data-pk={i}>
+        <div className="sc-pk-h">
+          <label className="sc-pk-name">
+            <input type="checkbox" checked={x.include} onChange={(e) => setP(i, { include: e.target.checked })} aria-label={`Include ${p.name}`} />
+            <b>{p.name}</b>
+            <span className="sc-kind">{p.kind === "fees" ? "Billed separately" : "Work package"}</span>
+          </label>
+          <span className={"sc-doc d-" + p.in_document}>{SC_DOC[p.in_document]}</span>
+          <span className="sc-amt">{amt > 0 ? fmt(amt) : "No price"}</span>
+        </div>
+        {x.include && (
+          <React.Fragment>
+            <div className="sc-row">
+              <span className="sc-l">On the deal</span>
+              <select
+                value={x.match}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const has = id ? pkStages(mg, id).length > 0 : false;
+                  setP(i, { match: id, status: !id && x.status === "keep" ? "open" : x.status, stages: !p.sections.length ? "none" : has && kind === "contract" ? "keep" : "replace" });
+                }}
+                aria-label={`${p.name}: on the deal`}
+              >
+                <option value="">A new package</option>
+                {deal.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({PK_STATUS_LABEL[pkStatus(d)]}
+                    {pkWho(d) ? `, ${pkWho(d)}` : ""})
+                  </option>
+                ))}
+              </select>
+              {after && <span className="sc-after">Starts after {after.name}</span>}
+            </div>
+            <div className="sc-row">
+              <span className="sc-l">Status</span>
+              <span className="sc-sts">
+                {x.match && statusBtn(i, x, "keep", "Keep as is", `Leave it ${cur ? PK_STATUS_LABEL[pkStatus(cur)] : ""}`)}
+                {SC_STATUSES.map(([k, l]) => statusBtn(i, x, k, l, PK_STATUS_TIP[k]))}
+              </span>
+            </div>
+            {x.status === "optional" && <p className="sc-hint">Counts in the budget at {fmt(amt)} until you decide. You can give it to another contractor later (Rehab budget → the package → Edit).</p>}
+            {x.status === "dropped" && <p className="sc-hint">Left out of the budget, the Schedule and the payments. Its stages are kept aside in case you pick it up again.</p>}
+            {p.sections.length > 0 && (
+              <div className="sc-secs">
+                <div className="sc-sub">
+                  <span>
+                    {p.sections.length} section{p.sections.length === 1 ? "" : "s"}, {(() => {
+                      const nl = p.sections.reduce((t, s) => t + s.items.length, 0);
+                      return `${nl} line${nl === 1 ? "" : "s"}`;
+                    })()}: the stages and the budget by line
+                  </span>
+                  {exStages.length > 0 ? (
+                    <span className="sc-mode">
+                      {[
+                        ["replace", `Replace its ${exStages.length} stage${exStages.length === 1 ? "" : "s"}`],
+                        ["keep", "Keep the current stages"],
+                      ].map(([k, l]) => (
+                        <button key={k} className={"sc-st" + (x.stages === k ? " on" : "")} onClick={() => setP(i, { stages: k })}>
+                          {l}
+                        </button>
+                      ))}
+                    </span>
+                  ) : null}
+                </div>
+                {x.stages !== "keep" && (
+                  <table className="sc-table">
+                    <tbody>
+                      {p.sections.map((s, k) => {
+                        const sp = x.secs[k] || { include: true, name: s.name };
+                        const key = `${i}:${k}`;
+                        const diff = s.items.length ? Math.round(s.amount - s.items.reduce((t, it) => t + it.amount, 0)) : 0;
+                        return (
+                          <React.Fragment key={k}>
+                            <tr className={sp.include ? "" : "off"}>
+                              <td className="sc-c">
+                                <input type="checkbox" checked={sp.include} onChange={(e) => setSec(i, k, { include: e.target.checked })} aria-label={`Include ${s.name}`} />
+                              </td>
+                              <td>
+                                <input className="sc-in" value={sp.name} onChange={(e) => setSec(i, k, { name: e.target.value })} aria-label={`Stage ${k + 1} name`} />
+                              </td>
+                              <td className="sc-n">
+                                {s.items.length > 0 && (
+                                  <button className="link-btn" onClick={() => setOpenSec((m) => ({ ...m, [key]: !m[key] }))}>
+                                    {openSec[key] ? "Hide" : "Show"} {s.items.length} line{s.items.length === 1 ? "" : "s"}
+                                  </button>
+                                )}
+                              </td>
+                              <td className="sc-m">{fmt(s.amount)}</td>
+                            </tr>
+                            {openSec[key] && (
+                              <tr className="sc-items">
+                                <td />
+                                <td colSpan={3}>
+                                  {s.items.map((it, n) => (
+                                    <div key={n} className="sc-item">
+                                      <span>
+                                        <b>{it.name}</b>
+                                        {it.scope ? <em>{it.scope}</em> : null}
+                                      </span>
+                                      <span className="sc-m">{it.amount > 0 ? fmt(it.amount) : "included"}</span>
+                                    </div>
+                                  ))}
+                                  {Math.abs(diff) >= 1 && <div className="sc-warn">The lines add up to {fmt(s.amount - diff)}; the section's subtotal is {fmt(s.amount)}.</div>}
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+                {x.stages === "keep" && <p className="sc-hint">The {exStages.length} stages on the deal stay as they are, with their budgets.</p>}
+              </div>
+            )}
+            {p.options.length > 0 && (
+              <div className="sc-opts">
+                {p.options.map((op, k) => (
+                  <CheckRow key={k} checked={!!x.opts[k]} onChange={(v) => setP(i, { opts: x.opts.map((y, n) => (n === k ? v : y)) })}>
+                    Add the option: {op.name} (+{fmt(op.amount)})
+                  </CheckRow>
+                ))}
+              </div>
+            )}
+            <div className="sc-pays">
+              <div className="sc-sub">
+                <span>
+                  {p.payments.length ? `Payment schedule: ${pays.length} payment${pays.length === 1 ? "" : "s"}, ${fmt(paySum)}` : "No payment schedule in this document for it"}
+                  {p.payments.length > 0 && amt > 0 && Math.abs(paySum - amt) >= 1 ? ` (the price is ${fmt(amt)})` : ""}
+                </span>
+                {p.payments.length > 0 && (
+                  <label className="sc-lien">
+                    <input type="checkbox" checked={toL} onChange={(e) => setP(i, { toLien: e.target.checked })} /> To Lien waivers
+                  </label>
+                )}
+              </div>
+              {!p.payments.length && cur && loose > 0 && <p className="sc-hint">Its {loose} payments already in Lien waivers stay as they are.</p>}
+              {!p.payments.length && cur && !loose && x.status !== "dropped" && <p className="sc-hint">Read the SOW or bid that has the payment schedule: its payments go to Lien waivers for this package.</p>}
+              {p.payments.length > 0 && !toL && (x.status === "optional" || x.status === "open") && <p className="sc-hint">Not added now: on the package (Rehab budget → Edit), add its payments when you sign.</p>}
+              {p.payments.length > 0 && toL && (
+                <table className="sc-table sc-paytab">
+                  <tbody>
+                    {x.pays.map((y, k) => (
+                      <tr key={k} className={y.include ? "" : "off"} data-pay={k}>
+                        <td className="sc-c">
+                          <input type="checkbox" checked={y.include} onChange={(e) => setPay(i, k, { include: e.target.checked })} aria-label={`Include payment ${k + 1}`} />
+                        </td>
+                        <td>
+                          <input className="sc-in" value={y.covers} onChange={(e) => setPay(i, k, { covers: e.target.value })} aria-label={`Payment ${k + 1}: what it covers`} />
+                          {y.trigger && <div className="sc-trig">{y.trigger}</div>}
+                        </td>
+                        <td className="sc-m">
+                          <input type="number" className="sc-in num" value={y.amount} onChange={(e) => setPay(i, k, { amount: num(e.target.value) })} aria-label={`Payment ${k + 1}: amount`} />
+                        </td>
+                        <td className="sc-when">
+                          <select
+                            value={y.wk ? "wk" : y.stage >= 0 && secOpts ? "s" + y.stage : y.ms ? "m" + y.ms : "date"}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === "wk") {
+                                const prev = x.pays.slice(0, k).filter((z) => z.include && z.wk > 0).pop();
+                                setPay(i, k, { wk: y.wk || (prev ? prev.wk + 1 : 1), stage: -1, ms: "" });
+                              } else if (v === "date") setPay(i, k, { wk: 0, stage: -1, ms: "", date: y.date || y.printed || "" });
+                              else if (v[0] === "s") setPay(i, k, { wk: 0, stage: +v.slice(1), ms: "" });
+                              else setPay(i, k, { wk: 0, stage: -1, ms: v.slice(1) });
+                            }}
+                            aria-label={`Payment ${k + 1}: when`}
+                          >
+                            <option value="date">On a date</option>
+                            <option value="wk">Weeks after the start</option>
+                            {secOpts &&
+                              p.sections.map((s, n) => (
+                                <option key={n} value={"s" + n}>
+                                  When “{(x.secs[n] && x.secs[n].name) || s.name}” is done
+                                </option>
+                              ))}
+                            {!secOpts &&
+                              msChoices.map((m) => (
+                                <option key={m.id} value={"m" + m.id}>
+                                  When “{m.label}” is done
+                                </option>
+                              ))}
+                          </select>
+                          {y.wk ? (
+                            <span className="sc-wk">
+                              <input type="number" min={1} max={104} value={y.wk} onChange={(e) => e.target.value !== "" && setPay(i, k, { wk: Math.min(104, Math.max(1, Math.round(num(e.target.value)) || 1)) })} aria-label={`Payment ${k + 1}: weeks`} />
+                              {wkBase ? <span className="lw-when-d">{fmtDate(addDaysISO(wkBase, 7 * y.wk))}</span> : <em>week {y.wk} of {p.name}</em>}
+                              {y.printed && (!wkBase || addDaysISO(wkBase, 7 * y.wk) !== y.printed) ? <em title="The date printed in the document: the planned date moves with the start">doc: {fmtDateShort(y.printed)}</em> : null}
+                            </span>
+                          ) : y.stage >= 0 && secOpts ? null : y.ms ? (
+                            <span className={"lw-when-d" + (msById[y.ms] && msById[y.ms].date ? "" : " none")}>{msById[y.ms] && msById[y.ms].date ? fmtDate(msById[y.ms].date) : "Set up the Schedule"}</span>
+                          ) : (
+                            <input type="date" value={y.date || ""} onChange={(e) => setPay(i, k, { date: e.target.value })} aria-label={`Payment ${k + 1}: date`} />
+                          )}
+                        </td>
+                        <td className="sc-c">
+                          <label className="sc-fin" title="The package's final payment: its final waivers">
+                            <input type="checkbox" checked={!!y.final} onChange={(e) => setFinal(i, k, e.target.checked)} aria-label={`Payment ${k + 1}: final`} /> Final
+                          </label>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </React.Fragment>
+        )}
+      </div>
+    );
   };
-  const gcMissing = (o) => (gc ? ["email", "phone"].filter((k) => !gc[k] && o[k]) : []);
-  const build = (o, review) => {
-    let its = o.payments.map((x, i) => ({ id: i, include: true, covers: x.covers, amount: x.amount, percent: x.percent, trigger: x.trigger, final: x.final, ...whenOf(o, x) }));
-    if (review && Array.isArray(review.items)) its = review.items.map((x) => ({ ...x, ms: x.ms && msById[x.ms] ? x.ms : "" }));
-    setItems(its);
-    setOpts({ mode: loose.length ? "replace" : "append", addGc: !gc && !!o.contractor, fillGc: gcMissing(o).length > 0, saveDoc: true });
-  };
-  const openRecord = (r) => {
-    setRec(r);
-    setOut(r.result);
-    build(r.result, r.review);
-    setStep("review");
-  };
-  useEffect(() => {
-    if (existing) openRecord(existing);
-    else if (initialSource && apiKey) run();
-  }, []);
-  const run = async () => {
-    if (!source) return;
-    setStep("loading");
-    setErr("");
-    try {
-      const payload = await loadPayload(source, driveApi);
-      const o = await extractContract(apiKey, payload, ms);
-      // v88: the agreement's start date becomes the planned start, unless the rehab started or one is planned already
-      const rg = (ctx.mgmt && ctx.mgmt.rehab) || {};
-      if (o.start_date && ctx.onPlan && !rg.startDate && !(rg.sched && rg.sched.start)) ctx.onPlan(o.start_date);
-      const r = onAnalyzed({
-        kind: "contract",
-        fileName: payload.name,
-        driveFileId: payload.driveSourceId || null,
-        mimeType: payload.sourceMime || payload.mediaType,
-        docType: o.document_type || "",
-        result: o,
-      });
-      setRec(r);
-      setOut(o);
-      build(o);
-      setStep("review");
-    } catch (e) {
-      setErr(e.message || String(e));
-      setStep("error");
-    }
-  };
-  const setItem = (id, k, v) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, [k]: v } : x)));
-  const patchItem = (id, p) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x)));
-  // v89: what a weekly draw's date would be: so many weeks after the start the Schedule counts from
-  const weekDate = (n) => (ctx.mgmt ? lwWeekDate(ctx.mgmt, n) : "");
-  const setWhen = (x, v) => {
-    if (v !== "wk") return patchItem(x.id, { ms: v, wk: 0 });
-    const prev = items.slice(0, items.indexOf(x)).filter((y) => y.include && y.wk > 0).pop();
-    patchItem(x.id, { ms: "", wk: x.wk || (prev ? prev.wk + 1 : 1) });
-  };
-  const setFinal = (id, v) => setItems((xs) => xs.map((x) => ({ ...x, final: x.id === id ? v : v ? false : x.final })));
-  const included = items.filter((x) => x.include);
-  const sum = included.reduce((s, x) => s + num(x.amount), 0);
-  const total = out ? out.contract_total : 0;
-  const undated = included.filter((x) => !x.ms && !x.wk && !x.date).length;
-  const tied = included.some((x) => x.ms);
-  const o = (k) => (v) => setOpts((p) => ({ ...p, [k]: v }));
-  const dn = houseNo(out && out.property_address),
-    an = houseNo(ctx.address);
-  const addrMismatch = dn && an && dn !== an;
-  const saved = (ctx.analyses || []).filter((a) => a.kind === "contract");
-  const missing = out ? gcMissing(out) : [];
-  const apply = () =>
-    onApply({
-      analysisId: rec && rec.id,
-      payments: included.map((x) => ({ amount: Math.max(0, num(x.amount)), note: String(x.covers || "").trim(), planned: x.ms || x.wk ? "" : x.date || "", ms: x.wk ? "" : x.ms || "", wk: x.wk || 0, final: !!x.final })),
-      review: { items },
-      opts,
-      contractor: out ? { company: out.contractor, name: out.contact_name, email: out.email, phone: out.phone } : {},
-      source,
-      docType: out && out.document_type,
-    });
-  const cell = { padding: "5px 8px", verticalAlign: "top" };
+  const nPk = used.length;
   return (
-    <Modal kicker="Lien waivers" title={step === "review" ? "Payments from the contractor agreement" : "Read the payment schedule from the contractor agreement"} onClose={step === "loading" ? () => {} : onClose} width={step === "review" ? 880 : 560}>
+    <Modal kicker={kind === "contract" ? "Contractor agreement" : "Scope of work"} title={step === "review" ? "What the contractor's document says" : "Read a contractor's SOW, bid or agreement"} onClose={step === "loading" ? () => {} : onClose} width={step === "review" ? 980 : 560}>
       {(step === "pick" || step === "error") && (
         <React.Fragment>
           {saved.length > 0 && (
@@ -1095,26 +1217,22 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
             <ApiKeyNote onOpenSettings={onOpenSettings} />
           ) : (
             <React.Fragment>
-              <div style={subHead()}>The agreement</div>
+              <div style={subHead()}>The document</div>
               <DocSourcePicker source={source} onSource={setSource} connected={ctx.connected} driveApi={driveApi} dealDocs={ctx.dealDocs} />
             </React.Fragment>
           )}
           {step === "error" && readErrorNote(err, onOpenSettings)}
           <Note>
-            Claude finds the payment schedule in the agreement: each payment's amount, what it covers, and when it's due. A payment due when a stage of work is finished is tied to that
-            rehab milestone, so its date follows the Schedule. You review everything before anything changes.
+            Claude reads the document as the contractor wrote it: each part of the job priced on its own (the house, a garage, permits), its sections and line items with their amounts, and its payment
+            schedule. The sections become the rehab stages; the payments go to Lien waivers with their contractor. You review everything before anything changes.
           </Note>
           <div style={{ display: "flex", gap: 9, justifyContent: "flex-end" }}>
             <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
               Cancel
             </button>
             {apiKey && (
-              <button
-                onClick={run}
-                disabled={!source}
-                style={{ ...bs(source ? T.violet : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}
-              >
-                Read the agreement
+              <button onClick={run} disabled={!source} style={{ ...bs(source ? T.violet : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}>
+                Read the document
               </button>
             )}
           </div>
@@ -1124,173 +1242,94 @@ function ContractImportModal({ apiKey, initialSource, ctx, existing, onAnalyzed,
         <div style={{ textAlign: "center", padding: "26px 10px" }}>
           <div className="spin" />
           <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
-          <div style={{ fontSize: 12, color: T.txtMute, marginTop: 4 }}>Usually 20–60 seconds.</div>
+          <div style={{ fontSize: 12, color: T.txtMute, marginTop: 4 }}>Usually 30–90 seconds.</div>
         </div>
       )}
       {step === "review" && out && (
-        <React.Fragment>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12.5, color: T.txtDim, marginBottom: 6 }}>
-            <Chip color={T.violet}>{out.document_type || "Contractor agreement"}</Chip>
-            {out.contractor && <b style={{ color: T.txt }}>{out.contractor}</b>}
+        <div className="sc">
+          <div className="sc-head">
+            <Chip color={T.violet}>{out.document_type || (kind === "contract" ? "Contractor agreement" : "Scope of work")}</Chip>
+            {out.contractor && <b>{out.contractor}</b>}
             <span>{out.property_address}</span>
             <span style={{ flex: 1 }} />
-            {total > 0 && (
+            {out.total > 0 && (
               <span>
-                Contract price <b style={{ fontFamily: MONO, color: T.txt }}>{fmt(total)}</b>
+                Total <b className="sc-m">{fmt(out.total)}</b>
               </span>
             )}
           </div>
-          {rec && (
-            <div style={{ fontSize: 11, color: T.txtMute, marginBottom: 8 }}>
-              Saved reading of <b>{rec.fileName}</b>, read {fmtTs(rec.date)}
-              {rec.appliedAt ? `, last applied ${fmtTs(rec.appliedAt)}` : ""}
-            </div>
-          )}
-          {addrMismatch && <Note tone={T.red}>The agreement's address ({out.property_address}) doesn't match this deal ({ctx.address}). Check you picked the right file.</Note>}
-          {out.payment_terms && <Note>As printed: {out.payment_terms}</Note>}
-          {/* v88: what the dates of the tied payments (to a milestone, or v89 so many weeks after the start) count from */}
-          {ctx.mgmt && included.some((x) => x.ms || x.wk) && (
+          <div className="sc-meta">
+            {out.signed ? (
+              <span className="sc-signed">
+                Signed{out.signed_by ? ` by ${out.signed_by}` : ""}
+                {out.signed_date ? ` on ${fmtDate(out.signed_date)}` : ""}
+              </span>
+            ) : out.legacy ? null : (
+              <span className="sc-unsigned">Not signed: a proposal</span>
+            )}
+            {out.start_date && (
+              <span>
+                Start {fmtDate(out.start_date)}
+                {out.completion_date ? `, target completion ${fmtDate(out.completion_date)}` : ""}
+              </span>
+            )}
+            {rec && (
+              <span className="sc-rec">
+                Saved reading of <b>{rec.fileName}</b>, read {fmtTs(rec.date)}
+                {rec.appliedAt ? `, last applied ${fmtTs(rec.appliedAt)}` : ""}
+              </span>
+            )}
+          </div>
+          {out.legacy && <Note tone={T.amber}>This reading is from before Deal Breaker kept the contractor's own sections and line items. Read the document again to get them.</Note>}
+          {addrMismatch && <Note tone={T.red}>The document's address ({out.property_address}) doesn't match this deal ({ctx.address}). Check you picked the right file.</Note>}
+          {out.payment_terms && <Note>Payment terms as printed: {out.payment_terms}</Note>}
+          {/* v88: what the dates of payments in weeks, or tied to a stage, count from */}
+          {used.some((x) => x.pays.some((y) => y.include && (y.wk || y.ms))) && (
             <React.Fragment>
-              <RehabStartFix mgmt={ctx.mgmt} onUnstart={ctx.onUnstart} onKeep={ctx.onKeep} />
-              <SchedFrom mgmt={ctx.mgmt} onPlan={ctx.onPlan} docStart={out.start_date} noDocStart={!out.start_date} />
+              <RehabStartFix mgmt={mg} onUnstart={ctx.onUnstart} onKeep={ctx.onKeep} />
+              {ctx.onPlan && <SchedFrom mgmt={mg} onPlan={ctx.onPlan} docStart={out.start_date} noDocStart={!out.start_date && !out.legacy} />}
             </React.Fragment>
           )}
-          <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4, marginTop: 10 }}>
-            <table className="ct-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-              <thead>
-                <tr style={{ background: T.inputBg, fontSize: 12, fontWeight: 500, color: T.txtMute }}>
-                  <th style={{ padding: "6px 8px", width: 28 }}></th>
-                  <th style={{ padding: "6px 8px", textAlign: "left" }}>Payment</th>
-                  <th style={{ padding: "6px 8px", textAlign: "right", width: 116 }}>Amount</th>
-                  <th style={{ padding: "6px 8px", textAlign: "left", width: 330 }}>Planned</th>
-                  <th style={{ padding: "6px 8px", width: 52 }}>Final</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((x, i) => (
-                  <tr key={x.id} data-ct={i} style={{ borderTop: `1px solid ${T.border}`, opacity: x.include ? 1 : 0.5 }}>
-                    <td style={{ ...cell, textAlign: "center", paddingTop: 10 }}>
-                      <input type="checkbox" checked={x.include} onChange={(e) => setItem(x.id, "include", e.target.checked)} aria-label={`Include payment ${i + 1}`} />
-                    </td>
-                    <td style={cell}>
-                      <input value={x.covers} onChange={(e) => setItem(x.id, "covers", e.target.value)} placeholder="What it covers" aria-label={`Payment ${i + 1}: what it covers`} style={{ ...inSt(), padding: "5px 7px", fontSize: 12.5, fontWeight: 600 }} />
-                      {(x.trigger || x.percent > 0) && (
-                        <div style={{ fontSize: 11.5, color: T.txtMute, marginTop: 3, lineHeight: 1.4 }}>
-                          {x.percent > 0 ? `${x.percent}% of the contract` : ""}
-                          {x.percent > 0 && x.trigger ? " · " : ""}
-                          {x.trigger}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ ...cell, textAlign: "right" }}>
-                      <input type="number" value={x.amount} onChange={(e) => setItem(x.id, "amount", num(e.target.value))} aria-label={`Payment ${i + 1}: amount`} style={{ ...inSt(), width: 104, padding: "5px 6px", fontSize: 12, fontFamily: MONO, textAlign: "right" }} />
-                    </td>
-                    <td style={cell}>
-                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        {(ms.length > 0 || ctx.mgmt) && (
-                          <select
-                            value={x.wk ? "wk" : x.ms}
-                            onChange={(e) => setWhen(x, e.target.value)}
-                            aria-label={`Payment ${i + 1}: planned for`}
-                            style={{ ...inSt(), padding: "5px 6px", fontSize: 12, width: x.ms ? 200 : x.wk ? 136 : 118, cursor: "pointer" }}
-                          >
-                            <option value="">On a date</option>
-                            {ctx.mgmt && <option value="wk">Weeks after start</option>}
-                            {ms.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                When “{m.label}” is done
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        {x.wk ? (
-                          <React.Fragment>
-                            <input
-                              type="number"
-                              min={1}
-                              max={104}
-                              value={x.wk}
-                              onChange={(e) => e.target.value !== "" && patchItem(x.id, { wk: Math.min(104, Math.max(1, Math.round(num(e.target.value)) || 1)) })}
-                              aria-label={`Payment ${i + 1}: weeks after the start`}
-                              style={{ ...inSt(), width: 48, padding: "4px 5px", fontSize: 12, textAlign: "center" }}
-                            />
-                            <span className="lw-when-d" title={`${x.wk} week${x.wk === 1 ? "" : "s"} after the start`}>
-                              {fmtDate(weekDate(x.wk))}
-                            </span>
-                          </React.Fragment>
-                        ) : x.ms ? (
-                          <span className={"lw-when-d" + (msById[x.ms] && msById[x.ms].date ? "" : " none")}>{msById[x.ms] && msById[x.ms].date ? fmtDate(msById[x.ms].date) : "Set up the Schedule"}</span>
-                        ) : (
-                          <input type="date" value={x.date || ""} onChange={(e) => setItem(x.id, "date", e.target.value)} aria-label={`Payment ${i + 1}: planned date`} style={{ ...inSt(), padding: "4px 6px", fontSize: 12, width: 140 }} />
-                        )}
-                      </div>
-                    </td>
-                    <td style={{ ...cell, textAlign: "center", paddingTop: 10 }}>
-                      <input type="checkbox" checked={!!x.final} onChange={(e) => setFinal(x.id, e.target.checked)} aria-label={`Payment ${i + 1}: final`} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {out.packages.map(pkCard)}
+          <div style={subHead(T.violet)}>Apply to this deal</div>
+          <div className="sc-apply">
+            {legacy.length > 0 && used.some((x) => x.stages === "replace") && (
+              <CheckRow checked={!!opts.legacyMs} onChange={o("legacyMs")}>
+                Replace the {legacy.length} stage{legacy.length === 1 ? "" : "s"} from an earlier reading (they aren't in any package)
+                {legacy.some((x) => x.status && x.status !== "todo") ? ": some have progress, which a stage with the same name keeps" : ""}
+              </CheckRow>
+            )}
+            {payPlan.length > 0 && replacing > 0 && (
+              <CheckRow checked={opts.payMode === "replace"} onChange={(v) => setOpts((p) => ({ ...p, payMode: v ? "replace" : "append" }))}>
+                In Lien waivers, replace the {replacing} payment{replacing === 1 ? "" : "s"} of these packages with nothing sent or paid yet
+                {lockedN ? `; the ${lockedN} paid or sent stay` : ""}
+              </CheckRow>
+            )}
+            {budgetAfter > 0 && Math.abs(budgetAfter - (ctx.repair || 0)) >= 1 && (
+              <CheckRow checked={!!opts.setRepair} onChange={o("setRepair")}>
+                Set the rehab estimate to {fmt(budgetAfter)}, every package that counts (now {fmt(ctx.repair || 0)}): the Repair Estimator switches to a single amount
+                {ctx.hasBaseline ? "; the original underwriting stays frozen" : ""}
+              </CheckRow>
+            )}
+            {out.contractor && !(ctx.contacts || []).some((c) => sameContact(c, { company: out.contractor, name: out.contact_name, email: out.email })) && (
+              <CheckRow checked={!!opts.addContact} onChange={o("addContact")}>
+                Add {out.contractor} to Contacts as the contractor
+              </CheckRow>
+            )}
+            <SaveDocOption source={source} existing={rec} opts={opts} o={o} connected={ctx.connected} dealDocs={ctx.dealDocs} />
           </div>
-          <div style={{ background: T.inputBg, borderRadius: 4, padding: "8px 14px", margin: "10px 0" }}>
-            <MiniRow label={`${included.length} payments selected`} value={fmt(sum)} strong color={T.violet} />
-            {total > 0 && Math.abs(total - sum) >= 1 && <MiniRow label="Difference from the contract price" value={(sum - total > 0 ? "+" : "") + fmt(sum - total)} color={T.amber} />}
-          </div>
-          {undated > 0 && (
-            <Note tone={T.amber}>
-              {undated === 1 ? "1 payment has" : `${undated} payments have`} no planned date: pick one{ms.length ? " or a milestone it waits for" : ""}, or fill it in later on the tab.
-            </Note>
-          )}
-          {tied && !ctx.schedSet && <Note>The Schedule isn't set up yet: a payment tied to a milestone gets its date once it is (or when the milestone is marked done).</Note>}
-          <div style={subHead(T.violet)}>Apply to Lien waivers</div>
-          {cur.length > 0 &&
-            (loose.length > 0 ? (
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 6px" }}>
-                {[
-                  ["replace", `Replace the ${loose.length === 1 ? "payment" : `${loose.length} payments`} with nothing sent yet`],
-                  ["append", "Add after the current payments"],
-                ].map(([k, l]) => (
-                  <button
-                    key={k}
-                    onClick={() => setOpts((p) => ({ ...p, mode: k }))}
-                    style={{
-                      ...smallBtn(opts.mode === k ? `${T.violet}1c` : T.glass, opts.mode === k ? T.violet : T.txtDim),
-                      border: `1px solid ${opts.mode === k ? T.violet : T.border}`,
-                      fontWeight: opts.mode === k ? 800 : 600,
-                    }}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
-            ) : null)}
-          {cur.length > loose.length && (
-            <Note>
-              {cur.length - loose.length === 1 ? "1 payment is" : `${cur.length - loose.length} payments are`} paid or {cur.length - loose.length === 1 ? "has" : "have"} waivers sent: {cur.length - loose.length === 1 ? "it stays" : "they stay"} as{" "}
-              {cur.length - loose.length === 1 ? "it is" : "they are"}, and these come after.
-            </Note>
-          )}
-          {!gc && out.contractor && (
-            <CheckRow checked={opts.addGc} onChange={o("addGc")}>
-              Add {out.contractor} as the general contractor in Who can file a lien{out.email ? ` (${out.email})` : ""}
-            </CheckRow>
-          )}
-          {gc && missing.length > 0 && (
-            <CheckRow checked={opts.fillGc} onChange={o("fillGc")}>
-              Fill in {lwName(gc)}'s {missing.join(" and ")} from the agreement ({missing.map((k) => out[k]).join(", ")})
-            </CheckRow>
-          )}
-          <SaveDocOption source={source} existing={rec} opts={opts} o={o} connected={ctx.connected} dealDocs={ctx.dealDocs} />
-          <div style={{ display: "flex", gap: 9, justifyContent: "flex-end", marginTop: 6 }}>
+          <div className="sc-foot">
+            <span>
+              {nPk} package{nPk === 1 ? "" : "s"} · rehab budget after this {fmt(budgetAfter)}
+            </span>
             <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
               Close
             </button>
-            <button onClick={apply} disabled={!included.length} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
-              Add {included.length} payment{included.length === 1 ? "" : "s"}
+            <button onClick={apply} disabled={!nPk} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
+              Apply
             </button>
           </div>
-        </React.Fragment>
+        </div>
       )}
     </Modal>
   );

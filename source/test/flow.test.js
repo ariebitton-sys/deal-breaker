@@ -80,18 +80,43 @@ const STMT = {
   const f1 = drive.add("1234 Elm St, Cleveland, OH 44102.json", v25Deal);
   const f2 = drive.add("55 Oak Ave, Lakewood, OH 44107.json", v25Rehab);
   let anthropicN = 0;
+  // v92: the contractor's document as printed: one package, its sections (the stages) with their line items
+  const sec = (name, amount, items) => ({ name, amount, items: items.map(([n, a, sc]) => ({ name: n, amount: a, scope: sc || "" })) });
   const SOW = {
     document_type: "Contractor bid",
     contractor: "DK Renovations",
+    contact_name: "Dan K",
+    email: "",
+    phone: "",
     property_address: "1234 Elm St, Cleveland OH",
+    document_date: "",
+    signed: false,
+    signed_by: "",
+    signed_date: "",
+    start_date: "",
+    completion_date: "",
     total: 41800,
     payment_terms: "30% at start, 40% after rough-ins pass, 30% at completion.",
-    milestones: [
-      { name: "Demo & cleanout", scope: "Gut kitchen and 1 bath, 2 dumpsters", cost: 3200, trade: "demo" },
-      { name: "Roof", scope: "Tear off and re-shingle 18 squares", cost: 9800, trade: "roof" },
-      { name: "Rough-ins", scope: "New 100A panel, PEX supply lines", cost: 8400, trade: "electrical" },
-      { name: "Kitchen", scope: "Shaker cabinets, quartz, SS appliances", cost: 12100, trade: "kitchen" },
-      { name: "Flooring & paint", scope: "LVP 1,100 sf; full interior paint", cost: 8300, trade: "flooring" },
+    packages: [
+      {
+        name: "Rehab",
+        kind: "work",
+        in_document: "included",
+        amount: 41800,
+        start_date: "",
+        completion_date: "",
+        duration_weeks: 0,
+        starts_after: "",
+        options: [],
+        payments: [],
+        sections: [
+          sec("Demo & cleanout", 3200, [["Gut kitchen and 1 bath", 2400], ["2 dumpsters", 800]]),
+          sec("Roof", 9800, [["Tear off and re-shingle 18 squares", 9800]]),
+          sec("Rough-ins", 8400, [["New 100A panel", 4200], ["PEX supply lines", 4200]]),
+          sec("Kitchen", 12100, [["Shaker cabinets, quartz, SS appliances", 12100]]),
+          sec("Flooring & paint", 8300, [["LVP 1,100 sf", 4800], ["Full interior paint", 3500]]),
+        ],
+      },
     ],
   };
   const SALE = { ...STMT, document_type: "Seller statement", lines: [
@@ -105,7 +130,7 @@ const STMT = {
     if (body.output_config && anthropicN === 1)
       return { ok: false, status: 400, json: async () => ({ error: { message: "output_config: Extra inputs are not permitted" } }) };
     const prompt = body.messages[0].content[1].text;
-    const reply = /Scope of Work/.test(prompt) ? SOW : body.messages[0].content[0].source.data === Buffer.from("%PDF sale statement").toString("base64") ? SALE : STMT;
+    const reply = /contractor's document/.test(prompt) ? SOW : body.messages[0].content[0].source.data === Buffer.from("%PDF sale statement").toString("base64") ? SALE : STMT;
     return { ok: true, status: 200, json: async () => ({ content: [{ type: "text", text: "```json\n" + JSON.stringify(reply) + "\n```" }], stop_reason: "end_turn" }) };
   };
   drive.addBinary("Elm St - seller statement.pdf", "application/pdf", "%PDF sale statement");
@@ -344,17 +369,18 @@ const STMT = {
   Object.defineProperty(sin, "files", { value: [new t.win.File(["%PDF sow"], "DK bid.pdf", { type: "application/pdf" })], configurable: true });
   sin.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
-  await click(btn("Read SOW", modal()));
+  await click(btn("Read the document", modal()));
   await sleep(60);
   await settle(8);
   md = modal();
-  assert(md.textContent.includes("Milestones from the SOW") && md.textContent.includes("DK Renovations"), "SOW review shows contractor");
+  assert(md.textContent.includes("What the contractor's document says") && md.textContent.includes("DK Renovations"), "SOW review shows contractor");
   assert(md.textContent.includes("Payment terms"), "payment terms shown");
-  assert(/Replace the 12 current milestones/.test(md.textContent), "replace offered (no progress yet)");
-  await click(btn(/Create 5 milestones/, md));
+  assert(/5 sections, 8 lines/.test(md.textContent) && /Not signed: a proposal/.test(md.textContent), "the contractor's sections and lines, as printed; a proposal");
+  assert(/Replace the 12 stages from an earlier reading/.test(md.textContent), "replace offered (no progress yet)");
+  await click(btn(/^Apply$/, md));
   await settle(6);
   assert(text().includes("SOW budget $41,800"), "milestones carry SOW budgets");
-  assert(text().includes("Created 5 milestones from the SOW"), "logged");
+  assert(/Read the scope of work from DK Renovations: Rehab proposed \$41,800 \(5 stages\)/.test(text()), "logged");
   await click(nav(/^Project overview$/));
   assert(text().includes("DK Renovations"), "contractor added to contacts (on the project overview)");
   await click(nav(/^Expenses/));
@@ -374,7 +400,7 @@ const STMT = {
   await click(catBar);
   assert([...doc.querySelectorAll(".xd-ledger .lg-entry")].every((e) => /Rehab/.test(e.querySelector(".lg-meta").textContent)) && /^Rehab/.test(doc.querySelector(".xd-ledger .lg-chip.on").textContent), "clicking the Rehab bar filters the ledger (and lights the Rehab chip)");
   await click(btn(/^All/, doc.querySelector(".xd-ledger .lg-chips")));
-  assert(/from the milestones \(SOW\)/.test(baSec("Rehab budget by line").textContent), "rehab lines come from the SOW milestones");
+  assert(/1 work package, from the contractor's documents/.test(baSec("Rehab budget by line").textContent) && /Rehab\s*Proposed\s*DK Renovations/.test(baSec("Rehab budget by line").querySelector(".ba-pk").textContent), "rehab lines come from the SOW, under its package (proposed, DK Renovations)");
   assert(/1 rehab expense, assign each one below/.test(text()), "unassigned rehab expense listed");
   const sel = [...doc.querySelectorAll(".ba-entry select")].find((x) => x.closest(".ba-entry").textContent.includes("DK draw 1"));
   const roofOpt = [...sel.options].find((o) => o.textContent === "Roof");

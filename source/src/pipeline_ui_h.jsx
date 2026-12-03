@@ -1023,7 +1023,9 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
 }
 
 // ---------- rehab budget, line by line (SOW milestones or the itemized estimate) ----------
-function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, repairTotal, baseline, onGo }) {
+// v92: by work package (the house, the garage, permits) when the contractor's document had several: each with its
+// status and contractor, its stages (the contractor's sections) and, opened, the line items as printed.
+function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, repairTotal, baseline, onGo, onEditPk, onImportSow }) {
   const [openLine, setOpenLine] = useState(null);
   const RL = rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs, useRepairBuilder, repairTotal });
   const keys = new Set(RL.lines.map((l) => l.key));
@@ -1038,11 +1040,17 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
   const lineBudgetTotal = lineRows.reduce((t, l) => t + l.budget, 0);
   const rSpent = sumActuals(actuals, "Rehab / Construction");
   const assign = (id, key) => setActuals((p) => p.map((a) => (a.id === id ? { ...a, bl: key || undefined } : a)));
+  const pks = RL.kind === "milestones" ? pkList(mgmt) : [];
+  const grouped = pks.length > 0;
   const varCell = (budget, actual) => {
     const v = budget - actual;
     if (!budget && !actual) return <span className="dt-mute">—</span>;
     const tone = overTone(actual, budget);
     return <span className={tone ? "t-" + tone : ""}>{v < 0 ? `${fmt(-v)} over` : `${fmt(v)} left`}</span>;
+  };
+  const lineName = (l) => {
+    const k = pks.length > 1 && l.pk ? pks.find((x) => x.id === l.pk) : null;
+    return k ? `${k.name}: ${l.label}` : l.label;
   };
   const entryRow = (a, current) => (
     <div key={a.id} className="ba-entry">
@@ -1054,18 +1062,139 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
           <option value="">Unassigned</option>
           {RL.lines.map((l) => (
             <option key={l.key} value={l.key}>
-              {l.label}
+              {lineName(l)}
             </option>
           ))}
         </select>
       )}
     </div>
   );
+  const lineRow = (l) => {
+    const can = l.entries.length > 0 || (l.items || []).length > 0;
+    const isOpen = openLine === l.key;
+    const items = l.items || [];
+    return (
+      <React.Fragment key={l.key}>
+        <tr className={"ba-line" + (can ? " has" : "") + (grouped && l.pk ? " in-pk" : "")} onClick={() => can && setOpenLine(isOpen ? null : l.key)}>
+          <td>
+            <div className="dt-prop">
+              <b>
+                {can && <Icon name="chevron" size={13} style={{ transform: isOpen ? "rotate(90deg)" : "none", marginRight: 4, verticalAlign: -2 }} />}
+                {l.label}
+              </b>
+              <span>
+                {[
+                  RL.kind === "milestones" ? (l.status === "done" ? "Done" : l.status === "doing" ? "In progress" : "To do") : l.group || "",
+                  items.length ? `${items.length} line${items.length === 1 ? "" : "s"} in the bid` : "",
+                  l.entries.length ? `${l.entries.length} expense${l.entries.length === 1 ? "" : "s"}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              </span>
+            </div>
+          </td>
+          <td className="num">{l.budget ? fmt(l.budget) : <span className="dt-mute">—</span>}</td>
+          <td className="num">{l.actual ? fmt(l.actual) : <span className="dt-mute">—</span>}</td>
+          <td className="num">{varCell(l.budget, l.actual)}</td>
+          <td>{l.budget > 0 && <BudgetBar spent={l.actual} budget={l.budget} work={RL.kind === "milestones" && l.status !== "todo" ? (l.status === "done" ? 100 : 50) : null} />}</td>
+        </tr>
+        {isOpen && (
+          <tr className="ba-entries">
+            <td colSpan={5}>
+              {items.length > 0 && (
+                <div className="ba-items">
+                  <div className="ba-items-h">In the contractor's bid{l.scaled ? " (before the package's price changed)" : ""}</div>
+                  {items.map((it, n) => (
+                    <div key={n} className="ba-item" title={it.scope || ""}>
+                      <span className="ba-item-l">
+                        {it.name}
+                        {it.option ? <em> option</em> : null}
+                      </span>
+                      <span className="ba-item-a">{num(it.amount) > 0 ? fmt(num(it.amount)) : "included"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {l.entries.map((a) => entryRow(a, l.key))}
+            </td>
+          </tr>
+        )}
+      </React.Fragment>
+    );
+  };
+  // a package's header: its status, contractor and totals; Edit opens the package
+  const pkHead = (k, rows) => {
+    const st = pkStatus(k);
+    const bud = rows.reduce((t, l) => t + l.budget, 0),
+      act = rows.reduce((t, l) => t + l.actual, 0);
+    const dropped = st === "dropped";
+    return (
+      <tr key={"pk-" + k.id} className={"ba-pk s-" + st} data-pk={k.id}>
+        <td>
+          <div className="ba-pk-t">
+            <b>{k.name}</b>
+            <span className={"pk-st s-" + st} title={PK_STATUS_TIP[st]}>
+              {PK_STATUS_LABEL[st]}
+            </span>
+            <span className="ba-pk-who">
+              {pkWho(k) || "No contractor yet"}
+              {st === "signed" && k.signedOn ? `, signed ${fmtDateShort(k.signedOn)}` : ""}
+              {dropped && k.bid && num(k.bid.amount) > 0 ? `, bid ${fmt(num(k.bid.amount))}` : ""}
+            </span>
+          </div>
+        </td>
+        <td className="num">{dropped ? <span className="dt-mute">—</span> : fmt(bud)}</td>
+        <td className="num">{act ? fmt(act) : <span className="dt-mute">—</span>}</td>
+        <td className="num">{dropped ? <span className="dt-mute">not in the budget</span> : varCell(bud, act)}</td>
+        <td className="ba-pk-act">
+          {onEditPk && (
+            <button className="link-btn" onClick={() => onEditPk(k.id)}>
+              {st === "optional" ? "Decide" : "Edit"}
+            </button>
+          )}
+        </td>
+      </tr>
+    );
+  };
+  const body = () => {
+    if (!grouped) return lineRows.map(lineRow);
+    const out = [];
+    pks.forEach((k) => {
+      const rows = lineRows.filter((l) => l.pk === k.id);
+      out.push(pkHead(k, rows));
+      rows.forEach((l) => out.push(lineRow(l)));
+    });
+    const other = lineRows.filter((l) => !l.pk || !pks.some((k) => k.id === l.pk));
+    if (other.length) {
+      out.push(
+        <tr key="pk-other" className="ba-pk s-other">
+          <td colSpan={5}>
+            <div className="ba-pk-t">
+              <b>Other stages</b>
+              <span className="ba-pk-who">not in a work package</span>
+            </div>
+          </td>
+        </tr>,
+      );
+      other.forEach((l) => out.push(lineRow(l)));
+    }
+    return out;
+  };
   return (
     <section className="dcard" id="sec-rehab">
       <div className="dcard-h">
         <Icon name="hammer" /> Rehab budget by line
-        <span className="dcard-r">{RL.kind === "milestones" ? "from the milestones (SOW)" : RL.kind === "items" ? "from the itemized estimate" : "one total amount"}</span>
+        <span className="dcard-r">
+          {RL.kind === "milestones" ? (grouped ? `${pks.length} work package${pks.length === 1 ? "" : "s"}, from the contractor's documents` : "from the milestones (SOW)") : RL.kind === "items" ? "from the itemized estimate" : "one total amount"}
+          {RL.kind === "milestones" && !grouped && onImportSow && (
+            <React.Fragment>
+              {" · "}
+              <button className="link-btn" onClick={() => onImportSow()} title="Read the contractor's document again: its sections and line items as printed, by work package">
+                Read the SOW again
+              </button>
+            </React.Fragment>
+          )}
+        </span>
       </div>
       {RL.kind === "total" && (
         <div className="ba-hint">
@@ -1079,7 +1208,7 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
         <table className="dt ba-table">
           <thead>
             <tr>
-              <th>{RL.kind === "milestones" ? "Milestone" : "Line"}</th>
+              <th>{RL.kind === "milestones" ? "Stage" : "Line"}</th>
               <th className="num">Budget</th>
               <th className="num">Actual</th>
               <th className="num">Remaining</th>
@@ -1087,34 +1216,7 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
             </tr>
           </thead>
           <tbody>
-            {lineRows.map((l) => (
-              <React.Fragment key={l.key}>
-                <tr className={"ba-line" + (l.entries.length ? " has" : "")} onClick={() => l.entries.length && setOpenLine(openLine === l.key ? null : l.key)}>
-                  <td>
-                    <div className="dt-prop">
-                      <b>
-                        {l.entries.length > 0 && <Icon name="chevron" size={13} style={{ transform: openLine === l.key ? "rotate(90deg)" : "none", marginRight: 4, verticalAlign: -2 }} />}
-                        {l.label}
-                      </b>
-                      <span>
-                        {[RL.kind === "milestones" ? (l.status === "done" ? "Done" : l.status === "doing" ? "In progress" : "To do") : l.group || "", l.entries.length ? `${l.entries.length} expense${l.entries.length === 1 ? "" : "s"}` : ""]
-                          .filter(Boolean)
-                          .join(", ")}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="num">{l.budget ? fmt(l.budget) : <span className="dt-mute">—</span>}</td>
-                  <td className="num">{l.actual ? fmt(l.actual) : <span className="dt-mute">—</span>}</td>
-                  <td className="num">{varCell(l.budget, l.actual)}</td>
-                  <td>{l.budget > 0 && <BudgetBar spent={l.actual} budget={l.budget} work={RL.kind === "milestones" && l.status !== "todo" ? (l.status === "done" ? 100 : 50) : null} />}</td>
-                </tr>
-                {openLine === l.key && (
-                  <tr className="ba-entries">
-                    <td colSpan={5}>{l.entries.map((a) => entryRow(a, l.key))}</td>
-                  </tr>
-                )}
-              </React.Fragment>
-            ))}
+            {body()}
             {RL.kind !== "total" && (
               <tr className="ba-un">
                 <td>
@@ -1415,6 +1517,8 @@ function ExpensesDocs(p) {
           repairTotal={p.repairTotal}
           baseline={!!uwBaseline}
           onGo={p.onGo}
+          onEditPk={p.onEditPk}
+          onImportSow={p.onImportSow}
         />
         <section className="dcard" id="sec-docs">
           <div className="dcard-h">

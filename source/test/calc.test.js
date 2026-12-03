@@ -67,7 +67,7 @@ ok(Y.stmtPriceForSide(out,"sell")===98000&&Y.stmtPriceForSide(out,"buy")===98000
 ok(sl.find(l=>l.description==="Commission").target==="txn:realtor"&&sl.find(l=>l.description==="Payoff").include===false,"sell: commission→realtor, payoff skipped");
 ok(sl.find(l=>l.description==="Taxes").amount===900&&bl.find(l=>l.description==="Taxes").amount===-900,"tax proration: seller cost / buyer credit");
 ok(bl.find(l=>l.description==="Inspection").target==="txn:staging"&&!sl.find(l=>l.description==="Inspection"),"buy inspections → Inspections row");
-vm.runInContext("this.__z={driveIdFromLink,checkDocSize,extractSowShape:typeof extractSow,stmtLinesForSide};",C); const Z=C.__z;
+vm.runInContext("this.__z={driveIdFromLink,checkDocSize,extractScopeShape:typeof extractScope,stmtLinesForSide};",C); const Z=C.__z;
 ok(Z.driveIdFromLink("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view?usp=sharing")==="1AbCdEfGhIjKlMnOpQrStUv","drive file link");
 ok(Z.driveIdFromLink("https://docs.google.com/document/d/1ZyXwVuTsRqPoNmLkJiHgFe/edit")==="1ZyXwVuTsRqPoNmLkJiHgFe","google doc link");
 ok(Z.driveIdFromLink("https://drive.google.com/open?id=1QwErTyUiOpAsDfGhJkLzXc")==="1QwErTyUiOpAsDfGhJkLzXc","open?id link");

@@ -81,20 +81,27 @@ function contactLinksOf(d) {
     (L.parties || []).forEach((p) => (party[p.id] = p));
     // v89: planned dates as the Lien waivers tab shows them (tied to a milestone or so many weeks after the start)
     const pays = lwResolve(lwOf(mg), mg).payments || [];
-    const payNo = {};
-    pays.forEach((p, i) => (payNo[p.id] = i + 1));
+    // v92: numbered within each contractor's payments for a package, as on the tab
+    const payNo = {},
+      seen = {};
+    pays.forEach((p) => {
+      const c = lwChainOf(L, p);
+      payNo[p.id] = seen[c] = (seen[c] || 0) + 1;
+    });
     (L.waivers || []).forEach((w) => {
       const p = party[w.party];
       if (!p || w.status === "void") return;
       out.push({ t: "waiver", who: ctWho(p), kind: w.kind || "", amount: num(w.amount), status: w.status || "", date: day(w.signedAt || w.sentAt), file: (w.file && w.file.driveFileId) || "", pay: payNo[w.payment] || payNo[w.about] || 0 });
     });
-    const gc = (L.parties || []).find((p) => p.role === "contractor");
-    if (gc)
-      pays.forEach((p, i) => num(p.amount) > 0 && out.push({ t: "payment", who: ctWho(gc), n: i + 1, amount: num(p.amount), paidOn: p.paidOn || "", planned: p.planned || "", note: p.note || "", final: !!p.final }));
-    pays.forEach((p, i) =>
+    // v92: each payment's own contractor (several when the garage went to another one)
+    pays.forEach((p) => {
+      const gc = lwPayee(L, p);
+      if (gc && num(p.amount) > 0) out.push({ t: "payment", who: ctWho(gc), n: payNo[p.id], amount: num(p.amount), paidOn: p.paidOn || "", planned: p.planned || "", note: p.note || "", final: !!p.final });
+    });
+    pays.forEach((p) =>
       (p.subs || []).forEach((s) => {
         const sp = party[s.party];
-        if (sp && num(s.amount) > 0) out.push({ t: "sub", who: ctWho(sp), n: i + 1, amount: num(s.amount), paidOn: p.paidOn || "" });
+        if (sp && num(s.amount) > 0) out.push({ t: "sub", who: ctWho(sp), n: payNo[p.id], amount: num(s.amount), paidOn: p.paidOn || "" });
       }),
     );
   }

@@ -1731,7 +1731,7 @@ const RB_UNASSIGNED = "";
 function rehabBudgetLines({ milestones, repairs, useRepairBuilder, repairTotal }) {
   const ms = milestones || [];
   if (ms.some((x) => num(x.budget) > 0))
-    return { kind: "milestones", lines: ms.map((x) => ({ key: "ms:" + x.id, label: x.label, budget: num(x.budget), status: x.status })) };
+    return { kind: "milestones", lines: ms.map((x) => ({ key: "ms:" + x.id, label: x.label, budget: num(x.budget), status: x.status, pk: x.pk || "", items: x.items || [], scaled: !!x.scaled })) };
   if (useRepairBuilder) {
     const items = (repairs || []).filter((r) => r.qty > 0).map((r) => ({ key: `ri:${r.group}/${r.label}`, label: r.label, group: r.group, budget: r.lump ? r.price : r.qty * r.price }));
     if (items.length) return { kind: "items", lines: items };

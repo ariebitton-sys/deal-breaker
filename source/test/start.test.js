@@ -96,11 +96,16 @@ const AI = (start) => ({
   document_type: "Final construction scope and pricing with draw plans",
   contractor: "Your Choice Remodels LLC", contact_name: "", email: "yc@example.com", phone: "",
   property_address: "4623 Start Ave, Indianapolis, IN 46205",
-  contract_date: "", contract_total: 128000, start_date: start, completion_date: "",
+  document_date: "", signed: false, signed_by: "", signed_date: "", total: 128000, start_date: start, completion_date: "",
   payment_terms: "House renovation ($98,000) is paid in 12 weekly progress draws.",
-  payments: [
-    { covers: "House wk 1: Mobilization and demolition", amount: 8454.55, percent: 0, due: "milestone", date: "", milestone: "Demo & site protection", trigger: "When demolition is complete", final: false },
-    { covers: "House wk 2: Structural repairs", amount: 8454.55, percent: 0, due: "milestone", date: "", milestone: "Structural, framing & subfloor", trigger: "When the structural work is complete", final: false },
+  packages: [
+    {
+      name: "House renovation", kind: "work", in_document: "included", amount: 98000, start_date: "", completion_date: "", duration_weeks: 0, starts_after: "", sections: [], options: [],
+      payments: [
+        { covers: "House wk 1: Mobilization and demolition", amount: 8454.55, percent: 0, due: "stage", date: "", week: 0, stage: "Demo & site protection", trigger: "When demolition is complete", final: false },
+        { covers: "House wk 2: Structural repairs", amount: 8454.55, percent: 0, due: "stage", date: "", week: 0, stage: "Structural, framing & subfloor", trigger: "When the structural work is complete", final: false },
+      ],
+    },
   ],
 });
 
@@ -172,24 +177,24 @@ const AI = (start) => ({
 
   console.log("6. The agreement, with no start date");
   await click(nav(/^Lien waivers/));
-  await click(btn("Read contract", LW()));
+  await click(btn("Read SOW / contract", LW()));
   let md = modal();
   let finput = md.querySelector('input[type="file"]');
   Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "4623-Start-Scope-and-Pricing.pdf", { type: "application/pdf" })], configurable: true });
   finput.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
-  await click(btn("Read the agreement", md));
+  await click(btn("Read the document", md));
   await sleep(60);
   await settle(10);
   md = modal();
   sf = md.querySelector(".sched-from");
-  assert(sf && /The agreement gives no start date\./.test(sf.textContent) && sf.querySelector('[aria-label="Planned start"]').value === day(9), "the review says the agreement has no start date and shows the planned start");
+  assert(sf && /The document gives no start date\./.test(sf.textContent) && sf.querySelector('[aria-label="Planned start"]').value === day(9), "the review says the agreement has no start date and shows the planned start");
   await setVal(sf.querySelector('[aria-label="Planned start"]'), day(14));
   await settle(4);
   md = modal();
   const R2 = G.lwMsChoices({ ...s.mgmt, rehab: { ...s.mgmt.rehab, sched: { start: day(14) } } }, T0);
-  const row0 = md.querySelector("tr[data-ct]");
-  assert(row0.querySelector("select").value === "m1" && row0.querySelector(".lw-when-d").textContent === G.fmtDate(R2.find((x) => x.id === "m1").date), "changing it there moves the tied payment's date in the review");
+  const row0 = md.querySelector(".sc-paytab tr[data-pay]");
+  assert(row0.querySelector("select").value === "mm1" && row0.querySelector(".lw-when-d").textContent === G.fmtDate(R2.find((x) => x.id === "m1").date), "changing it there moves the tied payment's date in the review");
   await click(btn("Close", md));
   await settle(4);
 
@@ -197,18 +202,18 @@ const AI = (start) => ({
   await setVal(LW().querySelector('.sched-from [aria-label="Planned start"]'), "");
   await settle(4);
   aiStart = day(20);
-  await click(btn("Read contract", LW()));
+  await click(btn("Read SOW / contract", LW()));
   md = modal();
   finput = md.querySelector('input[type="file"]');
   Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "4623-Start-Agreement-Signed.pdf", { type: "application/pdf" })], configurable: true });
   finput.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
-  await click(btn("Read the agreement", md));
+  await click(btn("Read the document", md));
   await sleep(60);
   await settle(10);
   md = modal();
   sf = md.querySelector(".sched-from");
-  assert(sf.querySelector('[aria-label="Planned start"]').value === day(20) && /the agreement's start date/.test(sf.textContent) && !/gives no start date/.test(sf.textContent), "the agreement's start date becomes the planned start");
+  assert(sf.querySelector('[aria-label="Planned start"]').value === day(20) && /the document's start date/.test(sf.textContent) && !/gives no start date/.test(sf.textContent), "the agreement's start date becomes the planned start");
   await click(btn("Close", md));
   await settle(4);
   await save();

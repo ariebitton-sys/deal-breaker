@@ -111,8 +111,8 @@ function RehabStartFix({ mgmt, onUnstart, onKeep }) {
   );
 }
 // What the Schedule's dates, and the payments tied to them, count from. Until the rehab starts, the planned start (the
-// same date as on the Schedule tab) can be set here. docStart: the start date printed in the contractor agreement;
-// noDocStart: the agreement was read and gives none.
+// same date as on the Schedule tab) can be set here. docStart: the start date printed in the contractor's document;
+// noDocStart: the document was read and gives none.
 function SchedFrom({ mgmt, onPlan, docStart, noDocStart, today }) {
   const a = gtAnchor(mgmt, today || todayISO());
   if (a.from === "rehab")
@@ -123,7 +123,7 @@ function SchedFrom({ mgmt, onPlan, docStart, noDocStart, today }) {
     );
   const plan = (mgmt.rehab.sched && mgmt.rehab.sched.start) || "";
   const says = {
-    plan: `The rehab hasn't started, so the dates count from the planned start${docStart && docStart === plan ? ", the agreement's start date" : ""}. Once the rehab is marked started, they count from the real day.`,
+    plan: `The rehab hasn't started, so the dates count from the planned start${docStart && docStart === plan ? ", the document's start date" : ""}. Once the rehab is marked started, they count from the real day.`,
     closing: `The dates count from the purchase closing, ${fmtDate(a.iso)}, until there's a planned start.`,
     expected: `The dates count from the expected closing, ${fmtDate(a.iso)}, until there's a planned start.`,
     today: "There's no start date, so the dates count from today and move every day. Set the planned start.",
@@ -135,12 +135,12 @@ function SchedFrom({ mgmt, onPlan, docStart, noDocStart, today }) {
         <input type="date" value={plan} onChange={(e) => onPlan(e.target.value)} aria-label="Planned start" />
       </label>
       <span className="sched-from-t">
-        {noDocStart ? "The agreement gives no start date. " : ""}
+        {noDocStart ? "The document gives no start date. " : ""}
         {says}
       </span>
       {docStart && docStart !== plan && (
         <button className="link-btn" onClick={() => onPlan(docStart)}>
-          Use {fmtDate(docStart)} from the agreement
+          Use {fmtDate(docStart)} from the document
         </button>
       )}
     </div>
