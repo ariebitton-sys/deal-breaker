@@ -1111,7 +1111,7 @@ async function driveUploadFile(token, folderId, file) {
   }
   return r.json();
 }
-function SettingsModal({ settings, connected, team, onSave, onClose }) {
+function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSignOut, onStayNow, team, onSave, onClose }) {
   const [cid, setCid] = useState(settings.clientId || "");
   const [fid, setFid] = useState(settings.folderId || "");
   const [mapsKey, setMapsKey] = useState(settings.mapsApiKey || "");
@@ -1168,6 +1168,30 @@ function SettingsModal({ settings, connected, team, onSave, onClose }) {
         >
           Settings
         </h2>
+        {/* v94: staying signed in to Google on this device */}
+        {(stay || (connected && stayReady)) && (
+          <div className="set-stay">
+            {stay ? (
+              <React.Fragment>
+                <span>
+                  <b>Stays signed in to Google</b> on this device{stay.email || userEmail ? ` as ${stay.email || userEmail}` : ""}: no more sign-in windows.
+                </span>
+                <button className="link-btn" onClick={onSignOut} data-no-autoconnect>
+                  Sign out on this device
+                </button>
+              </React.Fragment>
+            ) : (
+              <React.Fragment>
+                <span>
+                  <b>Signed in for an hour at a time.</b> Sign in once more to stay signed in on this device.
+                </span>
+                <button className="link-btn" onClick={onStayNow}>
+                  Stay signed in
+                </button>
+              </React.Fragment>
+            )}
+          </div>
+        )}
         <details className="set-conn" open={!builtIn}>
           <summary>
             <span>Google connection</span>
@@ -2180,6 +2204,106 @@ function clearStoredToken() {
     localStorage.removeItem(TOKEN_KEY);
   } catch (e) {}
 }
+// v94: stay signed in. Google gives a browser an access token for an hour, and renewing it opens Google's window,
+// which the browser allows only on a click. So the first sign-in on a device now goes through Google's own page
+// with a lasting permission (offline access): Kappa's sign-in service on n8n keeps it, and renews the access token
+// whenever the app asks, with no window and no click. This device keeps only a random session key. Until the service
+// is set up (or if it fails) sign-in works as before.
+const STAY_URL = "https://ariebitton.app.n8n.cloud/webhook/kappa-google-token";
+const STAY_REDIRECT = "https://ariebitton-sys.github.io/deal-breaker/oauth.html";
+const STAY_KEY = "kappa_google_stay";
+const STAY_RESULT = "kappa_oauth_result";
+const DRIVE_SCOPES = "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email";
+function readStay() {
+  try {
+    const v = JSON.parse(localStorage.getItem(STAY_KEY) || "null");
+    return v && v.key ? v : null;
+  } catch (e) {
+    return null;
+  }
+}
+function writeStay(v) {
+  try {
+    if (v) localStorage.setItem(STAY_KEY, JSON.stringify(v));
+    else localStorage.removeItem(STAY_KEY);
+  } catch (e) {}
+}
+const stayRand = (n) => {
+  const a = new Uint8Array(n || 32);
+  crypto.getRandomValues(a);
+  return btoa(String.fromCharCode.apply(null, Array.from(a))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+async function stayCall(body) {
+  let j = null;
+  try {
+    const r = await fetch(STAY_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    j = await r.json();
+  } catch (e) {}
+  if (!j || typeof j !== "object") {
+    const e = new Error("The sign-in service didn't answer");
+    e.offline = true;
+    throw e;
+  }
+  return j;
+}
+// is the service set up (its Google credential works)? Asked once per page load.
+const stayHealth = () =>
+  stayCall({ action: "health" }).then(
+    (j) => !!(j && j.ok),
+    () => false,
+  );
+// Google's sign-in page in a window. It comes back to oauth.html (this site), which hands the code over through
+// localStorage (and a message when it can). Returns { promise, cancel }.
+function stayPopup(clientId, hint) {
+  const state = stayRand(18);
+  const q = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: STAY_REDIRECT,
+    response_type: "code",
+    scope: DRIVE_SCOPES + " openid email",
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: "true",
+    state,
+  });
+  if (hint) q.set("login_hint", hint);
+  try {
+    localStorage.removeItem(STAY_RESULT);
+  } catch (e) {}
+  const w = window.open("https://accounts.google.com/o/oauth2/v2/auth?" + q.toString(), "kappa-google-signin", "width=520,height=680");
+  let cancel = () => {};
+  const promise = new Promise((resolve, reject) => {
+    if (!w) return reject(new Error("popup_blocked"));
+    let done = false;
+    const finish = (res) => {
+      if (done) return;
+      done = true;
+      clearInterval(iv);
+      clearTimeout(to);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("message", onMsg);
+      try {
+        localStorage.removeItem(STAY_RESULT);
+      } catch (e) {}
+      if (res.code) resolve(res.code);
+      else reject(new Error(res.error === "access_denied" ? "Sign-in cancelled" : res.error || "auth_failed"));
+    };
+    const take = (res) => res && res.state === state && finish(res);
+    const read = () => {
+      try {
+        take(JSON.parse(localStorage.getItem(STAY_RESULT) || "null"));
+      } catch (e) {}
+    };
+    const onStorage = (e) => e.key === STAY_RESULT && read();
+    const onMsg = (e) => e.origin === location.origin && e.data && e.data.type === "kappa-oauth" && take(e.data);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("message", onMsg);
+    const iv = setInterval(read, 400);
+    const to = setTimeout(() => finish({ error: "Sign-in took too long" }), 10 * 60 * 1000);
+    cancel = () => finish({ error: "cancelled" });
+  });
+  return { promise, cancel };
+}
 function App() {
   T = SITE_T;
   const [mode, setMode] = useState("underwrite");
@@ -2396,17 +2520,32 @@ function App() {
     setAccessToken(null);
   };
   // One token request at a time: a click that renews and a Connect button pressed together share it.
-  // Google opens its window only from a click; anywhere else the browser blocks it (error_callback).
-  const requestToken = () => {
-    const r = tokenRef.current;
-    if (r.inflight) return r.inflight;
-    if (!settings.clientId) return Promise.reject(new Error("No client ID configured"));
-    if (!window.google || !google.accounts || !google.accounts.oauth2) return Promise.reject(new Error("Google script not loaded"));
-    const p = new Promise((resolve, reject) => {
+  // v94: with a stay-signed-in session, the token is renewed by Kappa's sign-in service: no window, no click
+  // (silent: never open a window). Without one, a click opens Google's page: the stay-signed-in one when the
+  // service is set up, else Google's hour-long sign-in as before (the browser allows a window only from a click).
+  const stayReadyRef = useRef(null);
+  const took = (token, expiresIn, email) => {
+    const exp = Date.now() + (Number(expiresIn) || 3599) * 1000;
+    tokenRef.current.exp = exp;
+    storeToken(settings.clientId, token, exp);
+    setAccessToken(token);
+    accessTokenRef.current = token;
+    if (email) {
+      setUserEmail(email);
+      userEmailRef.current = email;
+      try {
+        localStorage.setItem("kappa_user_email", email);
+      } catch {}
+    }
+    return token;
+  };
+  const gisToken = () =>
+    new Promise((resolve, reject) => {
+      if (!window.google || !google.accounts || !google.accounts.oauth2) return reject(new Error("Google script not loaded"));
       const hint = userEmailRef.current || undefined;
       const tc = google.accounts.oauth2.initTokenClient({
         client_id: settings.clientId,
-        scope: "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email",
+        scope: DRIVE_SCOPES,
         login_hint: hint,
         hint,
         callback: (resp) => {
@@ -2414,21 +2553,62 @@ function App() {
             reject(new Error(resp.error));
             return;
           }
-          const exp = Date.now() + (Number(resp.expires_in) || 3599) * 1000;
-          tokenRef.current.exp = exp;
-          storeToken(settings.clientId, resp.access_token, exp);
-          setAccessToken(resp.access_token);
-          accessTokenRef.current = resp.access_token;
-          resolve(resp.access_token);
+          resolve(took(resp.access_token, resp.expires_in));
         },
         error_callback: (err) => reject(new Error(err && err.type === "popup_failed_to_open" ? "popup_blocked" : (err && err.type) || "auth_failed")),
       });
       tc.requestAccessToken({ prompt: "" });
     });
+  // Google's stay-signed-in page (opened now, while the click lets the browser open a window), then the code is
+  // traded at the service for the token; the device keeps the session key
+  const stayToken = () => {
+    const r = tokenRef.current;
+    if (r.cancelPopup) r.cancelPopup(); // a second click: start over (the first window may have been closed)
+    const key = stayRand(32);
+    const pop = stayPopup(settings.clientId, userEmailRef.current || "");
+    r.cancelPopup = pop.cancel;
+    return pop.promise
+      .then((code) => stayCall({ action: "exchange", code, session: key, device: String(navigator.userAgent || "").slice(0, 160) }))
+      .then((j) => {
+        if (!j.ok || !j.access_token) {
+          const e = new Error(
+            j.error === "not_kappa" ? "Sign in with your Kappa (kappainv.com) Google account" : j.error === "no_refresh_token" ? "Google didn't give a lasting sign-in. Try again." : "The sign-in service couldn't sign you in (" + (j.error || "error") + ")",
+          );
+          throw e;
+        }
+        writeStay({ key, email: j.email || "", since: new Date().toISOString() });
+        return took(j.access_token, j.expires_in, j.email);
+      })
+      .finally(() => r.cancelPopup === pop.cancel && (r.cancelPopup = null));
+  };
+  const requestToken = (opts) => {
+    const silent = !!(opts && opts.silent);
+    const r = tokenRef.current;
+    // a window already open from this click is shared (the click listener and the button); a later click starts
+    // over (the first window may have been closed)
+    const again = () => r.inflightPopup && !silent && Date.now() - (r.popupAt || 0) > 1500;
+    if (r.inflight && !again()) return r.inflight;
+    if (!settings.clientId) return Promise.reject(new Error("No client ID configured"));
+    const stay = readStay();
+    let p, popup = false;
+    if (stay) {
+      p = stayCall({ action: "refresh", session: stay.key }).then((j) => {
+        if (j.ok && j.access_token) return took(j.access_token, j.expires_in, j.email);
+        // the lasting permission was withdrawn (signed out elsewhere, removed in Google): sign in again
+        if (j.error === "signin_required") writeStay(null);
+        throw new Error("signin_needed");
+      });
+    } else if (silent) p = Promise.reject(new Error("signin_needed"));
+    else {
+      popup = true;
+      r.popupAt = Date.now();
+      p = stayReadyRef.current ? stayToken() : gisToken();
+    }
     r.inflight = p;
+    r.inflightPopup = popup;
     p.then(
-      () => (r.inflight = null),
-      () => (r.inflight = null),
+      () => r.inflight === p && ((r.inflight = null), (r.inflightPopup = false)),
+      () => r.inflight === p && ((r.inflight = null), (r.inflightPopup = false)),
     );
     return p;
   };
@@ -2482,7 +2662,7 @@ function App() {
   const refreshFiles = async (token) => {
     if (!settingsRef.current.folderId) return;
     try {
-      const all = await withAuthRetry((tok) => driveList(token || tok, settingsRef.current.folderId));
+      const all = await withAuthRetry((tok) => driveList(tok, settingsRef.current.folderId), token);
       const team = all.find((f) => f.name === TEAM_FILE);
       const files = all.filter((f) => f.name !== TEAM_FILE && f.name !== CONTACTS_FILE);
       const dirF = all.find((f) => f.name === CONTACTS_FILE);
@@ -2492,7 +2672,7 @@ function App() {
         else if (!cur) setDirectory({ id: null, mt: null, contacts: [] });
       } else if (!cur || cur.id !== dirF.id || cur.mt !== dirF.modifiedTime) {
         try {
-          const content = await withAuthRetry((tok) => driveRead(token || tok, dirF.id));
+          const content = await withAuthRetry((tok) => driveRead(tok, dirF.id), token);
           setDirectory({ id: dirF.id, mt: dirF.modifiedTime, contacts: (content && Array.isArray(content.contacts) ? content.contacts : []).filter((c) => c && c.id), log: (content && Array.isArray(content.log) && content.log) || [] });
         } catch (e) {
           console.error(e);
@@ -2503,7 +2683,7 @@ function App() {
         setTeamFile({ id: team.id, modifiedTime: team.modifiedTime, by: team.lastModifyingUser ? team.lastModifyingUser.displayName || team.lastModifyingUser.emailAddress : "" });
       else {
         try {
-          const content = await withAuthRetry((tok) => driveRead(token || tok, team.id));
+          const content = await withAuthRetry((tok) => driveRead(tok, team.id), token);
           if (applyTeam(content, team)) {
             setDriveMsg("✓ Team keys updated");
             clearMsgLater(2500);
@@ -2550,11 +2730,11 @@ function App() {
       await doSave(token, { cb });
     }
   };
-  // Connect (or reconnect) once, however many clicks ask for it.
-  const connect = () => {
+  // Connect (or reconnect) once, however many clicks ask for it. silent: only with a stay-signed-in session.
+  const connect = (opts) => {
     const r = tokenRef.current;
-    if (r.connecting) return r.connecting;
-    const p = requestToken().then(async (tok) => {
+    if (r.connecting && !(r.inflightPopup && !(opts && opts.silent) && Date.now() - (r.popupAt || 0) > 1500)) return r.connecting;
+    const p = requestToken(opts).then(async (tok) => {
       await afterConnect(tok);
       return tok;
     });
@@ -2571,12 +2751,13 @@ function App() {
       clearMsgLater(3000);
       return;
     }
-    if (!window.google) {
+    if (!window.google && !stayReadyRef.current && !readStay()) {
       setDriveMsg("⚠ Google script not loaded");
       clearMsgLater(3000);
       return;
     }
     connect().catch((e) => {
+      if (e.message === "cancelled") return; // a second click started over
       setDriveMsg(e.message === "popup_blocked" ? "⚠ The browser blocked Google's sign-in window. Allow pop-ups for this site and try again." : "❌ " + e.message);
       pendingSave.current = false;
       afterSaveRef.current = null;
@@ -2599,7 +2780,7 @@ function App() {
       const invite = pendingInvite();
       if (invite) {
         try {
-          await withAuthRetry((tok) => driveGetMeta(token || tok, invite));
+          await withAuthRetry((tok) => driveGetMeta(tok, invite), token);
         } catch (e) {
           if (e.status === 404 || e.status === 403) return setTeamSetup({ status: "noaccess" });
           throw e;
@@ -2610,9 +2791,9 @@ function App() {
         return await useFolder(invite);
       }
       // 2. the team settings file shared with this account
-      const meta = await withAuthRetry((tok) => driveFindTeamFile(token || tok));
+      const meta = await withAuthRetry((tok) => driveFindTeamFile(tok), token);
       if (meta) {
-        const content = await withAuthRetry((tok) => driveRead(token || tok, meta.id));
+        const content = await withAuthRetry((tok) => driveRead(tok, meta.id), token);
         applyTeam(content, meta);
         setTeamSetup(null);
         await refreshFiles(token);
@@ -2621,7 +2802,7 @@ function App() {
         return;
       }
       // 3. Kappa deals shared with this account
-      const folder = await withAuthRetry((tok) => driveFindDealsFolder(token || tok));
+      const folder = await withAuthRetry((tok) => driveFindDealsFolder(tok), token);
       if (folder) return await useFolder(folder);
       setTeamSetup({ status: "notfound" });
     } catch (e) {
@@ -2755,19 +2936,76 @@ function App() {
       return { driveFileId: r.id, name: r.name, mimeType: r.mimeType };
     });
   const lienRemove = (id) => withAuthRetry((tok) => driveDelete(tok, id)).catch(() => {});
-  // A token saved by an earlier page load: load the deal list straight away.
+  // A token saved by an earlier page load: load the deal list straight away. v94: none (or it ran out) but this
+  // device stays signed in: a new one from the sign-in service, with no window.
   useEffect(() => {
-    if (!accessToken) return;
+    stayHealth().then((ok) => (stayReadyRef.current = ok));
+    if (!accessToken) {
+      if (readStay() && settings.clientId) connect({ silent: true }).catch(() => {});
+      return;
+    }
     if (settings.folderId) refreshFiles(accessToken);
     else findTeamFolder(accessToken);
   }, []);
+  // v94: a device that stays signed in renews the token a few minutes before the hour is up, and when the app
+  // comes back on screen (after the computer slept), with no window and no click
+  useEffect(() => {
+    const tick = () => {
+      if (!readStay() || !settingsRef.current.clientId) return;
+      const r = tokenRef.current;
+      if (r.inflight || r.connecting) return;
+      if (!accessTokenRef.current) connect({ silent: true }).catch(() => {});
+      else if (r.exp - Date.now() < 5 * 60 * 1000) requestToken({ silent: true }).catch(() => {});
+    };
+    const iv = setInterval(tick, 60 * 1000);
+    const vis = () => document.visibilityState === "visible" && tick();
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", vis);
+    };
+  }, []);
+  // v94: sign out of Google on this device: the service forgets it and Google withdraws the lasting permission
+  const signOut = async () => {
+    const stay = readStay();
+    writeStay(null);
+    if (stay) stayCall({ action: "signout", session: stay.key }).catch(() => {});
+    dropToken();
+    setUserEmail(null);
+    userEmailRef.current = null;
+    try {
+      localStorage.removeItem("kappa_user_email");
+    } catch {}
+    setDriveFiles([]);
+    setShowSettings(false);
+    setDriveMsg("Signed out of Google on this device");
+    clearMsgLater(3000);
+  };
+  // v94: a device connected the old way (an hour at a time) moves to staying signed in: one sign-in on Google's page
+  const stayNow = () => {
+    setShowSettings(false);
+    connect()
+      .then(() => {
+        setDriveMsg(readStay() ? "✓ This device stays signed in to Google" : "✓ Connected");
+        clearMsgLater(3000);
+      })
+      .catch((e) => {
+        setDriveMsg(e.message === "popup_blocked" ? "⚠ The browser blocked Google's sign-in window. Allow pop-ups for this site and try again." : "❌ " + e.message);
+      });
+  };
   // Renew on the user's click: when the hour is nearly up, or after it ran out for someone who was
   // connected before. A click is the only moment the browser lets Google open its window.
   const clickRenewRef = useRef(null);
   clickRenewRef.current = (e) => {
-    if (!settings.clientId || !window.google || !google.accounts || showSettings) return;
+    if (!settings.clientId || showSettings) return;
     const r = tokenRef.current;
     if (r.inflight || r.connecting) return;
+    // v94: a device that stays signed in renews by itself: never a window for it
+    if (readStay()) {
+      if (!accessTokenRef.current) connect({ silent: true }).catch(() => {});
+      return;
+    }
+    if (!stayReadyRef.current && (!window.google || !google.accounts)) return;
     const left = r.exp - Date.now();
     if (accessTokenRef.current) {
       if (r.exp && left < 10 * 60 * 1000) requestToken().catch(() => (left <= 0 ? dropToken() : null));
@@ -4871,6 +5109,11 @@ function App() {
         <SettingsModal
           settings={settings}
           connected={!!accessToken}
+          stay={readStay()}
+          stayReady={!!stayReadyRef.current}
+          userEmail={userEmail}
+          onSignOut={signOut}
+          onStayNow={stayNow}
           team={teamFile}
           onSave={saveSettings}
           onClose={() => setShowSettings(false)}

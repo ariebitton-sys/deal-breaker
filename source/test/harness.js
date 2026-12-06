@@ -139,7 +139,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -165,7 +165,7 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
       win.scrollTo = () => {};
       win.confirm = () => true;
       win.alert = () => {};
-      win.open = () => {};
+      win.open = open || (() => {});
       win.HTMLElement.prototype.scrollIntoView = () => {};
       win.google = {
         accounts: {
@@ -208,6 +208,13 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
           if (rows instanceof Error || rows === undefined) throw rows || new Error("offline");
           if (geoHit === "nrel") return { ok: true, status: 200, json: async () => ({ outputs: { utility_name: rows } }) };
           return { ok: true, status: 200, json: async () => (geoHit === "other" ? [] : { features: rows.map((a) => ({ attributes: a })) }) };
+        }
+        // v94: Kappa's stay-signed-in service on n8n (not set up unless a test gives it)
+        if (String(url).startsWith("https://ariebitton.app.n8n.cloud/webhook/kappa-google-token")) {
+          if (!stay) throw new Error("offline");
+          const body = JSON.parse(opts.body);
+          const r = await stay(body);
+          return { ok: true, status: 200, json: async () => r };
         }
         if (String(url).startsWith("https://api.anthropic.com")) {
           anthropicCalls.push({ url, opts, body: JSON.parse(opts.body) });

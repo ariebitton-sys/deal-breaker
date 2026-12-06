@@ -1,7 +1,7 @@
 // Deal Breaker service worker: makes the app installable and opens it without a connection.
 // The app page is network-first, so a new version reaches the phone as soon as it's online; the icons and
 // the logo come from the cache. Google, Drive and the AI service are never cached: they go straight out.
-const CACHE = "deal-breaker-v93";
+const CACHE = "deal-breaker-v94";
 const SHELL = ["./", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png", "./kappa-logo.png"];
 
 self.addEventListener("install", (e) => {
@@ -33,13 +33,14 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && !url.pathname.endsWith("/sign.html")) {
+          // only the app page itself is kept for offline use (not the signing page, not the sign-in return page)
+          if (res.ok && !/\/(sign|oauth)\.html$/.test(url.pathname)) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put("./", copy));
           }
           return res;
         })
-        .catch(() => caches.match(url.pathname.endsWith("/sign.html") ? req : "./").then((r) => r || caches.match(req))),
+        .catch(() => caches.match(/\/(sign|oauth)\.html$/.test(url.pathname) ? req : "./").then((r) => r || caches.match(req))),
     );
     return;
   }

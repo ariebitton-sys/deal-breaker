@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Deal Breaker · Google sign-in</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#F8FAFC;color:#0F172A;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.box{background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:28px 32px;max-width:380px;text-align:center;box-shadow:0 8px 24px rgba(15,23,42,.06)}
+h1{font-size:17px;margin:0 0 8px}
+p{font-size:14px;color:#475569;margin:0;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="box"><h1 id="t">Signing you in…</h1><p id="m">This window closes by itself.</p></div>
+<script>
+// Google sends the sign-in back here (v94: stay signed in). The code goes to the Deal Breaker window that opened this
+// one: through localStorage (same site; works even when the browser cut the link between the windows) and, when it
+// can, a message. Deal Breaker trades the code at Kappa's sign-in service; nothing is kept here.
+(function () {
+  var q = new URLSearchParams(location.search);
+  var res = { code: q.get("code") || "", state: q.get("state") || "", error: q.get("error") || "", t: Date.now() };
+  try { localStorage.setItem("kappa_oauth_result", JSON.stringify(res)); } catch (e) {}
+  try { if (window.opener) window.opener.postMessage({ type: "kappa-oauth", code: res.code, state: res.state, error: res.error }, location.origin); } catch (e) {}
+  // the code is used once and this page's address holds it: take it out of the history
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  if (res.error) {
+    document.getElementById("t").textContent = res.error === "access_denied" ? "Sign-in cancelled" : "Google didn't sign you in";
+    document.getElementById("m").textContent = "You can close this window and try again from Deal Breaker.";
+  }
+  setTimeout(function () { window.close(); }, res.error ? 2500 : 400);
+  setTimeout(function () {
+    if (!res.error) document.getElementById("m").textContent = "You're signed in. You can close this window.";
+  }, 1500);
+})();
+</script>
+</body>
+</html>
