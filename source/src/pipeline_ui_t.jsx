@@ -885,10 +885,19 @@ async function fetchRentcast(key, address) {
   } catch (e) {
     throw new Error("The browser couldn't reach RentCast. Check the connection; if it keeps happening, tell Claude: the request may need to go through Kappa's n8n.");
   }
-  if (r.status === 401 || r.status === 403) throw new Error("RentCast didn't accept the API key. Check it in Settings.");
-  if (r.status === 429) throw new Error("RentCast's request limit for this month is used up.");
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`RentCast answered ${r.status}`);
+  if (!r.ok) {
+    // RentCast says why in its answer ({status, error, message}); show it as it is
+    let said = "";
+    try {
+      const b = await r.json();
+      said = String((b && (b.message || b.error)) || "").trim();
+    } catch (e) {}
+    const why = said ? ` RentCast: "${said}" (${r.status})` : ` (${r.status})`;
+    if (r.status === 401 || r.status === 403) throw new Error("RentCast didn't accept the request: a wrong key, an API plan that isn't active, or a billing issue on the RentCast API dashboard." + why);
+    if (r.status === 429) throw new Error("RentCast's request limit is used up." + why);
+    throw new Error("RentCast couldn't answer." + why);
+  }
   const j = await r.json();
   const rec = Array.isArray(j) ? j[0] : j;
   return rec && rec.id ? rec : null;

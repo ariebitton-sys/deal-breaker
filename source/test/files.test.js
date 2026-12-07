@@ -292,7 +292,11 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   rcReply = () => ({ ok: false, status: 401, json: async () => ({}) });
   await click(btn(/Refresh/, pr()));
   await wait();
-  assert(rc.length === 2 && /didn't accept the API key/.test(pr().textContent) && prRow("Owner"), "a rejected key: a clear message, the kept record stays");
+  assert(rc.length === 2 && /didn't accept the request: a wrong key, an API plan that isn't active/.test(pr().textContent) && /\(401\)/.test(pr().textContent) && prRow("Owner"), "a rejected key: a clear message, the kept record stays");
+  rcReply = () => ({ ok: false, status: 401, json: async () => ({ status: 401, error: "auth/api-key-invalid", message: "No active API subscription found for this key" }) });
+  await click(btn(/Refresh/, pr()));
+  await wait();
+  assert(/RentCast: "No active API subscription found for this key" \(401\)/.test(pr().textContent), "RentCast's own reason, word for word");
   rcReply = () => {
     throw new TypeError("Failed to fetch");
   };
