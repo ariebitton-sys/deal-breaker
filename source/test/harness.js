@@ -139,7 +139,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -183,6 +183,8 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
           },
         },
       };
+      // v98: the county records lookup runs by itself in the app; only the tests that ask for it get it
+      if (!records) win.__recordsAuto = false;
       win.__jsonpMock = async (url) => {
         geoCalls.push(url);
         if (/geocoding\.geo\.census\.gov/.test(url)) {

@@ -521,6 +521,11 @@ async function utilGeocode(address, warn) {
         city: titleCase((m.addressComponents && m.addressComponents.city) || ""),
         place: place ? place.NAME || place.BASENAME || "" : "",
         county: county ? county.NAME || county.BASENAME || "" : "",
+        // v98: the street in parts (direction, name, zip), for finding the parcel on the county's records
+        parts: (() => {
+          const c = m.addressComponents || {};
+          return { pre: c.preDirection || "", name: c.streetName || "", type: c.suffixType || "", zip: c.zip || "" };
+        })(),
         source: "US Census geocoder",
       };
     }

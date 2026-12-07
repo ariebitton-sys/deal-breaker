@@ -875,103 +875,231 @@ function DealMap({ deals, onOpen }) {
   );
 }
 
-// ---------- Property data from public records (RentCast) ----------
-// One request per property, kept with the deal (records change rarely); "Refresh" asks again.
-const RENTCAST_URL = "https://api.rentcast.io/v1/properties";
-async function fetchRentcast(key, address) {
-  let r;
+// ---------- Property data from public records (v98: the county's own records, free) ----------
+// The county auditor / fiscal officer publishes its parcel records as an open map service (ArcGIS REST): owner,
+// parcel, value, last sale and, where the county keeps them, living area, rooms and year built. No key, no cost.
+// One lookup per address, kept with the deal; "Refresh" reads again. Counties without their own service here fall
+// back to the state's parcel layer (Ohio: OGRIP statewide parcels; Indiana: IndianaMap parcels).
+const PR_URL = {
+  cuyCle: "https://gis.cuyahogacounty.gov/server/rest/services/Open_Data_Parcels/MapServer/0",
+  cuyRest: "https://gis.cuyahogacounty.gov/server/rest/services/Open_Data_Parcels/MapServer/1",
+  lake: "https://gis.lakecountyohio.gov/arcgis/rest/services/GIS/GIS_Parcels_WGS84/FeatureServer/0",
+  indy: "https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/10",
+  ohio: "https://services2.arcgis.com/MlJ0G8iWUyC7jAmu/arcgis/rest/services/OhioStatewidePacels_full_view/FeatureServer/0",
+  indiana: "https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_2025/FeatureServer/0",
+};
+// a query on a county's layer: a plain request first; JSONP when the browser can't read the answer (no CORS)
+async function prQuery(url, params) {
+  const qs = Object.entries({ outFields: "*", returnGeometry: "false", f: "json", ...params })
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join("&");
+  const full = `${url}/query?${qs}`;
+  let j;
   try {
-    r = await fetch(`${RENTCAST_URL}?address=${encodeURIComponent(address)}&limit=1`, { headers: { Accept: "application/json", "X-Api-Key": key } });
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 15000) : null;
+    const r = await fetch(full, ctl ? { signal: ctl.signal } : undefined);
+    if (timer) clearTimeout(timer);
+    if (!r.ok) throw Object.assign(new Error(`answered ${r.status}`), { http: r.status });
+    j = await r.json();
   } catch (e) {
-    throw new Error("The browser couldn't reach RentCast. Check the connection; if it keeps happening, tell Claude: the request may need to go through Kappa's n8n.");
+    if (e.http) throw e;
+    j = await utilJsonp(full, "callback", 15000);
   }
-  if (r.status === 404) return null;
-  if (!r.ok) {
-    // RentCast says why in its answer ({status, error, message}); show it as it is
-    let said = "";
-    try {
-      const b = await r.json();
-      said = String((b && (b.message || b.error)) || "").trim();
-    } catch (e) {}
-    const why = said ? ` RentCast: "${said}" (${r.status})` : ` (${r.status})`;
-    if (r.status === 401 || r.status === 403) throw new Error("RentCast didn't accept the request: a wrong key, an API plan that isn't active, or a billing issue on the RentCast API dashboard." + why);
-    if (r.status === 429) throw new Error("RentCast's request limit is used up." + why);
-    throw new Error("RentCast couldn't answer." + why);
+  if (!j || j.error) throw new Error((j && j.error && j.error.message) || "no answer");
+  return (j.features || []).map((f) => f.attributes || {});
+}
+const prUp = (v) => String(v == null ? "" : v).trim().toUpperCase();
+const prCore = (name) => prUp(name).replace(/^(\d+)(ST|ND|RD|TH)$/, "$1");
+const prSql = (v) => String(v).replace(/'/g, "''");
+const prDirs = { NORTH: "N", SOUTH: "S", EAST: "E", WEST: "W", N: "N", S: "S", E: "E", W: "W", NE: "NE", NW: "NW", SE: "SE", SW: "SW" };
+// the address in parts: house number, direction, street name (the Census geocoder's when it has them), zip
+function prParts(address, geo) {
+  const a = String(address || "").trim();
+  const num = (a.match(/^\s*(\d+)/) || [])[1] || "";
+  const zip = ((geo && geo.parts && geo.parts.zip) || (a.match(/\b(\d{5})(?:-\d{4})?\b(?!.*\b\d{5}\b)/) || [])[1] || "").slice(0, 5);
+  let pre = prUp(geo && geo.parts && geo.parts.pre);
+  let name = prUp(geo && geo.parts && geo.parts.name);
+  if (!name) {
+    const street = a.replace(/^\s*\d+[A-Z]?\s+/i, "").split(",")[0].trim().toUpperCase().split(/\s+/);
+    if (street.length > 1 && prDirs[street[0]]) pre = prDirs[street.shift()];
+    name = street[0] || "";
   }
-  const j = await r.json();
-  const rec = Array.isArray(j) ? j[0] : j;
-  return rec && rec.id ? rec : null;
+  return { num, pre: prDirs[pre] || pre, name, core: prCore(name.split(/\s+/)[0]), zip };
 }
-// what the app keeps from a record
-function rcSlim(rec) {
-  const obj = (o) => (o && typeof o === "object" ? Object.values(o) : []);
-  const f = rec.features || {};
-  return {
-    id: rec.id || "",
-    address: rec.formattedAddress || "",
-    county: rec.county || "",
-    type: rec.propertyType || "",
-    beds: rec.bedrooms != null ? num(rec.bedrooms) : null,
-    baths: rec.bathrooms != null ? num(rec.bathrooms) : null,
-    sqft: rec.squareFootage != null ? num(rec.squareFootage) : null,
-    lot: rec.lotSize != null ? num(rec.lotSize) : null,
-    year: rec.yearBuilt != null ? num(rec.yearBuilt) : null,
-    parcel: rec.assessorID || "",
-    zoning: rec.zoning || "",
-    subdivision: rec.subdivision || "",
-    legal: rec.legalDescription || "",
-    lastSale: rec.lastSaleDate ? { date: String(rec.lastSaleDate).slice(0, 10), price: num(rec.lastSalePrice) } : null,
-    features: {
-      floors: f.floorCount || null,
-      rooms: f.roomCount || null,
-      units: f.unitCount || null,
-      garage: f.garage ? (f.garageSpaces ? `${f.garageSpaces} ${f.garageSpaces === 1 ? "space" : "spaces"}${f.garageType ? `, ${f.garageType}` : ""}` : f.garageType || "Yes") : f.garage === false ? "None" : "",
-      heating: f.heatingType || (f.heating ? "Yes" : ""),
-      cooling: f.coolingType || (f.cooling ? "Yes" : ""),
-      foundation: f.foundationType || "",
-      exterior: f.exteriorType || "",
-      roof: f.roofType || "",
-      architecture: f.architectureType || "",
-    },
-    assessments: obj(rec.taxAssessments)
-      .map((x) => ({ year: num(x.year), value: num(x.value), land: num(x.land), improvements: num(x.improvements) }))
-      .sort((a, b) => b.year - a.year),
-    taxes: obj(rec.propertyTaxes)
-      .map((x) => ({ year: num(x.year), total: num(x.total) }))
-      .sort((a, b) => b.year - a.year),
-    sales: obj(rec.history)
-      .filter((x) => !x.event || x.event === "Sale")
-      .map((x) => ({ date: String(x.date || "").slice(0, 10), price: num(x.price) }))
-      .sort((a, b) => b.date.localeCompare(a.date)),
-    owner: rec.owner
-      ? { names: rec.owner.names || [], type: rec.owner.type || "", mailing: (rec.owner.mailingAddress && rec.owner.mailingAddress.formattedAddress) || "" }
-      : null,
-    ownerOccupied: rec.ownerOccupied === true ? true : rec.ownerOccupied === false ? false : null,
-  };
+const prMoney = (v) => (num(v) > 0 ? num(v) : null);
+const prDate = (v) => {
+  if (v == null || v === "") return "";
+  const d = typeof v === "number" ? new Date(v) : new Date(String(v));
+  return isNaN(d) ? "" : isoOf(d);
+};
+const prTitle = (v) => {
+  const t = String(v || "").replace(/\s+/g, " ").trim();
+  return t ? titleCase(t.toLowerCase()).replace(/\b(Sd|Lsd|Csd|Evsd|Llp|Lp|Pc|Usa|Po)\b/g, (m) => m.toUpperCase()).replace(/\b([A-Z][a-z])(?=,?\s+\d{5}\b)/g, (m) => m.toUpperCase()) : "";
+};
+const prJoin = (...xs) => xs.map((x) => String(x == null ? "" : x).trim()).filter(Boolean).join(" ");
+function prBase(source, extra) {
+  return { type: "", beds: null, baths: null, sqft: null, lot: null, year: null, parcel: "", zoning: "", subdivision: "", legal: "", lastSale: null, features: {}, assessments: [], taxes: [], sales: [], owner: null, ownerOccupied: null, source, ...extra };
 }
-function PublicRecords({ address, rec, setRec, rcKey, sqft, setSqft, yearBuilt, setYearBuilt, onSettings }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+// Cuyahoga County Fiscal Officer: parcel, owner, last transfer, values, living area, rooms, lot
+function prCuyahoga(x, p) {
+  const pin = String(x.parcelpin || x.parcel_id || "").replace(/\D/g, "");
+  const mail = prJoin(x.mail_addr_street, x.mail_unit) + (x.mail_city ? `, ${prJoin(x.mail_city, x.mail_state, x.mail_zip)}` : "");
+  const sale = prDate(x.transfer_date);
+  const year = num(x.tax_year) || null;
+  return prBase("Cuyahoga County Fiscal Officer", {
+    address: prTitle(x.par_addr_all),
+    county: "Cuyahoga",
+    type: prTitle(x.tax_luc_description || x.ext_luc_description),
+    sqft: num(x.total_res_liv_area) || null,
+    lot: num(x.total_square_ft) || (num(x.total_acreage) ? Math.round(num(x.total_acreage) * 43560) : null),
+    parcel: pin.length === 8 ? `${pin.slice(0, 3)}-${pin.slice(3, 5)}-${pin.slice(5)}` : pin,
+    zoning: prTitle(x.zoning_use || x.zoning_code),
+    features: { rooms: num(x.total_res_rooms) || null, buildings: num(x.res_bldg_count) || null },
+    abatement: x.tax_abatement && !/^(N|NO|0)$/i.test(String(x.tax_abatement)) ? String(x.tax_abatement) : "",
+    assessments: num(x.gross_certified_total) ? [{ year, value: num(x.gross_certified_total), land: num(x.gross_certified_land), improvements: num(x.gross_certified_building) }] : [],
+    lastSale: sale && sale > "1900" ? { date: sale, price: prMoney(x.sales_amount), seller: prTitle(x.grantor) } : null,
+    owner: x.deeded_owner || x.grantee ? { names: [prTitle(x.deeded_owner || x.grantee)], type: "", mailing: prTitle(mail) } : null,
+    mailToProperty: mail && x.par_addr ? prUp(mail).startsWith(prUp(String(x.par_addr).trim()) + " ") : null,
+    link: "https://myplace.cuyahogacounty.gov/",
+    linkLabel: "Cuyahoga MyPlace",
+  });
+}
+// Lake County Auditor: parcel, owner and taxpayer, last sale with the seller, values, year built, acreage, deep link
+function prLake(x) {
+  const mail = [x.G_O_FLADDRESS, x.G_O_FLCITY].filter(Boolean).join(", ");
+  const sale = prDate(x.A_SALE_DATE);
+  return prBase("Lake County Auditor", {
+    address: [x.G_FULLADDRESS, x.G_FULLCITY].filter(Boolean).join(", "),
+    county: "Lake",
+    type: prTitle(x.A_PROP_CLASS),
+    lot: num(x.A_ACRES) ? Math.round(num(x.A_ACRES) * 43560) : null,
+    year: num(x.A_YEAR_BUILT) || null,
+    parcel: x.PIN || "",
+    subdivision: prJoin(prTitle(x.A_SUB_NAME), x.A_SUBLOT ? `sublot ${x.A_SUBLOT}` : ""),
+    legal: x.A_LEGAL_DESC || "",
+    school: prTitle(x.A_SCHL_DIST),
+    assessments: num(x.A_VAL_TOTAL) ? [{ year: null, value: num(x.A_VAL_TOTAL), land: num(x.A_VAL_LAND), improvements: num(x.A_VAL_BLDG) }] : [],
+    lastSale: sale ? { date: sale, price: prMoney(x.A_SALE_AMOUNT), seller: prTitle(x.A_SELLER) } : null,
+    owner: x.A_OWNER_NAME ? { names: [prTitle(x.A_OWNER_NAME)], type: "", mailing: prTitle(mail), taxpayer: x.A_TAXP_NAME && x.A_TAXP_NAME !== x.A_OWNER_NAME ? prTitle(x.A_TAXP_NAME) : "" } : null,
+    mailToProperty: x.G_O_FLADDRESS && x.G_FULLADDRESS ? prUp(x.G_O_FLADDRESS) === prUp(x.G_FULLADDRESS) : null,
+    link: x.G_AUDITOR_LNK || "",
+    linkLabel: "Lake County Auditor",
+  });
+}
+// Marion County (Indianapolis): parcel, owner, class, assessed values, lot, legal description
+function prMarion(x) {
+  const owner = String(x.FULLOWNERNAME || "").replace(/[,\s]+$/g, "").replace(/,\s*,/g, ",").replace(/\s*&,\s*/g, " & ");
+  const mail = prJoin(x.OWNERADDRESS, x.OWNERADDRESS2) + (x.OWNERCITY ? `, ${prJoin(x.OWNERCITY, x.OWNERSTATE, x.OWNERZIP)}` : "");
+  const street = prJoin(x.STNUMBER, x.PRE_DIR, x.FULL_STNAME || prJoin(x.STREET_NAME, x.SUFFIX));
+  return prBase("Marion County Assessor (MapIndy)", {
+    address: prTitle(prJoin(street + ",", x.CITY + ",", x.STATE, x.ZIPCODE)),
+    county: "Marion",
+    type: prTitle(x.PROPERTY_SUB_CLASS_DESCRIPTION || x.PROPERTY_CLASS),
+    lot: num(x.ESTSQFT) ? Math.round(num(x.ESTSQFT)) : num(x.ACREAGE) ? Math.round(num(x.ACREAGE) * 43560) : null,
+    parcel: String(x.PARCEL_C || x.PARCEL_I || ""),
+    stateParcel: x.STATEPARCELNUMBER || "",
+    township: prTitle(x.TOWNSHIP),
+    legal: x.LEGAL_DESCRIPTION_ || "",
+    assessments: num(x.ASSESSORYEAR_TOTALAV) ? [{ year: null, value: num(x.ASSESSORYEAR_TOTALAV), land: num(x.ASSESSORYEAR_LANDTOTAL), improvements: num(x.ASSESSORYEAR_IMPTOTAL) }] : [],
+    owner: owner ? { names: [prTitle(owner)], type: "", mailing: prTitle(mail) } : null,
+    mailToProperty: x.OWNERADDRESS && street ? prUp(x.OWNERADDRESS).startsWith(prUp(prJoin(x.STNUMBER, x.PRE_DIR))) && prUp(x.OWNERADDRESS).includes(prUp(x.STREET_NAME)) : null,
+    link: "",
+    linkLabel: "",
+  });
+}
+function prOhio(x, county) {
+  const luc = String(x.StateLUC || "");
+  return prBase("Ohio statewide parcels (OGRIP)", {
+    address: prTitle(x.SitusAddressAll),
+    county: x.County || county,
+    type: luc.replace(/^\d+:\s*/, ""),
+    parcel: x.LocalParcelID || "",
+    stateParcel: x.StateParcelID || "",
+    owner: String(x.MailAddressAll || "").trim() ? { names: [], type: "", mailing: prTitle(x.MailAddressAll) } : null,
+    link: x.CAMADataSite || "",
+    linkLabel: `${x.County || county} County Auditor`,
+    partial: true,
+  });
+}
+function prIndiana(x, county) {
+  return prBase("IndianaMap parcels", {
+    address: prTitle(prJoin(x.prop_add + ",", x.prop_city + ",", x.prop_state, x.prop_zip)),
+    county,
+    type: x.dlgf_prop_class_code ? `Class ${x.dlgf_prop_class_code}` : "",
+    parcel: x.parcel_id || x.local_id || "",
+    stateParcel: x.state_parcel_id || "",
+    township: prTitle(x.tax_township),
+    partial: true,
+  });
+}
+// find the parcel: by the address on the county's records, else near the geocoded point with the same house number
+async function prFind(url, where, near, check) {
+  let rows = [];
+  if (where) rows = (await prQuery(url, { where })).filter(check);
+  if (!rows.length && near) {
+    rows = (await prQuery(url, { geometry: `${near.lon},${near.lat}`, geometryType: "esriGeometryPoint", inSR: "4326", spatialRel: "esriSpatialRelIntersects", distance: "60", units: "esriSRUnit_Meter" })).filter(check);
+  }
+  return rows[0] || null;
+}
+// the deal's address → its public record ({none: true} when the county has no parcel at that address)
+async function fetchPublicRecords(address) {
+  const a = String(address || "").trim();
+  const warn = [];
+  const geo = await utilGeocode(a, warn);
+  if (!geo) throw new Error("The address wasn't found on the map. Check the house number, street and zip.");
+  const p = prParts(a, geo);
+  if (!p.num || !p.core) throw new Error("The address needs a house number and a street.");
+  const county = String(geo.county || "").replace(/\s+County$/i, "").trim();
+  const near = { lat: geo.lat, lon: geo.lon };
+  const at = new Date().toISOString();
+  const zipOk = (z) => !p.zip || !String(z || "").trim() || String(z).trim().slice(0, 5) === p.zip;
+  const preOk = (d) => !p.pre || !String(d || "").trim() || prDirs[prUp(d)] === p.pre;
+  const done = (rec, src) => (rec ? { ...rec, at, for: a } : { none: true, source: src, county, at, for: a });
+  const C = prUp(county);
+  if (geo.state === "OH" && C === "CUYAHOGA") {
+    const check = (x) => prUp(x.par_addr).replace(/\s+/g, "") === p.num && prCore(x.par_street) === p.core && preOk(x.par_predir) && zipOk(x.par_zip);
+    const where = `par_addr_all LIKE '${prSql(p.num)} %${prSql(p.core)}%'`;
+    const tries = await Promise.allSettled([prFind(PR_URL.cuyCle, where, null, check), prFind(PR_URL.cuyRest, where, null, check)]);
+    let x = tries.map((t) => (t.status === "fulfilled" ? t.value : null)).find(Boolean);
+    if (!x && tries.every((t) => t.status === "rejected")) throw new Error("Cuyahoga County's records didn't answer. Try again in a minute.");
+    if (!x) x = (await Promise.all([prFind(PR_URL.cuyCle, "", near, check).catch(() => null), prFind(PR_URL.cuyRest, "", near, check).catch(() => null)])).find(Boolean);
+    return done(x && prCuyahoga(x, p), "Cuyahoga County Fiscal Officer");
+  }
+  if (geo.state === "OH" && C === "LAKE") {
+    const check = (x) => String(x.A_HOUSENO || "").trim() === p.num && prCore(x.A_ST_NAME).startsWith(p.core) && preOk(x.A_ST_PREFIX) && zipOk(x.A_ZIPCODE);
+    const x = await prFind(PR_URL.lake, `A_HOUSENO='${prSql(p.num)}' AND UPPER(A_ST_NAME) LIKE '${prSql(p.core)}%'`, near, check).catch(() => {
+      throw new Error("Lake County's records didn't answer. Try again in a minute.");
+    });
+    return done(x && prLake(x), "Lake County Auditor");
+  }
+  if (geo.state === "IN" && C === "MARION") {
+    const check = (x) => String(x.STNUMBER || "").trim() === p.num && prCore(x.STREET_NAME).startsWith(p.core) && preOk(x.PRE_DIR) && zipOk(x.ZIPCODE);
+    const x = await prFind(PR_URL.indy, `STNUMBER='${prSql(p.num)}' AND STREET_NAME LIKE '${prSql(p.core)}%'`, near, check).catch(() => {
+      throw new Error("Marion County's records didn't answer. Try again in a minute.");
+    });
+    return done(x && prMarion(x), "Marion County Assessor (MapIndy)");
+  }
+  if (geo.state === "OH" || geo.state === "IN") {
+    const oh = geo.state === "OH";
+    const check = (x) => {
+      const s = prUp(oh ? x.SitusAddressAll : x.prop_add);
+      return s.startsWith(p.num + " ") && s.includes(p.core);
+    };
+    const x = await prFind(oh ? PR_URL.ohio : PR_URL.indiana, "", near, check).catch(() => {
+      throw new Error(`${oh ? "Ohio" : "Indiana"}'s parcel records didn't answer. Try again in a minute.`);
+    });
+    return done(x && (oh ? prOhio(x, county) : prIndiana(x, county)), oh ? "Ohio statewide parcels (OGRIP)" : "IndianaMap parcels");
+  }
+  return { none: true, unsupported: `${county ? county + " County, " : ""}${geo.state || "this state"}`, at, for: a };
+}
+// an address complete enough to look up: a house number and a zip or a state
+const prReady = (a) => /^\s*\d+[A-Z]?\s+\S+/i.test(a || "") && (/\b\d{5}\b/.test(a) || /,\s*[A-Z]{2}\b/i.test(a));
+
+function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
   const a = (address || "").trim();
-  const run = async () => {
-    setBusy(true);
-    setErr("");
-    try {
-      const r = await fetchRentcast(rcKey, a);
-      if (!r) {
-        setRec({ none: true, at: new Date().toISOString(), for: a });
-      } else {
-        const slim = rcSlim(r);
-        setRec({ ...slim, at: new Date().toISOString(), for: a });
-        // the size and age fill in the deal when they're still empty
-        if (!num(sqft) && slim.sqft) setSqft(slim.sqft);
-        if (!num(yearBuilt) && slim.year) setYearBuilt(slim.year);
-      }
-    } catch (e) {
-      setErr(e.message);
-    }
-    setBusy(false);
-  };
+  const busy = !!(status && status.busy);
+  const err = status && status.err;
   const stale = rec && rec.for && a && rec.for.toLowerCase() !== a.toLowerCase();
   const row = (l, v) => (v || v === 0 ? (
     <div className="pr-row" key={l}>
@@ -980,6 +1108,8 @@ function PublicRecords({ address, rec, setRec, rcKey, sqft, setSqft, yearBuilt, 
     </div>
   ) : null);
   const ft = (rec && rec.features) || {};
+  const sales = rec && !rec.none ? (rec.sales && rec.sales.length ? rec.sales : rec.lastSale ? [rec.lastSale] : []) : [];
+  const src = rec && rec.source ? rec.source : rec && !rec.none ? "RentCast" : "";
   return (
     <section className="dcard pd-rec">
       <div className="dcard-h">
@@ -987,84 +1117,102 @@ function PublicRecords({ address, rec, setRec, rcKey, sqft, setSqft, yearBuilt, 
           <Icon name="scan" size={18} stroke={2} />
         </span>
         Public records
-        {rec && !rec.none && <span className="dcard-r">RentCast, {fmtDate(String(rec.at).slice(0, 10))}</span>}
-        {rcKey && a && rec && (
-          <button className="dcard-link" onClick={run} disabled={busy} title="Ask RentCast again (one request)">
-            <Icon name="refresh" size={14} /> {busy ? "Asking…" : "Refresh"}
+        {rec && !rec.none && <span className="dcard-r">{src}, {fmtDate(String(rec.at).slice(0, 10))}</span>}
+        {a && rec && !stale && (
+          <button className="dcard-link" onClick={onRun} disabled={busy} title="Read the county's records again">
+            <Icon name="refresh" size={14} /> {busy ? "Reading…" : "Refresh"}
           </button>
         )}
       </div>
       <div className="dcard-b">
-        {!rcKey ? (
-          <div className="pr-empty">
-            <p>Beds, baths, lot, owner, tax assessments and sale history fill in from public records once a RentCast API key is in Settings.</p>
-            <button style={btnGhost()} onClick={onSettings}>
-              Open Settings
-            </button>
-          </div>
-        ) : !a ? (
-          <div className="pr-empty">Add the property's full address first.</div>
+        {!a ? (
+          <div className="pr-empty">Add the property's full address: owner, parcel, value and last sale then fill in from the county's public records.</div>
+        ) : busy && (!rec || stale) ? (
+          <div className="pr-empty">Reading the county's public records…</div>
         ) : !rec || stale ? (
           <div className="pr-empty">
-            <p>{stale ? "The address changed since the records were read." : "Read this property's public records: size, owner, taxes and sales."} One RentCast request, kept with the deal.</p>
-            <button style={btnPrimary()} onClick={run} disabled={busy}>
-              {busy ? "Asking RentCast…" : "Get the public records"}
+            <p>{stale ? "The address changed since the records were read." : "The county's public records for this address: owner, parcel, value and last sale."} Free, from the county's own records.</p>
+            <button style={btnPrimary()} onClick={onRun} disabled={busy || !prReady(a)} title={prReady(a) ? "" : "A house number and a zip or state first"}>
+              Get the public records
             </button>
           </div>
         ) : rec.none ? (
           <div className="pr-empty">
-            <p>RentCast has no record for this address. Check the address and try again.</p>
-            <button style={btnGhost()} onClick={run} disabled={busy}>
-              Try again
+            <p>
+              {rec.unsupported
+                ? `Free public records aren't connected for ${rec.unsupported} yet (Ohio and Indiana are).`
+                : `${rec.source || "The county"} has no parcel at this address. Check the house number, street and zip.`}
+            </p>
+            <button style={btnGhost()} onClick={onRun} disabled={busy}>
+              {busy ? "Reading…" : "Try again"}
             </button>
           </div>
         ) : (
-          <div className="pr-grid">
-            <div>
-              <div className="pr-h">The house</div>
-              {row("Type", rec.type)}
-              {row("Beds / baths", rec.beds != null || rec.baths != null ? `${rec.beds != null ? rec.beds : "—"} / ${rec.baths != null ? rec.baths : "—"}` : "")}
-              {row("Square feet", rec.sqft ? rec.sqft.toLocaleString("en-US") + (num(sqft) && num(sqft) !== rec.sqft ? ` (deal: ${num(sqft).toLocaleString("en-US")})` : "") : "")}
-              {row("Lot", rec.lot ? `${rec.lot.toLocaleString("en-US")} sq ft` : "")}
-              {row("Year built", rec.year ? String(rec.year) + (num(yearBuilt) && num(yearBuilt) !== rec.year ? ` (deal: ${num(yearBuilt)})` : "") : "")}
-              {row("Stories", ft.floors)}
-              {row("Rooms", ft.rooms)}
-              {row("Units", ft.units && ft.units > 1 ? ft.units : "")}
-              {row("Garage", ft.garage)}
-              {row("Heating", ft.heating)}
-              {row("Cooling", ft.cooling)}
-              {row("Foundation", ft.foundation)}
-              {row("Exterior", ft.exterior)}
-              {row("Roof", ft.roof)}
-              {row("Style", ft.architecture)}
+          <React.Fragment>
+            <div className="pr-grid">
+              <div>
+                <div className="pr-h">The house</div>
+                {row("Type", rec.type)}
+                {row("Beds / baths", rec.beds != null || rec.baths != null ? `${rec.beds != null ? rec.beds : "—"} / ${rec.baths != null ? rec.baths : "—"}` : "")}
+                {row("Living area", rec.sqft ? `${rec.sqft.toLocaleString("en-US")} sq ft` + (num(sqft) && num(sqft) !== rec.sqft ? ` (deal: ${num(sqft).toLocaleString("en-US")})` : "") : "")}
+                {row("Rooms", ft.rooms)}
+                {row("Buildings", ft.buildings && ft.buildings > 1 ? ft.buildings : "")}
+                {row("Year built", rec.year ? String(rec.year) + (num(yearBuilt) && num(yearBuilt) !== rec.year ? ` (deal: ${num(yearBuilt)})` : "") : "")}
+                {row("Lot", rec.lot ? `${rec.lot.toLocaleString("en-US")} sq ft` : "")}
+                {row("Stories", ft.floors)}
+                {row("Garage", ft.garage)}
+                {row("Heating", ft.heating)}
+                {row("Cooling", ft.cooling)}
+                {row("Roof", ft.roof)}
+                {!rec.sqft && !rec.year && !ft.rooms && !rec.beds && <div className="pr-none">The county's records here don't include the house's size or age.</div>}
+              </div>
+              <div>
+                <div className="pr-h">Owner</div>
+                {rec.owner && (rec.owner.names.length || rec.owner.mailing) ? (
+                  <React.Fragment>
+                    {row(rec.owner.names.length > 1 ? "Owners" : "Owner", rec.owner.names.join(", "))}
+                    {row("Taxpayer", rec.owner.taxpayer)}
+                    {row("Owner type", rec.owner.type)}
+                    {row("Mailing address", rec.owner.mailing)}
+                    {row("Mail goes to the house", rec.mailToProperty == null ? "" : rec.mailToProperty ? "Yes" : "No")}
+                    {row("Lives there", rec.ownerOccupied == null ? "" : rec.ownerOccupied ? "Yes" : "No")}
+                  </React.Fragment>
+                ) : (
+                  <div className="pr-none">No owner in these records.</div>
+                )}
+                <div className="pr-h">Parcel</div>
+                {row("Parcel ID", rec.parcel)}
+                {row("State parcel ID", rec.stateParcel)}
+                {row("County", rec.county)}
+                {row("Township", rec.township)}
+                {row("Zoning", rec.zoning)}
+                {row("Subdivision", rec.subdivision)}
+                {row("School district", rec.school)}
+                {row("Legal description", rec.legal)}
+              </div>
+              <div>
+                <div className="pr-h">Value and taxes</div>
+                {(rec.taxes || []).slice(0, 3).map((x) => row(`${x.year} tax`, fmt(x.total)))}
+                {(rec.assessments || []).slice(0, 3).map((x) => row(x.year ? `County value ${x.year}` : "County value", `${fmt(x.value)}${x.land ? ` (land ${fmt(x.land)})` : ""}`))}
+                {row("Tax abatement", rec.abatement)}
+                {!(rec.taxes || []).length && !(rec.assessments || []).length && <div className="pr-none">None in these records.</div>}
+                <div className="pr-h">{sales.length > 1 ? "Sale history" : "Last sale"}</div>
+                {sales.length ? (
+                  sales.slice(0, 5).map((x) => row(fmtDate(x.date), `${x.price ? fmt(x.price) : "no price"}${x.seller ? `, from ${x.seller}` : ""}`))
+                ) : (
+                  <div className="pr-none">None in these records.</div>
+                )}
+              </div>
             </div>
-            <div>
-              <div className="pr-h">Owner</div>
-              {rec.owner ? (
-                <React.Fragment>
-                  {row(rec.owner.names.length > 1 ? "Owners" : "Owner", rec.owner.names.join(", "))}
-                  {row("Owner type", rec.owner.type)}
-                  {row("Mailing address", rec.owner.mailing)}
-                  {row("Lives there", rec.ownerOccupied == null ? "" : rec.ownerOccupied ? "Yes" : "No")}
-                </React.Fragment>
-              ) : (
-                <div className="pr-none">No owner on record.</div>
-              )}
-              <div className="pr-h">Parcel</div>
-              {row("Parcel ID", rec.parcel)}
-              {row("County", rec.county)}
-              {row("Zoning", rec.zoning)}
-              {row("Subdivision", rec.subdivision)}
+            <div className="pr-foot">
+              {rec.partial ? "The state's parcel layer: parcel and land use only. The county auditor's page has the owner, value and sales. " : ""}
+              {rec.link ? (
+                <a href={rec.link} target="_blank" rel="noopener noreferrer">
+                  Open on {rec.linkLabel || "the county's site"} <Icon name="link" size={12} />
+                </a>
+              ) : null}
             </div>
-            <div>
-              <div className="pr-h">Taxes and assessments</div>
-              {rec.taxes.slice(0, 3).map((x) => row(`${x.year} tax`, fmt(x.total)))}
-              {rec.assessments.slice(0, 3).map((x) => row(`${x.year} assessed`, `${fmt(x.value)}${x.land ? ` (land ${fmt(x.land)})` : ""}`))}
-              {!rec.taxes.length && !rec.assessments.length && <div className="pr-none">None on record.</div>}
-              <div className="pr-h">Sale history</div>
-              {rec.sales.length ? rec.sales.slice(0, 5).map((x) => row(fmtDate(x.date), x.price ? fmt(x.price) : "—")) : rec.lastSale ? row(fmtDate(rec.lastSale.date), fmt(rec.lastSale.price)) : <div className="pr-none">None on record.</div>}
-            </div>
-          </div>
+          </React.Fragment>
         )}
         {err && <div className="tk-err">{err}</div>}
       </div>

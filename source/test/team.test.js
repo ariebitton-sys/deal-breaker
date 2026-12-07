@@ -29,17 +29,17 @@ const deal = (address) => ({ address, stage: "analyzing", purchase: 100000, arv:
   };
 
   console.log("1. Arie shares his keys with the team");
-  let t = await boot({ drive, settings: { folderId: "kappa", anthropicKey: AI1, mapsApiKey: "AIzaMAPS1", rentcastKey: "rc_team1" } });
+  let t = await boot({ drive, settings: { folderId: "kappa", anthropicKey: AI1, mapsApiKey: "AIzaMAPS1" } });
   await t.click(t.btn("Connect Google", t.doc.querySelector(".pf-empty")));
   await t.sleep(40); await t.settle(10);
   assert(rows(t).length === 2, "connected with the built-in Client ID; two deals listed");
   let box = await openSettings(t);
-  assert(box && /Share the Maps, Anthropic and RentCast keys with the team/.test(box.textContent) && box.querySelector("input[type=checkbox]").checked, "Settings: team box offers to share (ticked)");
+  assert(box && /Share the Maps and Anthropic keys with the team/.test(box.textContent) && box.querySelector("input[type=checkbox]").checked, "Settings: team box offers to share (ticked)");
   assert(t.doc.querySelector("details.set-conn") && !t.doc.querySelector("details.set-conn").open, "Google connection folded away (built in)");
   await saveSettings(t);
   let tf = teamFile();
   let tc = tf && JSON.parse(tf.content);
-  assert(tc && tc.anthropicKey === AI1 && tc.mapsApiKey === "AIzaMAPS1" && tc.rentcastKey === "rc_team1" && tc.folderId === "kappa" && tf.parents[0] === "kappa", "team file written in the deals folder with the three keys");
+  assert(tc && tc.anthropicKey === AI1 && tc.mapsApiKey === "AIzaMAPS1" && tc.folderId === "kappa" && tf.parents[0] === "kappa", "team file written in the deals folder with both keys");
   assert(/Keys shared with the Kappa team/.test(t.text()), "confirmation shown");
   await t.click([...t.doc.querySelectorAll(".sidebar button")].find((b) => /^Overview/.test(b.textContent.trim())) || t.doc.body);
   assert(rows(t).length === 2 && !rows(t).some((r) => /team settings/i.test(r)), "the team file isn't listed as a deal");
@@ -58,7 +58,7 @@ const deal = (address) => ({ address, stage: "analyzing", purchase: 100000, arv:
   await t.sleep(80); await t.settle(12);
   let s = ls(t);
   assert(s.clientId === KAPPA_CID && s.folderId === "kappa", "deals folder found through the team file");
-  assert(s.anthropicKey === AI1 && s.mapsApiKey === "AIzaMAPS1" && s.rentcastKey === "rc_team1", "Maps, Anthropic and RentCast keys loaded");
+  assert(s.anthropicKey === AI1 && s.mapsApiKey === "AIzaMAPS1", "Maps and Anthropic keys loaded");
   assert(rows(t).length === 2, "the team's deals are listed");
   assert(/Kappa team settings loaded/.test(t.text()), "confirmation shown");
   const memberStore = { ...Object.fromEntries(Object.keys(t.win.localStorage).map((k) => [k, t.win.localStorage.getItem(k)])) };

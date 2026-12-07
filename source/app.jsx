@@ -1147,12 +1147,11 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
   const [cid, setCid] = useState(settings.clientId || "");
   const [fid, setFid] = useState(settings.folderId || "");
   const [mapsKey, setMapsKey] = useState(settings.mapsApiKey || "");
-  const [rcKey, setRcKey] = useState(settings.rentcastKey || "");
   const [aiKey, setAiKey] = useState(settings.anthropicKey || "");
   const [keyTest, setKeyTest] = useState(null);
   const [share, setShare] = useState(true);
   const cleanKey = cleanApiKey(aiKey);
-  const formKeys = { anthropicKey: cleanKey, mapsApiKey: mapsKey.trim(), rentcastKey: rcKey.trim() };
+  const formKeys = { anthropicKey: cleanKey, mapsApiKey: mapsKey.trim() };
   const teamKeys = settings.teamKeys || {};
   const hasKeys = TEAM_KEYS.some((k) => !!formKeys[k]);
   const differs = TEAM_KEYS.some((k) => formKeys[k] && formKeys[k] !== (teamKeys[k] || ""));
@@ -1338,13 +1337,6 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             Enable "Maps Embed API" for this key — free, no billing card required.
           </span>
         </label>
-        <label style={{ display: "block", marginBottom: 22 }}>
-          <span style={{ display: "block", fontSize: 11, color: T.txtDim, marginBottom: 5, fontWeight: 600 }}>RentCast API Key</span>
-          <input value={rcKey} onChange={(e) => setRcKey(e.target.value)} placeholder="Public records for Property data" aria-label="RentCast API key" style={{ ...ss, fontFamily: MONO, fontSize: 12 }} />
-          <span style={{ display: "block", fontSize: 10.5, color: T.txtMute, marginTop: 4, lineHeight: 1.5 }}>
-            From app.rentcast.io → API dashboard. Fills Property data from public records (size, owner, taxes, sales): one request per property, kept with the deal.
-          </span>
-        </label>
         <label
           style={{
             display: "block",
@@ -1435,7 +1427,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             <React.Fragment>
               <label className="set-check">
                 <input type="checkbox" checked={share && hasKeys} disabled={!hasKeys} onChange={(e) => setShare(e.target.checked)} />
-                <span>Share the Maps, Anthropic and RentCast keys with the team</span>
+                <span>Share the Maps and Anthropic keys with the team</span>
               </label>
               <p>
                 Saved as “{TEAM_FILE.replace(/\.json$/, "")}” in the deals folder. Anyone you share that folder with gets the keys and the
@@ -1488,7 +1480,6 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
                   clientId: cid.trim(),
                   folderId: fid.trim(),
                   mapsApiKey: mapsKey.trim(),
-                  rentcastKey: rcKey.trim(),
                   anthropicKey: cleanKey,
                 },
                 { share: canShare && share },
@@ -2173,8 +2164,8 @@ const KAPPA_CLIENT_ID = "297783038765-bhfkd9b5ik3phs5pi1r4kdv8mqcpqj3o.apps.goog
 // The Maps and Anthropic keys are shared through a small file in the deals folder; whoever the folder is
 // shared with finds it when they connect Google, and with it the folder itself. Never in this public code.
 const TEAM_FILE = "Deal Breaker team settings.json";
-const TEAM_KEYS = ["anthropicKey", "mapsApiKey", "rentcastKey"];
-// the team's keys as kept in the team file (v96: the RentCast key too)
+const TEAM_KEYS = ["anthropicKey", "mapsApiKey"];
+// the team's keys as kept in the team file
 const teamKeysOf = (o) => Object.fromEntries(TEAM_KEYS.map((k) => [k, String((o && o[k]) || "").trim()]));
 const withBuiltIns = (s) => ({ ...s, clientId: (s && s.clientId) || KAPPA_CLIENT_ID });
 async function driveFindTeamFile(token) {
@@ -4666,6 +4657,37 @@ function App() {
     setTaskList("all");
     setDocFolderSel("all");
   }, [loadedId, view]);
+  // v98: public records from the county as soon as the deal has a full address (free, no key). One lookup per
+  // address, kept with the deal (mgmt.records); the size and year built fill in when the deal has none yet.
+  const [recStatus, setRecStatus] = useState({ busy: false, err: "", for: "" });
+  const recTried = useRef({});
+  const recAddr = useRef("");
+  recAddr.current = view === "deal" ? address.trim() : "";
+  const lookupRecords = async (a) => {
+    if (!a) return;
+    recTried.current[a.toLowerCase()] = true;
+    setRecStatus({ busy: true, err: "", for: a });
+    try {
+      const r = await fetchPublicRecords(a);
+      if (recAddr.current !== a) return; // another deal (or address) by now
+      setMgmt((mm) => ({ ...mm, records: r }));
+      if (!r.none) {
+        if (r.sqft) setSqft((v) => (num(v) ? v : r.sqft));
+        if (r.year) setYearBuilt((v) => (num(v) ? v : r.year));
+      }
+      setRecStatus({ busy: false, err: "", for: a });
+    } catch (e) {
+      if (recAddr.current === a) setRecStatus({ busy: false, err: e.message || "The county's records didn't answer.", for: a });
+    }
+  };
+  const recFor = mgmt.records && mgmt.records.for ? String(mgmt.records.for).toLowerCase() : "";
+  useEffect(() => {
+    const a = address.trim();
+    if (typeof window !== "undefined" && window.__recordsAuto === false) return;
+    if (view !== "deal" || !prReady(a) || recFor === a.toLowerCase() || recTried.current[a.toLowerCase()]) return;
+    const id = setTimeout(() => lookupRecords(a), 2500);
+    return () => clearTimeout(id);
+  }, [address, view, recFor]);
   const gradeCardRef = useRef(null);
   const [showStickyGrade, setShowStickyGrade] = useState(false);
   useEffect(() => {
@@ -5649,8 +5671,8 @@ function App() {
           <PropertyData
             address={address}
             mapsKey={settings.mapsApiKey}
-            rcKey={settings.rentcastKey || ""}
-            onSettings={() => setShowSettings(true)}
+            recStatus={recStatus.for === address.trim() ? recStatus : null}
+            onRecords={() => lookupRecords(address.trim())}
             sqft={sqft}
             setSqft={setSqft}
             yearBuilt={yearBuilt}

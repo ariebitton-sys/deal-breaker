@@ -24,7 +24,7 @@ function ProjHead({ icon, tone, title, sub, right }) {
 // ---------- Property data ----------
 // What's known about the property itself: where it is, its size and age, links, the lead it came from, and its
 // utility providers.
-function PropertyData({ address, mapsKey, rcKey, onSettings, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder }) {
+function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder }) {
   const [mapType, setMapType] = useState("roadmap");
   const [photoEdit, setPhotoEdit] = useState(null);
   const a = (address || "").trim();
@@ -140,17 +140,7 @@ function PropertyData({ address, mapsKey, rcKey, onSettings, sqft, setSqft, year
             <OffersMade mgmt={mgmt} upd={upd} addLog={(text) => addLog(text)} past={stage !== "analyzing"} />
           </div>
         </section>
-        <PublicRecords
-          address={address}
-          rec={mgmt.records || null}
-          setRec={(r) => setMgmt((mm) => ({ ...mm, records: r }))}
-          rcKey={rcKey}
-          sqft={sqft}
-          setSqft={setSqft}
-          yearBuilt={yearBuilt}
-          setYearBuilt={setYearBuilt}
-          onSettings={onSettings}
-        />
+        <PublicRecords address={address} rec={mgmt.records || null} status={recStatus} onRun={onRecords} sqft={sqft} yearBuilt={yearBuilt} />
         {stage !== "dead" && (
           <div className="pd-util">
             <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />

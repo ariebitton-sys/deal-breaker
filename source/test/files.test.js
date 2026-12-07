@@ -1,5 +1,5 @@
 // v96: a project's Documents (folders and file tiles), the Photo log (the Drive photos folder by day), the Profit
-// statement, the dashboards' Map, and Property data from public records (RentCast).
+// statement and the dashboards' Map.
 const { boot, makeDrive } = require("./harness");
 const assert = (c, msg) => {
   if (!c) throw new Error("ASSERT: " + msg);
@@ -73,38 +73,11 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   ];
   const photoLists = [];
   const blobReads = [];
-  const rc = [];
-  let rcReply = () => ({ ok: true, status: 200, json: async () => [RC] });
-  const RC = {
-    id: "3417-W-98th-St",
-    formattedAddress: W98,
-    county: "Cuyahoga",
-    propertyType: "Single Family",
-    bedrooms: 3,
-    bathrooms: 1.5,
-    squareFootage: 1312,
-    lotSize: 4800,
-    yearBuilt: 1948,
-    assessorID: "022-01-045",
-    zoning: "RES",
-    lastSaleDate: "2026-10-01T00:00:00.000Z",
-    lastSalePrice: 98000,
-    features: { floorCount: 2, garage: true, garageSpaces: 1, garageType: "Detached", heatingType: "Forced Air", roofType: "Asphalt" },
-    taxAssessments: { 2024: { year: 2024, value: 24850, land: 5250, improvements: 19600 }, 2025: { year: 2025, value: 27300, land: 5600, improvements: 21700 } },
-    propertyTaxes: { 2024: { year: 2024, total: 2104 }, 2025: { year: 2025, total: 2266 } },
-    history: { "2026-10-01": { event: "Sale", date: "2026-10-01T00:00:00.000Z", price: 98000 }, "2011-06-14": { event: "Sale", date: "2011-06-14T00:00:00.000Z", price: 41000 } },
-    owner: { names: ["Kappa Flips LLC"], type: "Organization", mailingAddress: { formattedAddress: "1 Main St, Cleveland, OH 44113" } },
-    ownerOccupied: false,
-  };
   const base = drive.handle;
   let t;
   drive.handle = async (url, opts = {}) => {
     const u = new URL(url);
     const json = (o, status = 200) => ({ ok: status < 400, status, json: async () => o, text: async () => JSON.stringify(o) });
-    if (u.hostname === "api.rentcast.io") {
-      rc.push({ address: u.searchParams.get("address"), key: opts.headers && opts.headers["X-Api-Key"] });
-      return rcReply();
-    }
     const q = u.searchParams.get("q") || "";
     if (u.pathname === "/drive/v3/files" && /mimeType contains 'image\/'/.test(q)) {
       photoLists.push(q);
@@ -266,43 +239,9 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await click(psRow("Purchase and closing").querySelector(".ps-exp"));
   assert(doc.querySelectorAll(".ps-entry").length === 2 && /Closing costs/.test(doc.querySelectorAll(".ps-entry")[1].textContent), "a category opens to its entries");
 
-  console.log("5. Property data from public records (RentCast)");
+  console.log("5. Property data links to the files");
   await openDeal("3417 W 98th");
   await click(nav(/^Property data$/));
-  const pr = () => doc.querySelector(".pd-rec");
-  assert(/RentCast API key is in Settings/.test(pr().textContent) && !rc.length, "no key yet: says where it goes, asks nothing");
-  await click(btn("Open Settings", pr()));
-  await settle(4);
-  await setVal(doc.querySelector('input[aria-label="RentCast API key"]'), "rc_live_1");
-  await click(btn("Save settings"));
-  await wait();
-  assert(JSON.parse(t.win.localStorage.getItem("kappa_settings")).rentcastKey === "rc_live_1", "key saved in Settings");
-  await click(btn(/Get the public records/, pr()));
-  await wait();
-  assert(rc.length === 1 && rc[0].key === "rc_live_1" && rc[0].address === W98, "one request, with the key and the full address");
-  const prRow = (l) => [...pr().querySelectorAll(".pr-row")].find((r) => r.querySelector("span").textContent === l);
-  assert(prRow("Beds / baths").querySelector("b").textContent === "3 / 1.5" && prRow("Lot").querySelector("b").textContent === "4,800 sq ft" && prRow("Garage").querySelector("b").textContent === "1 space, Detached", "the house");
-  assert(prRow("Owner").querySelector("b").textContent === "Kappa Flips LLC" && prRow("Parcel ID").querySelector("b").textContent === "022-01-045" && prRow("Lives there").querySelector("b").textContent === "No", "owner and parcel");
-  assert(money(prRow("2025 tax").querySelector("b").textContent) === 2266 && prRow("06/14/2011") && money(prRow("06/14/2011").querySelector("b").textContent) === 41000, "taxes, newest first, and the sale history");
-  assert(t.field("Square feet").value === "1312" && t.field("Year built").value === "1948", "empty size and year built filled from the record");
-  await click(btn("Save deal"));
-  await wait();
-  const sv = JSON.parse(drive.files[fa].content);
-  assert(sv.mgmt.records && sv.mgmt.records.sqft === 1312 && sv.mgmt.records.for === W98 && sv.sqft === 1312 && sv.yearBuilt === 1948, "the record kept with the deal");
-  rcReply = () => ({ ok: false, status: 401, json: async () => ({}) });
-  await click(btn(/Refresh/, pr()));
-  await wait();
-  assert(rc.length === 2 && /didn't accept the request: a wrong key, an API plan that isn't active/.test(pr().textContent) && /\(401\)/.test(pr().textContent) && prRow("Owner"), "a rejected key: a clear message, the kept record stays");
-  rcReply = () => ({ ok: false, status: 401, json: async () => ({ status: 401, error: "auth/api-key-invalid", message: "No active API subscription found for this key" }) });
-  await click(btn(/Refresh/, pr()));
-  await wait();
-  assert(/RentCast: "No active API subscription found for this key" \(401\)/.test(pr().textContent), "RentCast's own reason, word for word");
-  rcReply = () => {
-    throw new TypeError("Failed to fetch");
-  };
-  await click(btn(/Refresh/, pr()));
-  await wait();
-  assert(/couldn't reach RentCast/.test(pr().textContent), "no answer (a blocked request): says so");
   await click(btn(/Comps \(1\)/, doc.querySelector(".pd-links")));
   await wait(4);
   assert(/Documents/.test(doc.querySelector(".sidebar .on").textContent) && /^Comps/.test(doc.querySelector(".pt-li.on").textContent), "Comps on Property data opens the Comps folder");
