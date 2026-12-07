@@ -113,7 +113,7 @@ const dealB = base({ closing: { date: monday, price: 150000 }, rehab: { startDat
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
   await sleep(80);
   await settle(14);
-  await click(side());
+  await t.dash(/^Tasks/);
   await sleep(40);
   await settle(8);
   const demoB = rowIn("34 Other Ave", "Demo & cleanout");
@@ -143,7 +143,7 @@ const dealB = base({ closing: { date: monday, price: 150000 }, rehab: { startDat
   assert(/On/.test(G().querySelector(".gt-board").textContent) && /2 tasks there now/.test(G().querySelector(".gt-board").textContent), "the Tasks board switch: On, 2 tasks there now");
   await click(G().querySelector(".gt-board input"));
   assert(/Off/.test(G().querySelector(".gt-board").textContent), "switched off");
-  await click(side());
+  await t.dash(/^Tasks/);
   await sleep(20);
   await settle(6);
   assert(!rowIn("12 Board St", "Rough-ins") && rowIn("34 Other Ave", "Rough-ins"), "its schedule tasks leave the board; the other deal's stay");
@@ -171,9 +171,9 @@ const dealB = base({ closing: { date: monday, price: 150000 }, rehab: { startDat
   await settle(4);
   await click(nav(/^Forecast/));
   assert(dateIn().value === addDays(addWork(monday, 52), 45), "Paint & floors 5 → 10 days: the forecast's sale date moves 5 work days later");
-  await click(nav(/^Project overview/));
+  await click(nav(/^Expenses/));
   const kpi = [...doc.querySelectorAll(".kpi-tile")].find((x) => /Projected profit at sale/.test(x.textContent));
-  assert(kpi && kpi.getAttribute("title").includes(`sale on ${mmdd(addDays(addWork(monday, 52), 45))}`), "the overview's projected profit is at that sale date");
+  assert(kpi && kpi.getAttribute("title").includes(`sale on ${mmdd(addDays(addWork(monday, 52), 45))}`), "the projected profit (Expenses numbers, v95; was the overview) is at that sale date");
   await click(nav(/^Forecast/));
   await setVal(dateIn(), "2027-06-30");
   assert(!card().querySelector(".fc-sched.on") && card().querySelector(".fc-sched-use") && dateIn().value === "2027-06-30", "a date typed in: it stops following the schedule; From the schedule is offered");

@@ -1,0 +1,434 @@
+// ============================================================================
+// v95 — the project, reorganized: the deal's own screens that came out of "Stages and milestones" and the busy
+// Overview — Property data, the project's Tasks (FlipperForce-style task lists), and the money panels that moved to
+// Expenses (the position strip and the financing card).
+// ============================================================================
+// stages that have tasks: from the contract on (a sold deal keeps its stop-the-service tasks for a while)
+const PT_STAGES = ["contract", "rehab", "market", "sold"];
+// a project screen's heading: light, under the project's dark header (the dashboards keep their dark band)
+function ProjHead({ icon, tone, title, sub, right }) {
+  return (
+    <div className="fc-head proj-head">
+      <span className={"dp-ico fc-head-ico t-" + (tone || "blue")}>
+        <Icon name={icon} size={20} stroke={2} />
+      </span>
+      <div className="fc-head-t">
+        <h2>{title}</h2>
+        {sub && <p>{sub}</p>}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+// ---------- Property data ----------
+// What's known about the property itself: where it is, its size and age, links, the lead it came from, and its
+// utility providers.
+function PropertyData({ address, mapsKey, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo }) {
+  const [mapType, setMapType] = useState("roadmap");
+  const [photoEdit, setPhotoEdit] = useState(null);
+  const a = (address || "").trim();
+  const q = encodeURIComponent(a);
+  const [street, city] = splitAddress(a);
+  const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
+  const comps = (mgmt.docs || []).filter((d) => d.kind === "Comps").length;
+  const savePhotos = () => {
+    const t = (photoEdit || "").trim();
+    setPhotosUrl(t ? (/^https?:\/\//i.test(t) ? t : "https://" + t) : "");
+    setPhotoEdit(null);
+  };
+  const links = [
+    a && ["Zillow", `https://www.zillow.com/homes/${q}_rb/`, "link"],
+    a && ["Google Maps", `https://www.google.com/maps/search/?api=1&query=${q}`, "map"],
+    photosUrl && ["Photos folder", photosUrl, "camera"],
+  ].filter(Boolean);
+  return (
+    <div className="pd">
+      <ProjHead icon="building" tone="blue" title="Property data" sub="The property itself: where it is, its size and age, the lead it came from and its utility providers." />
+      <div className="pd-grid">
+        <section className="dcard pd-map">
+          <div className="pd-map-box">
+            {mapsKey && a ? (
+              <iframe title="Property location" loading="lazy" src={`https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(mapsKey)}&q=${q}&maptype=${mapType}`} />
+            ) : (
+              <a href={a ? `https://www.google.com/maps/search/?api=1&query=${q}` : undefined} target="_blank" rel="noopener noreferrer" className="ov-map-ph">
+                <Icon name="map" size={22} />
+                <span>{a ? "Open in Google Maps" : "Add an address"}</span>
+              </a>
+            )}
+          </div>
+          {mapsKey && a && (
+            <div className="seg pd-maptype" role="group" aria-label="Map type">
+              {[
+                ["roadmap", "Map"],
+                ["satellite", "Satellite"],
+              ].map(([k, l]) => (
+                <button key={k} className={mapType === k ? "on" : ""} onClick={() => setMapType(k)} aria-pressed={mapType === k}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+        <section className="dcard pd-facts">
+          <div className="dcard-h">
+            <span className="dp-ico t-blue">
+              <Icon name="building" size={18} stroke={2} />
+            </span>
+            Property
+          </div>
+          <div className="dcard-b">
+            <div className="pd-addr">
+              <b>{street || "No address yet"}</b>
+              {city && <span>{city}</span>}
+            </div>
+            <div className="field-grid-2" style={grid2}>
+              <Field label="Square feet" value={num(sqft)} onChange={setSqft} step={50} />
+              <Field label="Year built" value={num(yearBuilt)} onChange={setYearBuilt} step={1} />
+            </div>
+            <div className="pd-links">
+              {links.map(([l, href, icn]) => (
+                <a key={l} href={href} target="_blank" rel="noopener noreferrer">
+                  <Icon name={icn} size={13} /> {l}
+                </a>
+              ))}
+              {comps > 0 && (
+                <button className="ov-link-btn" onClick={() => onGo("expenses", "sec-docs")}>
+                  <Icon name="file" size={13} /> Comps ({comps})
+                </button>
+              )}
+              {photoEdit === null && (
+                <button className="ov-link-btn quiet" onClick={() => setPhotoEdit(photosUrl || "")}>
+                  {photosUrl ? (
+                    "Change the photos link"
+                  ) : (
+                    <>
+                      <Icon name="camera" size={13} /> Add a photos link
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+            {photoEdit !== null && (
+              <div className="ov-photo-edit">
+                <input
+                  autoFocus
+                  value={photoEdit}
+                  onChange={(e) => setPhotoEdit(e.target.value)}
+                  onKeyDown={(e) => (e.key === "Enter" ? savePhotos() : e.key === "Escape" ? setPhotoEdit(null) : null)}
+                  placeholder="Google Photos, Drive or Dropbox album link"
+                  aria-label="Photos link"
+                />
+                <button onClick={savePhotos} style={btnPrimary()}>
+                  Save
+                </button>
+                <button onClick={() => setPhotoEdit(null)} style={btnGhost()}>
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+        <section className="dcard pd-lead">
+          <div className="dcard-h">
+            <span className="dp-ico t-violet">
+              <Icon name="funnel" size={18} stroke={2} />
+            </span>
+            Lead
+          </div>
+          <div className="dcard-b">
+            <OffersMade mgmt={mgmt} upd={upd} addLog={(text) => addLog(text)} past={stage !== "analyzing"} />
+          </div>
+        </section>
+        {stage !== "dead" && (
+          <div className="pd-util">
+            <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- the project's Tasks ----------
+// Task lists on the left (each stage's checklist, the rehab schedule, project manager payments, lien waivers),
+// and on the right either every open task by when it's due, or one list in full.
+const PT_LISTS = [
+  ["contract", "Under contract"],
+  ["rehab", "Rehab"],
+  ["market", "On market"],
+];
+const whoLabel = (w, names) => (!w ? "" : /@/.test(w) ? whoName(w, names) : w);
+function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, onAdd, onRemove, onWho, onGo, list, setList }) {
+  const today = todayISO();
+  const sel = list || "all";
+  const [draft, setDraft] = useState({ label: "", due: "", who: "" });
+  const curCk = stage === "sold" ? "market" : CHECKLIST_OF[stage];
+  const reachedIdx = Math.max(0, stageIdx(stage));
+  const ckItems = (ck) => (mgmt.checklists && mgmt.checklists[ck]) || [];
+  const openN = (k) => open.filter((t) => t.ck === k).length;
+  const hasSched = GT_STAGES.includes(stage) && (mgmt.rehab.milestones || []).length > 0;
+  const lists = [
+    ...PT_LISTS.map(([k, l]) => {
+      const items = ckItems(k);
+      return { k, l, n: items.filter((i) => !i.done).length, total: items.length, later: stageIdx(k) > reachedIdx };
+    }),
+    hasSched && { k: "sched", l: "Rehab schedule", n: (mgmt.rehab.milestones || []).filter((x) => x.status !== "done").length, total: mgmt.rehab.milestones.length },
+    openN("pm") > 0 && { k: "pm", l: "Project manager", n: openN("pm"), total: openN("pm") },
+    openN("liens") > 0 && { k: "liens", l: "Lien waivers", n: openN("liens"), total: openN("liens") },
+  ].filter(Boolean);
+  const teamOpts = (team || []).map((e) => [e, whoName(e, names)]);
+  const whoSel = (value, onChange, label) => (
+    <select className="pt-who" value={value || ""} onChange={(e) => onChange(e.target.value)} aria-label={`Assigned to: ${label}`}>
+      <option value="">Nobody</option>
+      {teamOpts.map(([e, n]) => (
+        <option key={e} value={e}>
+          {n}
+        </option>
+      ))}
+      {value && !teamOpts.some(([e]) => e === value) && <option value={value}>{whoLabel(value, names)}</option>}
+    </select>
+  );
+  // ---- every open task, by when it's due ----
+  const sorted = open.slice().sort(sortTasks);
+  const groups = [
+    ["overdue", "Overdue", sorted.filter((t) => t.due && t.due < today)],
+    ["today", "Due today", sorted.filter((t) => t.due === today)],
+    ["upcoming", "Upcoming", sorted.filter((t) => t.due && t.due > today)],
+    ["none", "No due date", sorted.filter((t) => !t.due)],
+  ];
+  const editable = (t) => !t.pm && t.ck !== "liens" && t.ck !== "sched";
+  const openRow = (t) => (
+    <div key={t.ck + ":" + t.id} className="pt-row" data-task={t.ck + ":" + t.id}>
+      {t.pm || t.ck === "liens" ? (
+        <button className="tk-pm" onClick={() => onGo(t.pm ? "expenses" : "liens")} aria-label={`Open: ${t.label}`} title={t.pm ? "Open the project manager payments" : "Open Lien waivers"}>
+          <Icon name="chevron" size={13} />
+        </button>
+      ) : (
+        <input type="checkbox" checked={false} onChange={() => onToggle(t, true)} aria-label={`Done: ${t.label}`} />
+      )}
+      <div className="pt-main">
+        <span className="pt-l">{t.label}</span>
+        <span className="pt-meta">
+          <button className="pt-list link-btn" onClick={() => setList(t.pm ? "pm" : t.ck)}>
+            {t.pm ? "Project manager" : TASK_CK_LABEL[t.ck] || ""}
+            {t.ut ? " · Utilities" : ""}
+          </button>
+          {t.due && <span className={"tk-due " + taskDueState(t, today)}>{taskDueLabel(t, today)}</span>}
+        </span>
+      </div>
+      {editable(t) ? (
+        <input type="date" className="tk-date" value={t.dueSet ? t.due : ""} onChange={(e) => onDue(t.ck, t.id, e.target.value)} aria-label={`Due date: ${t.label}`} />
+      ) : (
+        <span className="pt-who-ro">{t.due ? fmtDate(t.due) : ""}</span>
+      )}
+      {editable(t) ? whoSel(t.who, (v) => onWho(t.ck, t.id, v), t.label) : <span className="pt-who-ro">{whoLabel(t.who, names)}</span>}
+      <span />
+    </div>
+  );
+  // ---- one checklist in full ----
+  const ckView = (ck) => {
+    const items = ckItems(ck);
+    const later = stageIdx(ck) > reachedIdx;
+    const add = () => {
+      if (!draft.label.trim()) return;
+      onAdd(ck, draft.label.trim(), draft.due, draft.who);
+      setDraft({ label: "", due: "", who: draft.who });
+    };
+    return (
+      <React.Fragment>
+        {later && <div className="pt-note">These tasks reach the task board when the deal is {stageMeta(ck).label.toLowerCase()}.</div>}
+        {items.length === 0 && <div className="pt-empty">No tasks on this list.</div>}
+        {items.map((i) => {
+          const g = !i.done && !later ? taskGate(i, ck, mgmt, stage, today) : null;
+          const due = i.due || "";
+          return (
+            <div key={i.id} className={"pt-row" + (i.done ? " done" : "")} data-task={ck + ":" + i.id}>
+              <input type="checkbox" checked={!!i.done} onChange={() => onToggle({ ck, id: i.id, label: i.label }, !i.done)} aria-label={`${i.done ? "Not done" : "Done"}: ${i.label}`} />
+              <div className="pt-main">
+                <span className="pt-l">
+                  {i.label}
+                  {i.url && (
+                    <a href={i.url} target="_blank" rel="noopener noreferrer" className="ck-link">
+                      Open <Icon name="link" size={12} />
+                    </a>
+                  )}
+                </span>
+                <span className="pt-meta">
+                  {i.done ? `Done ${i.doneAt ? fmtDateShort(isoOf(new Date(i.doneAt))) : ""}${i.by ? `, ${whoName(i.by, names)}` : ""}` : g && !g.ok ? `On the task board ${g.why}` : i.note || (i.ut ? "Utilities" : "")}
+                  {!i.done && due && <span className={"tk-due " + taskDueState({ due }, today)}>{taskDueLabel({ due, dueSet: true }, today)}</span>}
+                </span>
+              </div>
+              {i.done ? <span /> : <input type="date" className="tk-date" value={due} onChange={(e) => onDue(ck, i.id, e.target.value)} aria-label={`Due date: ${i.label}`} />}
+              {i.done ? <span className="pt-who-ro">{whoLabel(i.who, names)}</span> : whoSel(i.who, (v) => onWho(ck, i.id, v), i.label)}
+              <button className="pt-x" onClick={() => onRemove(ck, i.id)} aria-label={`Remove: ${i.label}`} title="Remove">
+                <Icon name="x" size={13} />
+              </button>
+            </div>
+          );
+        })}
+        <div className="pt-add">
+          <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="Add a task" aria-label="New task" />
+          <input type="date" value={draft.due} onChange={(e) => setDraft({ ...draft, due: e.target.value })} aria-label="Due date of the new task" />
+          {whoSel(draft.who, (v) => setDraft({ ...draft, who: v }), "the new task")}
+          <button style={btnPrimary()} onClick={add} disabled={!draft.label.trim()}>
+            <Icon name="plus" size={14} /> Add
+          </button>
+        </div>
+      </React.Fragment>
+    );
+  };
+  // ---- the rehab schedule's stages ----
+  const schedView = () => {
+    const S = schedOf(mgmt, today);
+    return (
+      <React.Fragment>
+        <div className="pt-note">
+          The rehab's stages, from the Schedule. Ticking one here marks it done there too.{" "}
+          <button className="link-btn" onClick={() => onGo("schedule")}>
+            Open the Schedule
+          </button>
+        </div>
+        {S.tasks.map((k) => (
+          <div key={k.id} className={"pt-row" + (k.done ? " done" : "")}>
+            <input type="checkbox" checked={!!k.done} onChange={() => onToggle({ ck: "sched", id: "sch-" + k.id, ms: k.id, label: k.label }, !k.done)} aria-label={`${k.done ? "Not done" : "Done"}: ${k.label}`} />
+            <div className="pt-main">
+              <span className="pt-l">{k.label}</span>
+              <span className="pt-meta">
+                {k.x.pk && pkList(mgmt).length > 1 && pkById(mgmt, k.x.pk) ? <span className={"ms-pk s-" + pkStatus(pkById(mgmt, k.x.pk))}>{pkById(mgmt, k.x.pk).name}</span> : null}
+                {k.start ? (k.start === k.end ? fmtDate(k.start) : `${fmtDateShort(k.start)} – ${fmtDateShort(k.end)}`) : ""}
+                {!k.done && k.end && <span className={"tk-due " + taskDueState({ due: k.end }, today)}>{taskDueLabel({ due: k.end, dueSet: true }, today)}</span>}
+              </span>
+            </div>
+            <span className="pt-who-ro">{k.end ? fmtDate(k.end) : ""}</span>
+            <span className="pt-who-ro">{k.x.who || ""}</span>
+            <span />
+          </div>
+        ))}
+      </React.Fragment>
+    );
+  };
+  const linkView = (k) => (
+    <React.Fragment>
+      <div className="pt-note">
+        {k === "pm" ? "Done on the Expenses page, in Project manager payments." : "Done on the Lien waivers screen."}{" "}
+        <button className="link-btn" onClick={() => onGo(k === "pm" ? "expenses" : "liens")}>
+          {k === "pm" ? "Open Expenses" : "Open Lien waivers"}
+        </button>
+      </div>
+      {sorted.filter((t) => (k === "pm" ? t.pm : t.ck === "liens")).map(openRow)}
+    </React.Fragment>
+  );
+  const cur = lists.find((x) => x.k === sel);
+  const doneShown = (done || []).slice().sort((a, b) => (a.doneAt < b.doneAt ? 1 : -1));
+  return (
+    <div className="pt">
+      <ProjHead icon="list" tone="blue" title="Tasks" sub="This project's task lists: each stage's checklist, the rehab schedule and the payments that wait for you." />
+      <div className="pt-layout">
+        <nav className="dcard pt-lists" aria-label="Task lists">
+          <button className={"pt-li" + (sel === "all" ? " on" : "")} onClick={() => setList("all")} aria-pressed={sel === "all"}>
+            <Icon name="grid" size={15} />
+            <span>All open tasks</span>
+            <em>{open.length}</em>
+          </button>
+          <div className="pt-lists-h">Task lists</div>
+          {lists.map((x) => (
+            <button key={x.k} className={"pt-li" + (sel === x.k ? " on" : "") + (x.later ? " later" : "")} onClick={() => setList(x.k)} aria-pressed={sel === x.k}>
+              <Icon name={x.total > 0 && x.n === 0 ? "check" : "list"} size={15} />
+              <span>{x.l}</span>
+              {x.total > 0 && x.n === 0 ? <em className="all-done">Done</em> : <em>{x.n}</em>}
+            </button>
+          ))}
+        </nav>
+        <section className="dcard pt-panel">
+          <div className="dcard-h">
+            {sel === "all" ? "All open tasks" : cur ? cur.l : "Tasks"}
+            {sel === "all" && <span className="dcard-r">{open.length === 1 ? "1 open" : `${open.length} open`}</span>}
+          </div>
+          <div className="pt-head" aria-hidden="true">
+            <span />
+            <span>Task</span>
+            <span>Due date</span>
+            <span>Assigned to</span>
+            <span />
+          </div>
+          {sel === "all" ? (
+            <React.Fragment>
+              {open.length === 0 && <div className="pt-empty">No open tasks. {curCk ? "Add one to a list on the left." : ""}</div>}
+              {groups.map(([k, l, rows]) =>
+                rows.length ? (
+                  <div key={k} className={"pt-grp " + k}>
+                    <div className="pt-grp-h">
+                      {l} <em>{rows.length}</em>
+                    </div>
+                    {rows.map(openRow)}
+                  </div>
+                ) : null,
+              )}
+              {doneShown.length > 0 && (
+                <details className="tk-done">
+                  <summary>Done in the last two weeks ({doneShown.length})</summary>
+                  {doneShown.map((t) => (
+                    <div key={t.ck + ":" + t.id} className="tk-row done">
+                      <input type="checkbox" checked onChange={() => onToggle(t, false)} aria-label={`Not done: ${t.label}`} />
+                      <div className="tk-main">
+                        <span className="tk-l">{t.label}</span>
+                        <span className="tk-meta">
+                          {TASK_CK_LABEL[t.ck] || ""} · {agoLabel(t.doneAt)}
+                          {t.by ? `, ${whoName(t.by, names)}` : ""}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </details>
+              )}
+            </React.Fragment>
+          ) : sel === "sched" ? (
+            schedView()
+          ) : sel === "pm" || sel === "liens" ? (
+            linkView(sel)
+          ) : (
+            ckView(sel)
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+// ---------- the money panels, now on Expenses ----------
+function MoneyStrip({ actuals, mgmt, uw, m, stage, uwBaseline, grade, position, actualSale }) {
+  const today = todayISO();
+  const P = positionToday({ actuals, mgmt, uw: uw || {}, m, stage, today });
+  return <KpiStrip P={P} uw={uw || {}} m={m} uwBaseline={uwBaseline} grade={grade} actuals={actuals} position={position} mgmt={mgmt} actualSale={actualSale} stage={stage} today={today} />;
+}
+function FinancingPanel({ mgmt, setMgmt, uw, m, stage, actuals, addLog }) {
+  const today = todayISO();
+  const [open, setOpen] = useState(false);
+  const fin = mgmt.financing || {};
+  const finL = finLenderOf(fin, uw || {}, m, mgmt);
+  const finInv = finInvestorsOf(fin, uw || {}, m, mgmt);
+  const soldOn = stage === "sold" ? (mgmt.sale && mgmt.sale.date) || "" : null;
+  const spend = finSpend(actuals);
+  const asOf = soldOn && soldOn < today ? soldOn : today;
+  const pos = finPosition(finL, finInv, mgmt.draws, asOf, spend);
+  return (
+    <React.Fragment>
+      <FinancingCard L={finL} investors={finInv} pos={pos} soldOn={soldOn} asOf={asOf} onOpen={() => setOpen(true)} />
+      {open && (
+        <FinancingWindow
+          L={finL}
+          investors={finInv}
+          draws={mgmt.draws}
+          spend={spend}
+          today={asOf}
+          payoffDate={finPayoffDefault(fin, mgmt, uw || {}, today)}
+          setFinancing={(fn) => setMgmt((mm) => ({ ...mm, financing: fn(mm.financing || {}) }))}
+          setDraws={(fn) => setMgmt((mm) => ({ ...mm, draws: fn(mm.draws || []) }))}
+          addLog={addLog || (() => {})}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </React.Fragment>
+  );
+}

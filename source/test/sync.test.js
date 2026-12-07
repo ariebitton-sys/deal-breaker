@@ -201,7 +201,7 @@ const OFER = "partner@kappainv.com";
   assert(file().holdMonths === 7 && file().mgmt.log[0].id === "o2" && !drive.calls.slice(n0).some((c) => /PATCH/i.test(String(c.method || ""))), "nothing written back");
 
   console.log("7. Team contacts are logged too");
-  await click(nav(/^Contacts/));
+  await t.dash(/^Contacts/);
   await wait(80);
   await click(btn(/Add contact/));
   await setVal(d.querySelector('.ct-new [aria-label="Name"]'), "Nina Reyes");

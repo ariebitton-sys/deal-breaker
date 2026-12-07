@@ -180,7 +180,7 @@ const STMT = {
   await click(btn(/Table$/));
   await click(nav(/^Properties\d/));
   assert(cards().includes("1234 Elm St") && !cards().includes("55 Oak Ave") && text().includes("Buy / ARV"), "Properties dashboard shows the analyzing deal");
-  await click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
 
   console.log("3. Open the analyzing deal from its card");
   await click(row("1234 Elm St"));
@@ -188,8 +188,10 @@ const STMT = {
   await settle(10);
   assert(addr().value === v25Deal.address, "deal opened in workspace");
   assert(btn("Mark under contract"), "header shows the next stage action");
-  assert(doc.querySelector(".ov-console") && text().includes("Deal analysis") && text().includes("Project management") && text().includes("Accounting"), "deal opens on the Project overview with its three console cards");
-  assert(["Project overview", "Flip analysis", "Stages and milestones", "Expenses & Documents"].every((x) => doc.querySelector(".topbar .ptabs").textContent.includes(x)) && !/Flip analysis/.test(doc.querySelector(".sidebar").textContent), "project tools are tabs in the header; the rail keeps the portfolio views");
+  assert(doc.querySelector(".ovs") && doc.querySelectorAll(".ov-now .pf-tile").length === 4 && text().includes("Next up") && text().includes("Key dates"), "deal opens on the Overview: the stage bar, four numbers for the stage, Next up and Key dates (v95)");
+  const pnav = doc.querySelector(".sidebar .sb-pnav");
+  assert(pnav && ["Overview", "Activity log", "Property data", "Flip analysis", "Expenses & Documents"].every((x) => pnav.textContent.includes(x)) && ["Deal analysis", "Accounting"].every((x) => pnav.textContent.includes(x)) && !/Stages and milestones/.test(text()), "v95: inside a deal the rail is its grouped menu; no Stages and milestones tab");
+  assert(!/Tasks/.test(pnav.textContent) && !/Forecast/.test(pnav.textContent), "tools that don't apply while analyzing aren't on the menu (Tasks, Forecast)");
   assert(doc.querySelector(".crumbs").textContent.includes("Properties"), "breadcrumb: Properties / address");
   await click(nav(/^Flip analysis$/));
   // net profit: v25 = 28,334.83 ; v26 includes lender fees ($2,000) in investor gap → +$180 investor return
@@ -211,7 +213,7 @@ const STMT = {
   await setVal(field("Earnest money (EMD)", md), 2000);
   await click(btn("Move to under contract", md));
   await settle(10);
-  assert(text().includes("Current") && text().includes("Inspection period"), "management tab shows Under Contract section + KPIs");
+  assert(doc.querySelector(".stp") && /Under contract/.test(doc.querySelector(".stp h3").textContent) && field("Inspection period ends", doc.querySelector(".stp")) && text().includes("Inspection period"), "v95: the new stage's details open over the Overview (its KPIs behind)");
   assert(headStage() === "Under contract", "header stage pill shows Under contract");
   assert(text().includes("Under contract, closing"), "header context line shows closing");
   assert(text().includes("$98,000"), "contract price shown");
@@ -239,7 +241,7 @@ const STMT = {
   partner.mgmt.log = [{ id: "pl1", ts: new Date().toISOString(), by: "partner@kappainv.com", text: "Walked the property with the inspector" }, ...partner.mgmt.log];
   drive.files[f1].content = JSON.stringify(partner);
   drive.touch(f1, "Partner");
-  await click(nav(/^Stages and milestones$/));
+  await click(nav(/^Activity log$/));
   const ta = doc.querySelector('textarea[placeholder^="Site visit"]');
   await setVal(ta, "Called title company — closing confirmed");
   await click(btn("Add update"));
@@ -265,7 +267,7 @@ const STMT = {
   assert(JSON.parse(drive.files[f2].content).actuals.length === 2, "existing deal untouched");
 
   console.log("8. Reopen Elm St, close it → Rehab");
-  await click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
   await settle(10);
   // discard the throwaway new deal
   await click(row("1234 Elm St"));
@@ -275,7 +277,7 @@ const STMT = {
   await sleep(40);
   await settle(10);
   assert(addr().value === v25Deal.address, "Elm St reopened");
-  assert(headStage() === "Under contract" && doc.querySelector(".trk-st.cur").textContent.startsWith("Under contract"), "stage persisted as Under contract (header + overview track)");
+  assert(headStage() === "Under contract" && doc.querySelector(".ovs-st.cur").textContent.includes("Under contract"), "stage persisted as Under contract (header + overview track)");
   await click(btn("Mark purchase closed"));
   md = modal();
   await setVal(field("Actual closing date", md), "2026-11-20");
@@ -288,7 +290,7 @@ const STMT = {
   assert(md && /Import a closing statement/.test(md.textContent) && /Use the final statement after closing/.test(md.textContent), "after closing, the statement reader opens");
   await click(btn("Cancel", md));
   await settle(4);
-  assert(text().includes("Milestones") && /The rehab hasn't started/.test(text()) && !text().includes("Rehab day"), "rehab section: waiting for the start, no rehab day yet");
+  assert(text().includes("Rehab stages") && /The rehab hasn't started/.test(text()) && !text().includes("Rehab day"), "rehab section: waiting for the start, no rehab day yet");
   const wait = doc.querySelector(".rehab-wait");
   await setVal(wait.querySelector('[aria-label="Rehab start date"]'), "2026-11-24");
   await click(btn("Mark rehab started", wait));
@@ -361,9 +363,9 @@ const STMT = {
   assert(wireSel.value === "txn:escrow", "reopened review remembers the last applied mapping");
   await click(btn("Close", md));
 
-  console.log("9c. SOW → milestones (from Flip Management → Rehab)");
-  await click(nav(/^Stages and milestones$/));
-  await click(btn("Read SOW"));
+  console.log("9c. SOW → milestones (from the Rehab stage's details)");
+  const rp = await t.stagePanel("Rehab");
+  await click(btn("Read SOW", rp));
   md = modal();
   const sin = md.querySelector('input[type="file"]');
   Object.defineProperty(sin, "files", { value: [new t.win.File(["%PDF sow"], "DK bid.pdf", { type: "application/pdf" })], configurable: true });
@@ -380,8 +382,9 @@ const STMT = {
   await click(btn(/^Apply$/, md));
   await settle(6);
   assert(text().includes("SOW budget $41,800"), "milestones carry SOW budgets");
+  await click(nav(/^Activity log$/));
   assert(/Read the scope of work from DK Renovations: Rehab proposed \$41,800 \(5 stages\)/.test(text()), "logged");
-  await click(nav(/^Project overview$/));
+  await click(nav(/^Overview$/));
   assert(text().includes("DK Renovations"), "contractor added to contacts (on the project overview)");
   await click(nav(/^Expenses/));
   assert(/Scope of work/.test(docsSection().textContent), "SOW analysis listed under Documents");
@@ -445,10 +448,11 @@ const STMT = {
   assert(md.textContent.includes("Commission to Howard Hanna") && t.anthropicCalls.length === salesBefore, "unapplied analysis reopens for free");
   await click(btn("Close", md));
 
-  console.log("10. Rehab work: milestone + list on market + price change + buyer");
-  await click(nav(/^Stages and milestones$/));
-  await click(btn(/^To do/));
-  await click(btn(/^In progress/));
+  console.log("10. Rehab work: a rehab stage done (Tasks → Rehab schedule) + list on market + price change + buyer");
+  await click(nav(/^Tasks/));
+  await click(btn(/Rehab schedule/, doc.querySelector(".pt-lists")));
+  await click(doc.querySelector('.pt-panel input[aria-label="Done: Demo & cleanout"]'));
+  await click(nav(/^Activity log$/));
   assert(text().includes("Milestone done: Demo & cleanout"), "milestone completion logged");
   await click(btn("List on market"));
   md = modal();
@@ -459,12 +463,14 @@ const STMT = {
   const priceRow = doc.querySelector(".price-add");
   await setVal(priceRow.querySelector('input[type="number"]'), 199000);
   await click(btn("Change price", priceRow));
-  assert(/List price reduced: \$205,000 → \$199,000/.test(text()), "price reduction logged");
+  assert(JSON.stringify(doc.querySelector(".stp").textContent).includes("$199,000"), "the price change shows in the stage's details");
   const offerRow = doc.querySelector(".offer-in-add");
   await setVal(offerRow.querySelector('input[type="number"]'), 196000);
   await click(btn("+ Offer", offerRow));
   await click(btn(/^Accept$/));
   assert(text().includes("Sale pending"), "accepted offer → sale pending");
+  await click(nav(/^Activity log$/));
+  assert(/List price reduced: \$205,000 → \$199,000/.test(text()), "price reduction logged");
 
   console.log("11. Sold → results vs original underwriting");
   await click(btn("Mark as sold"));
@@ -486,7 +492,7 @@ const STMT = {
   await click(btn("Save deal"));
   await sleep(60);
   await settle(8);
-  await click(nav(/^Sold Properties\d/));
+  await t.dash(/^Sold Properties\d/);
   await sleep(40);
   await settle(10);
   assert(doc.querySelector(".pf-title").textContent === "Sold Properties", "Sold Properties dashboard");

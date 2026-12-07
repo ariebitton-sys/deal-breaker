@@ -3769,6 +3769,9 @@ function App() {
   const [indexBusy, setIndexBusy] = useState(null); // { done, total } while reading
   const [costQuery, setCostQuery] = useState("");
   const [ledgerFocus, setLedgerFocus] = useState(null); // { id, n }: open this expense on Expenses & Documents
+  // v95: a stage's details over the Overview ({ key }), and the list open on the project's Tasks
+  const [stagePanel, setStagePanel] = useState(null);
+  const [taskList, setTaskList] = useState("all");
   // v83: the contact whose screen is open under Contacts (ctKeyOf), part of the browser history
   const [ctSel, setCtSel] = useState(null);
   const ledgerIndexPut = (f, d, mt) => setLedgerIndex((ix) => ({ ...ix, [f.id]: ledgerIndexEntry(d, mt || f.modifiedTime, f.name) }));
@@ -3906,16 +3909,27 @@ function App() {
   };
   const logLine = (text) => ({ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, auto: true });
   const setChecklistItem = (ck, id, patch) => (mg) => ({ ...mg, checklists: { ...mg.checklists, [ck]: (mg.checklists[ck] || []).map((i) => (i.id === id ? { ...i, ...patch } : i)) } });
-  const toggleTaskAnywhere = (t, done) =>
-    patchDealFile(t.fid, (mg) => {
-      // a rehab schedule task is the milestone itself
-      if (t.ck === "sched") {
-        const ms = (mg.rehab.milestones || []).map((x) => (x.id === t.ms ? { ...x, status: done ? "done" : "todo", doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" } : x));
-        return { ...mg, rehab: { ...mg.rehab, milestones: ms }, log: [logLine(done ? `Milestone done: ${t.label}` : `Milestone reopened: ${t.label}`), ...mg.log] };
-      }
-      const next = setChecklistItem(t.ck, t.id, { done, doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" })(mg);
-      return { ...next, log: [logLine(done ? `Task done: ${t.label}` : `Task reopened: ${t.label}`), ...next.log] };
-    });
+  const toggleTaskFn = (t, done) => (mg) => {
+    // a rehab schedule task is the milestone itself
+    if (t.ck === "sched") {
+      const ms = (mg.rehab.milestones || []).map((x) => (x.id === t.ms ? { ...x, status: done ? "done" : "todo", doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" } : x));
+      return { ...mg, rehab: { ...mg.rehab, milestones: ms }, log: [logLine(done ? `Milestone done: ${t.label}` : `Milestone reopened: ${t.label}`), ...mg.log] };
+    }
+    const next = setChecklistItem(t.ck, t.id, { done, doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" })(mg);
+    return { ...next, log: [logLine(done ? `Task done: ${t.label}` : `Task reopened: ${t.label}`), ...next.log] };
+  };
+  const toggleTaskAnywhere = (t, done) => patchDealFile(t.fid, toggleTaskFn(t, done));
+  // v95: the open deal's own task lists (its Tasks screen and the Overview's Next up)
+  const toggleTaskLive = (t, done) => setMgmt(toggleTaskFn(t, done));
+  const setTaskDueLive = (ck, id, due) => setMgmt(setChecklistItem(ck, id, { due: due || undefined }));
+  const setTaskWhoLive = (ck, id, who) => setMgmt(setChecklistItem(ck, id, { who: who || undefined }));
+  const addTaskLive = (ck, label, due, who) =>
+    setMgmt((mg) => ({
+      ...mg,
+      checklists: { ...mg.checklists, [ck]: [...(mg.checklists[ck] || []), { id: uid(), label, done: false, custom: true, addedAt: new Date().toISOString(), ...(due ? { due } : {}), ...(who ? { who } : {}) }] },
+      log: [logLine(`Task added: ${label}`), ...mg.log],
+    }));
+  const removeTaskLive = (ck, id) => setMgmt((mg) => ({ ...mg, checklists: { ...mg.checklists, [ck]: (mg.checklists[ck] || []).filter((i) => i.id !== id) } }));
   const setTaskDueAnywhere = (t, due) => patchDealFile(t.fid, setChecklistItem(t.ck, t.id, { due: due || undefined }));
   const addTaskAnywhere = (fid, label, due) => {
     const live = loadedRef.current && loadedRef.current.id === fid;
@@ -3930,6 +3944,9 @@ function App() {
   };
   const liveTasks = loadedRef.current && loadedRef.current.id && address.trim() ? { id: loadedRef.current.id, entry: taskIndexEntry(getState(), loadedRef.current.modifiedTime, "") } : null;
   const allTasks = collectTasks(taskIndex, driveFiles, liveTasks);
+  const ownTasks = view === "deal" ? (liveTasks ? liveTasks.entry : dealTasks(getState())) : { open: [], done: [] };
+  // who a task can be given to: the team as the app knows it (names from Drive, the people in this deal's log)
+  const projectTeam = view === "deal" ? [...new Set([userEmail, ...Object.keys(teamNamesRef.current || {}), ...(mgmt.log || []).map((e) => e.by)].map((e) => String(e || "").toLowerCase()).filter((e) => /@/.test(e)))].sort() : [];
   const doneTasks = [];
   Object.entries(taskIndex).forEach(([fid, e]) => {
     if (!e || !e.done || (liveTasks && liveTasks.id === fid) || !driveFiles.some((f) => f.id === fid)) return;
@@ -3993,7 +4010,7 @@ function App() {
     ((directory && directory.log) || []).forEach((e) => rows.push({ ...e, fid: null, address: "Team contacts" }));
     return rows;
   };
-  const openTaskProject = async (fid, mode = "manage") => {
+  const openTaskProject = async (fid, mode = "tasks") => {
     if (loadedRef.current && loadedRef.current.id === fid) return goProject(mode);
     const f = driveFiles.find((x) => x.id === fid);
     if (f) await loadDeal(f, { mode });
@@ -4167,7 +4184,12 @@ function App() {
       addLogEntry(`Restored to ${stageMeta(to).label}`);
     }
     setTransition(null);
-    if (kind !== "dead" && kind !== "back" && kind !== "restore") setMode(kind === "analyzing" ? "underwrite" : "manage");
+    // v95: a new stage opens its details (prices, dates) over the Overview
+    if (kind === "analyzing") setMode("underwrite");
+    else if (kind !== "dead" && kind !== "back" && kind !== "restore") {
+      setMode("overview");
+      setStagePanel(kind);
+    }
     // the actual closing costs come from the closing statement, into the ledger
     if (kind === "rehab" && f.readStmt) setImportSide("buy", "ledger");
     if (kind === "sold" && f.readStmt) setImportSide("sell", "ledger");
@@ -4455,11 +4477,12 @@ function App() {
   }, [stage, mgmt.checklists]);
   // the Forecast tab is for deals between contract and sale
   useEffect(() => {
-    if ((mode === "forecast" && !FC_STAGES.includes(stage)) || (mode === "schedule" && !GT_STAGES.includes(stage)) || (mode === "liens" && !LW_STAGES.includes(stage))) setMode("overview");
+    if (projectHidden(stage).includes(mode)) setMode("overview");
   }, [mode, stage]);
   const goProject = (k, anchor) => {
     setView("deal");
     setMode(normMode(k));
+    setStagePanel(null);
     if (anchor)
       setTimeout(() => {
         const el = document.getElementById(anchor);
@@ -4596,6 +4619,10 @@ function App() {
     return () => window.removeEventListener("popstate", h);
   }, []);
   const goBack = () => window.history.back();
+  useEffect(() => {
+    setStagePanel(null);
+    setTaskList("all");
+  }, [loadedId, view]);
   const gradeCardRef = useRef(null);
   const [showStickyGrade, setShowStickyGrade] = useState(false);
   useEffect(() => {
@@ -5288,6 +5315,29 @@ function App() {
             goPortfolio();
           }}
           counts={{ ...navCounts, tasks: allTasks.length, contacts: ((directory && directory.contacts) || []).length }}
+          projectMenu={
+            view === "deal"
+              ? {
+                  name: address.trim() ? splitAddress(address)[0] : "New deal",
+                  address,
+                  stage,
+                  mode,
+                  dirty,
+                  hide: projectHidden(stage),
+                  counts: { tasks: ownTasks.open.filter((t) => !t.from || t.from <= todayISO()).length },
+                  backLabel: DASH_META[dashOfStage(stage)].title,
+                  onBack: () => {
+                    setDrawer(false);
+                    setPfFilter(dashOfStage(stage));
+                    goPortfolio();
+                  },
+                  go: (k) => {
+                    setDrawer(false);
+                    goProject(k);
+                  },
+                }
+              : null
+          }
           project={
             view !== "deal" && address.trim()
               ? {
@@ -5346,7 +5396,7 @@ function App() {
             onBack={navIndex > 0 ? goBack : null}
             finder={{ files: driveFiles, summaries, onOpen: (f) => loadDeal(f), onDelete: deleteDeal, onRefresh: () => refreshFiles() }}
             bell={accessToken ? <TaskBell tasks={allTasks} seenAt={tasksSeen} onSeen={markTasksSeen} onOpenTask={openTasksScreen} onOpenAll={() => openTasksScreen(null)} /> : null}
-            tabs={view === "deal" ? <ProjectTabs mode={mode} go={goProject} counts={{ expenses: actuals.length }} hide={[...(FC_STAGES.includes(stage) ? [] : ["forecast"]), ...(GT_STAGES.includes(stage) ? [] : ["schedule"]), ...(LW_STAGES.includes(stage) ? [] : ["liens"])]} /> : null}
+            tabs={view === "deal" ? <ProjectTabs mode={mode} go={goProject} counts={{ expenses: actuals.length }} hide={projectHidden(stage)} /> : null}
           />
           <div className={"app-main-inner" + (view === "deal" && mode === "schedule" ? " wide" : "")}>
         {view === "portfolio" && normDash(pfFilter) === "tasks" ? (
@@ -5482,14 +5532,6 @@ function App() {
         {mode === "overview" ? (
           <ProjectOverview
             address={address}
-            mapsKey={settings.mapsApiKey}
-            folderId={settings.folderId}
-            photosUrl={photosUrl}
-            setPhotosUrl={setPhotosUrl}
-            sqft={sqft}
-            yearBuilt={yearBuilt}
-            arv={arv}
-            purchase={purchase}
             stage={stage}
             mgmt={mgmt}
             setMgmt={setMgmt}
@@ -5502,14 +5544,23 @@ function App() {
             analysisDate={analysisDate}
             health={liveHealth}
             onGo={goProject}
-            userEmail={userEmail}
+            onOpenStage={(k) => setStagePanel(k)}
             addLog={addLogEntry}
-            onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
-            openAttachment={openAttachment}
-            connected={!!accessToken && !!settings.folderId}
-            uw={posUw}
-            setActuals={setActuals}
-            position={positionProps}
+            dealInputs={dealInputs}
+            projected={(() => {
+              // the Forecast tab's projected profit (its main scenario), as on the Expenses numbers
+              if (!FC_STAGES.includes(stage) || stage === "market") return null;
+              try {
+                const today = todayISO();
+                const P = positionToday({ actuals, mgmt, uw: posUw, m, stage, today });
+                const { sc, f } = fcMain({ P, actuals, mgmt, uw: posUw, m, sellingAt: positionProps.sellingAt, position: positionProps, today, uwBaseline, holdMonths, grade: deal.grade, purchase: m.purchase });
+                return { profit: f.profit, name: Array.isArray(mgmt.scenarios) && mgmt.scenarios.length ? sc.name || "" : "" };
+              } catch (e) {
+                return null;
+              }
+            })()}
+            tasks={ownTasks.open}
+            onToggleTask={toggleTaskLive}
             directory={directory}
             onDirAdd={accessToken && settings.folderId ? addToDirectory : null}
             onOpenDirectory={() => {
@@ -5518,6 +5569,54 @@ function App() {
               goPortfolio();
             }}
             onOpenContact={openContact}
+          />
+        ) : mode === "activity" ? (
+          <ActivityScreen
+            rows={(mgmt.log || []).map((e) => ({ ...e, fid: (loadedRef.current && loadedRef.current.id) || "live", address, st: stage }))}
+            names={teamNamesRef.current}
+            me={userEmail}
+            connected={true}
+            project={{
+              onAdd: (text, link) => setMgmt((mm) => ({ ...mm, log: [{ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, link: link || "" }, ...mm.log] })),
+              onDelete: (id) => setMgmt((mm) => ({ ...mm, log: mm.log.filter((x) => x.id !== id) })),
+            }}
+          />
+        ) : mode === "property" ? (
+          <PropertyData
+            address={address}
+            mapsKey={settings.mapsApiKey}
+            sqft={sqft}
+            setSqft={setSqft}
+            yearBuilt={yearBuilt}
+            setYearBuilt={setYearBuilt}
+            photosUrl={photosUrl}
+            setPhotosUrl={setPhotosUrl}
+            mgmt={mgmt}
+            setMgmt={setMgmt}
+            stage={stage}
+            userEmail={userEmail}
+            addLog={addLogEntry}
+            onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
+            openAttachment={openAttachment}
+            connected={!!accessToken && !!settings.folderId}
+            onGo={goProject}
+          />
+        ) : mode === "tasks" && PT_STAGES.includes(stage) ? (
+          <ProjectTasks
+            stage={stage}
+            mgmt={mgmt}
+            open={ownTasks.open.filter((t) => !t.from || t.from <= todayISO())}
+            done={ownTasks.done}
+            team={projectTeam}
+            names={teamNamesRef.current}
+            onToggle={toggleTaskLive}
+            onDue={setTaskDueLive}
+            onAdd={addTaskLive}
+            onRemove={removeTaskLive}
+            onWho={setTaskWhoLive}
+            onGo={goProject}
+            list={taskList}
+            setList={setTaskList}
           />
         ) : mode === "underwrite" ? (
           <React.Fragment>
@@ -6170,37 +6269,11 @@ function App() {
           />
         ) : mode === "schedule" && GT_STAGES.includes(stage) ? (
           <GanttTab key={(loadedRef.current && loadedRef.current.id) || "new"} mgmt={mgmt} setMgmt={setMgmt} addLog={addLogEntry} userEmail={userEmail} address={address} stage={stage} />
-        ) : mode === "manage" ? (
-          <ManagementTab
-            stage={stage}
-            mgmt={mgmt}
-            setMgmt={setMgmt}
-            m={m}
-            deal={deal}
-            mao={mao}
-            uwBaseline={uwBaseline}
-            actuals={actuals}
-            actualSale={actualSale}
-            setActualSale={setActualSale}
-            purchase={purchase}
-            arv={arv}
-            holdMonths={holdMonths}
-            dealInputs={dealInputs}
-            rehabFunding={rehabFunding}
-            userEmail={userEmail}
-            analysisDate={analysisDate}
-            onImport={(sd) => setImportSide(sd)}
-            onImportSow={() => setAiModal({ kind: "sow" })}
-            onSchedule={GT_STAGES.includes(stage) ? () => goProject("schedule") : null}
-            onOpenAnalysis={openAnalysis}
-            onDeleteAnalysis={deleteAnalysis}
-            onUploadDoc={(f) => uploadDealDoc(f, "")}
-            openAttachment={openAttachment}
-            connected={!!accessToken && !!settings.folderId}
-            docUploading={docUploading}
-          />
         ) : (
+          <React.Fragment>
+          <MoneyStrip actuals={actuals} mgmt={mgmt} uw={posUw} m={m} stage={stage} uwBaseline={uwBaseline} grade={deal.grade} position={positionProps} actualSale={actualSale} />
           <ExpensesDocs
+            railExtra={<FinancingPanel mgmt={mgmt} setMgmt={setMgmt} uw={posUw} m={m} stage={stage} actuals={actuals} addLog={addLogEntry} />}
             actuals={actuals}
             setActuals={setActuals}
             pushActuals={pushActuals}
@@ -6268,6 +6341,31 @@ function App() {
                 />
               ) : null
             }
+          />
+          </React.Fragment>
+        )}
+        {stagePanel && (
+          <StagePanel
+            stageKey={stagePanel}
+            stage={stage}
+            mgmt={mgmt}
+            setMgmt={setMgmt}
+            m={m}
+            uwBaseline={uwBaseline}
+            actuals={actuals}
+            actualSale={actualSale}
+            setActualSale={setActualSale}
+            purchase={purchase}
+            arv={arv}
+            holdMonths={holdMonths}
+            dealInputs={dealInputs}
+            rehabFunding={rehabFunding}
+            userEmail={userEmail}
+            onImportSow={() => setAiModal({ kind: "sow" })}
+            onSchedule={GT_STAGES.includes(stage) ? () => (setStagePanel(null), goProject("schedule")) : null}
+            onGoTasks={PT_STAGES.includes(stage) ? (ck) => (setStagePanel(null), setTaskList(ck), goProject("tasks")) : null}
+            onPick={(k) => setStagePanel(k)}
+            onClose={() => setStagePanel(null)}
           />
         )}
         </React.Fragment>

@@ -39,7 +39,7 @@ const deal = {
   await sleep(60);
   await settle(12);
   assert(!/Project manager payment due/.test(t.text()), "no 'payment due' alert: the default 40% at the rehab start isn't due until terms are agreed");
-  await click(side());
+  await t.dash(/^Tasks/);
   await sleep(20);
   await settle(6);
   const terms = rows().find((r) => /Agree the project manager's payment terms \(\$5,000\)/.test(r.textContent));
@@ -63,7 +63,7 @@ const deal = {
   await settle(6);
   let s = saved();
   assert(s.mgmt.pm.terms === "agreed" && s.mgmt.log.some((l) => /Project manager payment terms agreed \(\$5,000\): 100% at the sale/.test(l.text)), "saved and logged: 100% at the sale");
-  await click(side());
+  await t.dash(/^Tasks/);
   assert(!rows().some((r) => /project manager/i.test(r.textContent)), "the board: no PM task now (the sale hasn't happened)");
 
   console.log("3. A payment on a date comes up when due");
@@ -75,7 +75,7 @@ const deal = {
   await setVal(panel().querySelector(".pm-inst select"), "date");
   await setVal(panel().querySelector('.pm-inst input[type="date"]'), day(-2));
   assert(panel().querySelector(".pm-inst-st").textContent.startsWith("Due since"), "on a date two days ago: due");
-  await click(side());
+  await t.dash(/^Tasks/);
   const pay = rows().find((r) => /Pay the project manager \$5,000: installment 1 of 1, on /.test(r.textContent));
   assert(pay && pay.querySelector(".tk-due.overdue").textContent === "2 days late", "the board: pay the PM $5,000, 2 days late");
   await click(pay.querySelector(".tk-pm-link"));
@@ -84,7 +84,7 @@ const deal = {
   await click(btn("Log payment", panel()));
   await click(btn("Log", panel().querySelector(".pm-pay-form")));
   assert(/Paid/.test(panel().querySelector(".pm-inst-st").textContent), "logged in the panel");
-  await click(side());
+  await t.dash(/^Tasks/);
   assert(!rows().some((r) => /Pay the project manager/.test(r.textContent)), "and the task is gone from the board");
 
   console.log("4. Edit terms pauses what's due");

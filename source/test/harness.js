@@ -273,11 +273,26 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
     }
     throw new Error("nav button not found: " + re);
   };
+  // v95: inside a deal the rail is the deal's menu; a dashboard is one step back (its first item)
+  const dash = async (re) => {
+    const b = doc.querySelector(".sidebar .sb-back");
+    if (b) await click(b);
+    await click(nav(re));
+  };
+  // v95: a stage's details open from the stage bar on the Overview
+  const stagePanel = async (label) => {
+    const ov = [...doc.querySelectorAll(".sidebar [data-pnav='overview'], .ptabs .ptab")].find((x) => (x.dataset && x.dataset.pnav === "overview") || /^Overview$/.test(x.textContent.trim()));
+    if (ov && !doc.querySelector(".ovs")) await click(ov);
+    const st = [...doc.querySelectorAll(".ovs-st")].find((x) => x.querySelector("b") && x.querySelector("b").textContent === label);
+    if (!st) throw new Error("stage not on the bar: " + label);
+    await click(st);
+    return doc.querySelector(".stp");
+  };
   const modal = () => {
     const ms = [...doc.querySelectorAll("div")].filter((d) => d.style.position === "fixed" && d.style.zIndex === "300");
     return ms[ms.length - 1] || null;
   };
   await settle(10);
-  return { dom, win, doc, errors, anthropicCalls, geoCalls, gis, settle, sleep, text, btn, click, setVal, field, modal, nav };
+  return { dom, win, doc, errors, anthropicCalls, geoCalls, gis, settle, sleep, text, btn, click, setVal, field, modal, nav, dash, stagePanel };
 }
 module.exports = { boot, makeDrive, GEO_FIXTURE };

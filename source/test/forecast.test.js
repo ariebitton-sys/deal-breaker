@@ -79,9 +79,10 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   await click([...doc.querySelectorAll("tr.dt-row")].find((x) => x.textContent.includes("4623 Forecast Ave")));
   await sleep(30);
   await settle(10);
-  const rehabBudget = () => [...doc.querySelectorAll(".ov-stat")].find((x) => /^Rehab budget/.test(x.textContent));
-  assert(rehabBudget().textContent === "Rehab budget$100,000from the Flip analysis", "the Accounting card's rehab budget: the Flip analysis while there is no forecast");
-  assert(ptab("Forecast") && doc.querySelectorAll(".ptabs .ptab")[2] === ptab("Forecast"), "a Forecast tab, after Flip analysis");
+  // v95: the Overview's "Budget used" number (was the Accounting card's rehab budget)
+  const ovTile = (k) => [...doc.querySelectorAll(".ov-now .pf-tile")].find((x) => x.querySelector(".pf-tile-b > span").textContent === k);
+  assert(/\$20,000 of \$100,000$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget: the Flip analysis while there is no forecast");
+  assert(ptab("Forecast") && ptab("Flip analysis").nextElementSibling === ptab("Forecast"), "a Forecast tab, after Flip analysis");
   await click(ptab("Forecast"));
   assert(cards().length === 1 && /Expected/.test(cards()[0].querySelector(".fc-name").value) && cards()[0].querySelector(".fc-main"), "one scenario to start: Expected, the forecast");
   assert(field(0, "Sale price").value === "425,000" && field(0, "Sale date").value === saleDate && field(0, "Rehab, total").value === "100,000" && field(0, "Project management").value === "10,000", "its numbers come from the analysis and the deal's dates");
@@ -118,10 +119,12 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   const sens = doc.querySelector(".fc-sens");
   assert(/Sensitivity: Conservative/.test(sens.textContent) && sens.querySelector("td.base").textContent === money(p3), "the sensitivity grid follows it");
   assert(/Each \$5,000 off the sale price costs \$4,750 of profit/.test(sens.textContent), "each $5,000 off the price: $4,750 after the 5% realtor");
-  await click(ptab("Project overview"));
+  await click(ptab("Expenses"));
   const tile = [...doc.querySelectorAll(".kpi-tile")].find((x) => /Projected profit at sale/.test(x.textContent));
-  assert(tile.querySelector(".kpi-v").textContent === money(p3) && /Conservative$/.test(tile.querySelector(".kpi-h").textContent), "the overview's Projected profit at sale shows the forecast scenario");
-  assert(rehabBudget().textContent === "Rehab budget$135,000from the forecast (Conservative)" && /15% of budget spent/.test(doc.querySelector(".ov-console").textContent), "the Accounting card's rehab budget comes from the forecast: $135,000, $20,000 spent = 15%");
+  assert(tile.querySelector(".kpi-v").textContent === money(p3) && /Conservative$/.test(tile.querySelector(".kpi-h").textContent), "the Projected profit at sale (Expenses numbers) shows the forecast scenario");
+  await click(ptab("Overview"));
+  assert(ovTile("Forecast profit").querySelector("b").textContent === money(p3) && /^Conservative, plan /.test(ovTile("Forecast profit").querySelector("em").textContent), "the Overview's Forecast profit is the forecast scenario's");
+  assert(ovTile("Budget used").querySelector("b").textContent === "15%" && /\$20,000 of \$135,000 \(forecast\)$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget comes from the forecast: $135,000, $20,000 spent = 15%");
   await sleep(1700);
   await settle(6);
   s = saved();
@@ -136,8 +139,8 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   assert(doc.querySelector(".xd-rail .xd-head-v").textContent === money(p4) && /\$375,000 sale on/.test(doc.querySelector(".xd-rail .xd-head-sub").textContent), `the rail's projected net profit is the forecast's: ${money(p4)} at $375,000`);
   const rehabBar = [...doc.querySelectorAll(".xd-rail .xd-bar")].find((x) => /Rehab/.test(x.textContent));
   assert(rehabBar && /\+33% over/.test(rehabBar.textContent), "the rehab bar: $20,000 against the forecast's $15,000, 33% over");
-  await click(ptab("Project overview"));
-  assert(/Rehab over budget \(forecast\) by 33%/.test(doc.querySelector(".ov-hero").textContent), "the deal's health: Rehab over budget (forecast) by 33%");
+  await click(ptab("Overview"));
+  assert(/Rehab over budget \(forecast\) by 33%/.test(doc.querySelector(".ov2").textContent), "the deal's health: Rehab over budget (forecast) by 33% (Status and risks)");
   await sleep(1700);
   await settle(6);
   await click(nav(/^Active projects/));
@@ -151,7 +154,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   await click(ptab("Forecast"));
   await click(btn("Delete", cards()[1]));
   assert(cards().length === 1 && cards()[0].querySelector(".fc-main"), "deleting the forecast scenario makes the other one the forecast");
-  await click(nav(/^Properties/));
+  await t.dash(/^Properties/);
   await click([...doc.querySelectorAll("tr.dt-row")].find((x) => x.textContent.includes("9 Lead St")));
   await sleep(30);
   await settle(8);

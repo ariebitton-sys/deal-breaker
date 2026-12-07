@@ -88,18 +88,27 @@ const DASH_EMPTY = {
 const normDash = (k) =>
   DASH_META[k] ? k : k === "analyzing" ? "leads" : ["contract", "rehab", "market"].includes(k) ? "active" : k === "sold" ? "portfolio" : "overview";
 const dashOfStage = (st) => (st === "analyzing" ? "leads" : st === "sold" ? "portfolio" : st === "dead" ? "dead" : "active");
-// Project tabs (inside a deal). v50 merges Budget vs actual, Expenses and Documents into one screen.
-const PROJECT_NAV = [
-  ["overview", "Project overview", "home"],
-  ["underwrite", "Flip analysis", "calc"],
-  ["forecast", "Forecast", "chart"],
-  ["manage", "Stages and milestones", "cal"],
-  ["schedule", "Schedule", "gantt"],
-  ["expenses", "Expenses & Documents", "receipt"],
-  ["liens", "Lien waivers", "shield"],
+// v95: a deal's tools, grouped as a side menu (FlipperForce-style). On a desktop the rail turns into this menu
+// inside a deal; on a phone the same list is the strip under the header and the drawer.
+const PROJECT_MENU = [
+  ["Project", [["overview", "Overview", "home"], ["activity", "Activity log", "pulse"]]],
+  ["Property", [["property", "Property data", "building"]]],
+  ["Deal analysis", [["underwrite", "Flip analysis", "calc"], ["forecast", "Forecast", "chart"]]],
+  ["Project management", [["tasks", "Tasks", "list"], ["schedule", "Schedule", "gantt"]]],
+  ["Accounting", [["expenses", "Expenses & Documents", "receipt"], ["liens", "Lien waivers", "shield"]]],
 ];
-// Older tab keys (saved history entries, links inside the app) land on the merged screen.
-const MODE_ALIAS = { budget: "expenses", actuals: "expenses", docs: "expenses" };
+const PROJECT_NAV = PROJECT_MENU.reduce((a, [, items]) => a.concat(items), []);
+// Older tab keys (saved history entries, links inside the app) land on the screens that took their place:
+// v50 merged Budget vs actual, Expenses and Documents; v95 split "Stages and milestones" (stages: the stage bar on
+// the Overview, checklists: Tasks, milestones: Schedule, the log: Activity log).
+const MODE_ALIAS = { budget: "expenses", actuals: "expenses", docs: "expenses", manage: "overview" };
+// which of a deal's tools apply at its stage
+const projectHidden = (stage) => [
+  ...(FC_STAGES.includes(stage) ? [] : ["forecast"]),
+  ...(GT_STAGES.includes(stage) ? [] : ["schedule"]),
+  ...(LW_STAGES.includes(stage) ? [] : ["liens"]),
+  ...(PT_STAGES.includes(stage) ? [] : ["tasks"]),
+];
 const normMode = (k) => MODE_ALIAS[k] || (PROJECT_NAV.some((x) => x[0] === k) ? k : "overview");
 const RAIL_KEY = "kappa_rail_collapsed";
 const readRailCollapsed = () => {
@@ -120,7 +129,44 @@ const kappaMark = () => {
 };
 // Global rail: portfolio-level views only. A deal's own tools live in the header tabs.
 // v90: on a phone the rail is a drawer (opened from the header's menu button); "Install app" when Chrome offers it
-function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSettings, collapsed, onToggle, drawer, onCloseDrawer }) {
+// v95: inside a deal the rail is the deal's menu: back to its dashboard, the property, then its tools by group
+function ProjectMenu({ menu, collapsed }) {
+  const cur = normMode(menu.mode);
+  const hide = menu.hide || [];
+  return (
+    <nav className="sb-nav sb-pnav" aria-label="Project">
+      <button className="sb-item sb-back" onClick={menu.onBack} title={collapsed ? `Back to ${menu.backLabel}` : undefined}>
+        <Icon name="back" size={16} />
+        <span className="sb-label">{menu.backLabel}</span>
+      </button>
+      <div className="sb-proj" style={stageVars(menu.stage)} title={menu.address || "New deal"}>
+        <span className="sb-proj-name">{menu.name || "New deal"}</span>
+        <span className="sb-proj-st">
+          <i />
+          {stageMeta(menu.stage).label}
+          {menu.dirty && <span className="sb-dirty" title="Unsaved changes" />}
+        </span>
+      </div>
+      {PROJECT_MENU.map(([group, items]) => {
+        const shown = items.filter(([k]) => !hide.includes(k));
+        if (!shown.length) return null;
+        return (
+          <div key={group} className="sb-grp">
+            <div className="sb-grp-h">{group}</div>
+            {shown.map(([k, l, icn]) => (
+              <button key={k} onClick={() => menu.go(k)} className={"sb-item" + (cur === k ? " on" : "")} title={collapsed ? l : undefined} aria-current={cur === k ? "page" : undefined} data-pnav={k}>
+                <Icon name={icn} size={17} />
+                <span className="sb-label">{l}</span>
+                {menu.counts && menu.counts[k] ? <em>{menu.counts[k]}</em> : null}
+              </button>
+            ))}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+function Sidebar({ logo, view, filter, onFilter, counts, project, projectMenu, onNew, onSettings, collapsed, onToggle, drawer, onCloseDrawer }) {
   const mark = kappaMark();
   const inst = useInstallPrompt();
   return (
@@ -135,6 +181,9 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSetti
         {mark && <img className="sb-mark" src={mark} alt="" aria-hidden="true" />}
         {!collapsed && <div className="sb-product">Deal Breaker</div>}
       </div>
+      {projectMenu ? (
+        <ProjectMenu menu={projectMenu} collapsed={collapsed} />
+      ) : (
       <nav className="sb-nav" aria-label="Dashboards">
         {DASHBOARDS.map(([k, l, icn]) => (
           <button key={k} onClick={() => onFilter(k)} className={"sb-item" + (view === "portfolio" && filter === k ? " on" : "")} title={collapsed ? `${l} (${counts[k] || 0})` : undefined} aria-current={view === "portfolio" && filter === k ? "page" : undefined}>
@@ -168,7 +217,8 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, onNew, onSetti
           <span className="sb-label">Expense search</span>
         </button>
       </nav>
-      {project && (
+      )}
+      {project && !projectMenu && (
         <button className={"sb-project" + (view === "deal" ? " on" : "")} onClick={() => project.go(project.mode)} title={project.dirty ? `${project.name}: unsaved changes` : `Back to ${project.name}`}>
           <Icon name="home" size={17} />
           <span className="sb-project-txt">
@@ -747,6 +797,15 @@ const TILE_LOOK = {
   Closing: ["cal", "blue"],
   Since: ["clock", "gray"],
   "Was in": ["scan", "gray"],
+  "Days on market": ["clock", "violet"],
+  "List price": ["tag", "teal"],
+  "Profit at list": ["trend", "green"],
+  "Extra month costs": ["dollar", "amber"],
+  "Actual profit": ["trophy", "green"],
+  "vs original plan": ["trend", "blue"],
+  "vs plan": ["trend", "blue"],
+  "Hold time": ["clock", "violet"],
+  "Sale price": ["tag", "green"],
 };
 const tileLook = (k) => TILE_LOOK[k] || (/^Realized/.test(k) ? ["trophy", "amber"] : ["grid", "gray"]);
 // The pipeline as one bar: how many deals sit in each stage and what they're worth. Click a stage to filter.
@@ -1178,42 +1237,100 @@ function OvStat({ k, v, h, tone, big }) {
     </div>
   );
 }
-// Open tasks, milestones and utilities in one operational list.
+// v95: the Overview is light — the stage bar (a click opens that stage's details), four numbers that matter at
+// this stage, then the next tasks, the deal's status, key dates and the project team. Everything else has its own
+// screen in the project menu.
 const CHECKLIST_OF = { contract: "contract", rehab: "rehab", market: "market", sold: "market" };
-function NextUp({ stage, mgmt, setMgmt, address, by, addLog, onGo, onUploadDoc, openAttachment, connected }) {
-  const ck = CHECKLIST_OF[stage];
-  const items = ck ? (mgmt.checklists && mgmt.checklists[ck]) || [] : [];
-  const tasks = items.filter((i) => !i.ut);
-  const open = tasks.filter((i) => !i.done && taskGate(i, ck, mgmt, stage).ok);
-  const doneN = tasks.filter((i) => i.done).length;
-  const toggle = (id) =>
-    setMgmt((mg) => ({
-      ...mg,
-      checklists: {
-        ...mg.checklists,
-        [ck]: (mg.checklists[ck] || []).map((i) => (i.id === id ? { ...i, done: !i.done, doneAt: !i.done ? new Date().toISOString() : "", by: !i.done ? by : "" } : i)),
-      },
-    }));
-  const ms = mgmt.rehab.milestones || [];
-  const showMs = ["rehab", "market"].includes(stage) && ms.length > 0;
-  const doing = ms.filter((x) => x.status === "doing");
-  const next = ms.filter((x) => x.status === "todo").slice(0, Math.max(1, 3 - doing.length));
-  const msDone = ms.filter((x) => x.status === "done").length;
-  const cycleMs = (id) =>
-    setMgmt((mg) => ({
-      ...mg,
-      rehab: {
-        ...mg.rehab,
-        milestones: mg.rehab.milestones.map((x) => {
-          if (x.id !== id) return x;
-          const nx = x.status === "todo" ? "doing" : x.status === "doing" ? "done" : "todo";
-          if (nx === "done") setTimeout(() => addLog(`Milestone done: ${x.label}`), 0);
-          return { ...x, status: nx, doneAt: nx === "done" ? new Date().toISOString() : "", by: nx === "done" ? by : "" };
-        }),
-      },
-    }));
-  const MS_LABEL = { todo: "To do", doing: "In progress", done: "Done" };
+// What matters now, by stage: [label, value, tone, hint, where a click goes]
+// projected: the deal's forecast (Forecast tab) — { profit, name } — when it has one to give
+function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs, projected }) {
   const today = todayISO();
+  const dead = stage === "dead";
+  const curKey = dead ? (mgmt.dead && mgmt.dead.fromStage) || "analyzing" : stage;
+  const spent = sumActuals(actuals);
+  const rehabSpent = sumActuals(actuals, "Rehab / Construction");
+  // the rehab budget: the forecast scenario's total rehab once scenarios are saved, else the analysis plan's
+  const fcSaved = forecastScenario(mgmt, stage);
+  const budget = fcSaved ? num(fcSaved.rehab) : uwBaseline ? uwBaseline.m.repair : m.repair;
+  const mp = milestonePct(mgmt.rehab.milestones);
+  const c = mgmt.contract;
+  const planNp = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
+  const fcTile = (to) =>
+    projected
+      ? ["Forecast profit", fmt(projected.profit), projected.profit > 0 ? T.green : T.red, `${projected.name ? `${projected.name}, ` : ""}plan ${fmt(planNp)}`, to]
+      : ["Forecast profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, uwBaseline ? `original ${fmt(uwBaseline.m.netProfit)}` : deal.grade ? `grade ${deal.grade}` : "", to];
+  if (dead)
+    return [
+      ["Status", "Dead", T.red, mgmt.dead ? mgmt.dead.reason : "", "stage:dead"],
+      ["Since", fmtDate(mgmt.dead && mgmt.dead.date), T.txtDim, "", "activity"],
+      ["Was in", stageMeta(curKey).label, stageMeta(curKey).color, "", "stage:" + curKey],
+      ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), T.txtDim, "", "underwrite"],
+    ];
+  if (stage === "analyzing") {
+    const lo = mgmt.offers[mgmt.offers.length - 1];
+    return [
+      ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, deal.tier, "underwrite"],
+      ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, "", "underwrite"],
+      ["Max allowable offer", mao.target == null ? "—" : fmt(mao.target), T.teal, mao.walk != null ? `walk away above ${fmt(mao.walk)}` : "", "underwrite"],
+      ["Last offer", lo ? fmt(num(lo.amount)) : "—", T.blue, lo ? `${lo.status}, ${fmtDateShort(lo.date)}` : "none sent", "stage:analyzing"],
+    ];
+  }
+  if (stage === "contract") {
+    const dc = daysBetween(today, c.expectedClosing);
+    const di = daysBetween(today, c.inspectionEnd);
+    return [
+      ["Closing", dc == null ? "—" : dc < 0 ? `${-dc}d overdue` : `${dc} days`, dc != null && dc < 0 ? T.red : dc != null && dc <= 7 ? T.amber : T.blue, fmtDate(c.expectedClosing), "stage:contract"],
+      ["Inspection period", di == null ? "—" : di < 0 ? "ended" : `${di} days left`, di != null && di >= 0 && di <= 3 ? T.amber : T.txtDim, fmtDate(c.inspectionEnd), "stage:contract"],
+      ["Contract price", fmt(num(c.price)), T.txt, num(c.emd) > 0 ? `EMD ${fmt(num(c.emd))}` : "", "stage:contract"],
+      fcTile("forecast"),
+    ];
+  }
+  if (stage === "rehab") {
+    const rc = rehabClock(mgmt, today);
+    const el = rc.day;
+    const plan = rc.plan;
+    const sp = budget > 0 ? Math.round((rehabSpent / budget) * 100) : null;
+    return [
+      rc.waiting
+        ? ["Rehab", "Not started", rc.gap > 30 ? T.red : rc.gap > 14 ? T.amber : T.txt, rc.gap != null ? `${rc.gap} days since closing` : "", "stage:rehab"]
+        : ["Rehab day", el == null ? "—" : String(el), plan != null && el > plan ? T.red : T.txt, (plan != null ? `of ${plan} planned` : "") + (rc.gap != null ? `${plan != null ? ", " : ""}started ${rc.gap}d after closing` : ""), "stage:rehab"],
+      ["Budget used", sp == null ? "—" : `${sp}%`, sp > 110 ? T.red : sp > 100 ? T.amber : T.txt, `${fmt(rehabSpent)} of ${fmt(budget)}${fcSaved ? " (forecast)" : ""}`, "expenses"],
+      (() => {
+        const ms = mgmt.rehab.milestones || [];
+        const doing = ms.filter((x) => x.status === "doing").map((x) => x.label);
+        const hint = doing.length ? `${doing.slice(0, 2).join(", ")}${doing.length > 2 ? ` +${doing.length - 2}` : ""} in progress` : ms.length ? `${ms.filter((x) => x.status === "done").length} of ${ms.length} stages done` : "";
+        return ["Work complete", mp == null ? "—" : `${mp}%`, T.green, hint, "schedule"];
+      })(),
+      fcTile("forecast"),
+    ];
+  }
+  if (stage === "market") {
+    const dom = daysBetween(mgmt.listing.date, mgmt.buyer.date || today);
+    const lp = num(mgmt.listing.price);
+    const proj = marketProjection(mgmt, dealInputs);
+    const atList = lp > 0 ? calcDeal({ ...proj.inputs, arv: lp }).netProfit : null;
+    return [
+      ["Days on market", dom == null ? "—" : String(dom), dom > 60 ? T.red : dom > 30 ? T.amber : T.violet, mgmt.buyer.date ? "sale pending" : "", "stage:market"],
+      ["List price", fmt(lp), T.txt, mgmt.listing.prices.length > 1 ? `original ${fmt(num(mgmt.listing.prices[0].price))}` : "", "stage:market"],
+      ["Profit at list", atList == null ? "—" : fmt(atList), atList >= 0 ? T.green : T.red, `${proj.projHold} mo actual hold`, "forecast"],
+      ["Extra month costs", fmt((m.monthlyInterest || 0) + (m.totalMonthlyHold || 0)), T.txt, "interest plus holding", "expenses"],
+    ];
+  }
+  const ap = actualSale - spent;
+  const plan = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
+  const hold = monthsBetween(mgmt.closing.date, mgmt.sale.date);
+  return [
+    ["Actual profit", fmt(ap), ap >= 0 ? T.green : T.red, "", "expenses"],
+    [uwBaseline ? "vs original plan" : "vs plan", (ap - plan >= 0 ? "+" : "") + fmt(ap - plan), ap - plan >= 0 ? T.green : T.red, `plan ${fmt(plan)}`, "stage:sold"],
+    ["Hold time", hold == null ? "—" : `${hold.toFixed(1)} mo`, T.violet, uwBaseline ? `planned ${uwBaseline.inputs.holdMonths} mo` : "", "stage:sold"],
+    ["Sale price", fmt(actualSale), T.blue, fmtDate(mgmt.sale.date), "stage:sold"],
+  ];
+}
+// the open tasks of the deal, the most urgent first: a checkbox for a checklist or schedule task, a link for the
+// ones done on another screen (project manager payments, lien waivers)
+function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage }) {
+  const today = todayISO();
+  const open = (tasks || []).filter((t) => !t.from || t.from <= today).slice().sort(sortTasks);
   return (
     <section className="dcard nx">
       <div className="dcard-h">
@@ -1221,101 +1338,59 @@ function NextUp({ stage, mgmt, setMgmt, address, by, addLog, onGo, onUploadDoc, 
           <Icon name="check" size={18} stroke={2} />
         </span>
         Next up
-        <span className="dcard-r">{ck ? `${stageMeta(stage).label} checklist: ${doneN} of ${tasks.length} done` : stageMeta(stage).label}</span>
-        <button className="dcard-link" onClick={() => onGo("manage")}>
-          All tasks <Icon name="chevron" size={14} />
-        </button>
+        {stage !== "analyzing" && stage !== "dead" && <span className="dcard-r">{open.length === 1 ? "1 open task" : `${open.length} open tasks`}</span>}
+        {PT_STAGES.includes(stage) && (
+          <button className="dcard-link" onClick={() => onGo("tasks")}>
+            All tasks <Icon name="chevron" size={14} />
+          </button>
+        )}
       </div>
       {stage === "analyzing" ? (
         <div className="nx-sec">
-          <div className="nx-k">Deal</div>
           <div className="nx-row">
             <span className="nx-l">{(mgmt.offers || []).some((o) => o.status === "Accepted") ? "Offer accepted: mark the deal under contract" : (mgmt.offers || []).length ? "Follow up on the last offer" : "Make an offer"}</span>
-            <button className="link-btn" onClick={() => onGo("manage")}>
+            <button className="link-btn" onClick={() => onOpenStage("analyzing")}>
               Offers
             </button>
           </div>
         </div>
+      ) : stage === "dead" ? (
+        <div className="nx-empty">This deal is dead. Its tasks stay as they were.</div>
       ) : (
-        ck && (
-          <div className="nx-sec">
-            <div className="nx-k">Tasks</div>
-            {open.length === 0 && <div className="nx-empty">Nothing open on the {stageMeta(stage).label.toLowerCase()} checklist.</div>}
-            {open.slice(0, 6).map((i) => (
-              <div key={i.id} className="nx-row">
-                <label>
-                  <input type="checkbox" checked={!!i.done} onChange={() => toggle(i.id)} />
-                  <span className="nx-l" title={i.note || i.label}>
-                    {i.label}
-                  </span>
-                </label>
-                {i.url && (
-                  <a href={i.url} target="_blank" rel="noopener noreferrer">
-                    Open
-                  </a>
-                )}
-              </div>
-            ))}
-            {open.length > 6 && (
-              <button className="link-btn nx-more" onClick={() => onGo("manage")}>
-                {open.length - 6} more on the checklist
-              </button>
-            )}
-          </div>
-        )
-      )}
-      {showMs && (
         <div className="nx-sec">
-          <div className="nx-k">
-            Milestones
-            <span className="nx-count">
-              {msDone} of {ms.length} done
-            </span>
-          </div>
-          {[...doing, ...next].map((x) => (
-            <div key={x.id} className="nx-row">
-              <span className="nx-l">{x.label}</span>
-              {num(x.budget) > 0 && <span className="nx-due">{fmt(num(x.budget))}</span>}
-              <button className={"nx-ms-st " + x.status} onClick={() => cycleMs(x.id)} title="Click to move it on: To do → In progress → Done">
-                {MS_LABEL[x.status]}
-              </button>
-            </div>
-          ))}
-          {!doing.length && !next.length && <div className="nx-empty">Every milestone is done.</div>}
+          {open.length === 0 && <div className="nx-empty">Nothing open. Every task at this stage is done.</div>}
+          {open.slice(0, 5).map((t) => {
+            const ds = taskDueState(t, today);
+            const link = t.pm || t.ck === "liens";
+            return (
+              <div key={t.ck + ":" + t.id} className="nx-row">
+                {link ? (
+                  <button className="nx-go" onClick={() => onGo(t.pm ? "expenses" : "liens")} aria-label={`Open: ${t.label}`}>
+                    <Icon name="chevron" size={13} />
+                  </button>
+                ) : (
+                  <input type="checkbox" checked={false} onChange={() => onToggle(t, true)} aria-label={`Done: ${t.label}`} />
+                )}
+                <span className="nx-l" title={t.note || t.label}>
+                  {t.label}
+                  <small>{t.pm ? "Project manager" : TASK_CK_LABEL[t.ck] || ""}</small>
+                </span>
+                {t.due && <span className={"nx-due tk-due " + ds}>{taskDueLabel(t, today)}</span>}
+              </div>
+            );
+          })}
+          {open.length > 5 && (
+            <button className="link-btn nx-more" onClick={() => onGo("tasks")}>
+              {open.length - 5} more on Tasks
+            </button>
+          )}
         </div>
       )}
-      {stage !== "dead" && <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={by} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />}
     </section>
   );
 }
-function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, sqft, yearBuilt, arv, purchase, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, userEmail, addLog, onUploadDoc, openAttachment, connected, uw, setActuals, position, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
+function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const today = todayISO();
-  const [posOpen, setPosOpen] = useState(false);
-  const pos = positionToday({ actuals, mgmt, uw: uw || {}, m, stage, today });
-  // financing: the lender and investor positions, as entered or derived from the Flip analysis
-  const [finOpen, setFinOpen] = useState(false);
-  const fin = mgmt.financing || {};
-  const finL = finLenderOf(fin, uw || {}, m, mgmt);
-  const finInv = finInvestorsOf(fin, uw || {}, m, mgmt);
-  const soldOn = stage === "sold" ? (mgmt.sale && mgmt.sale.date) || "" : null;
-  const finSpendNow = finSpend(actuals);
-  const finPos = finPosition(finL, finInv, mgmt.draws, soldOn && soldOn < today ? soldOn : today, finSpendNow);
-  const setFinancing = (fn) => setMgmt((mm) => ({ ...mm, financing: fn(mm.financing || {}) }));
-  const setDraws = (fn) => setMgmt((mm) => ({ ...mm, draws: fn(mm.draws || []) }));
-  const [street, city] = splitAddress(address || "");
-  const q = encodeURIComponent((address || "").trim());
-  const links = [
-    address.trim() && ["Zillow", `https://www.zillow.com/homes/${q}_rb/`, "link"],
-    address.trim() && ["Google Maps", `https://www.google.com/maps/search/?api=1&query=${q}`, "map"],
-    photosUrl && ["Photos", photosUrl, "camera"],
-  ].filter(Boolean);
-  const comps = (mgmt.docs || []).filter((d) => d.kind === "Comps").length;
-  const [photoEdit, setPhotoEdit] = useState(null);
-  const savePhotos = () => {
-    const t = (photoEdit || "").trim();
-    setPhotosUrl(t ? (/^https?:\/\//i.test(t) ? t : "https://" + t) : "");
-    setPhotoEdit(null);
-  };
   const dates = {
     analyzing: analysisDate,
     contract: mgmt.contract.date,
@@ -1324,156 +1399,12 @@ function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, 
     sold: mgmt.sale.date,
   };
   const dead = stage === "dead";
-  const curIdx = dead ? Math.max(0, stageIdx((mgmt.dead && mgmt.dead.fromStage) || "analyzing")) : Math.max(0, stageIdx(stage));
-  // ---- project management card ----
-  const ms = mgmt.rehab.milestones || [];
-  const mp = milestonePct(ms);
-  const doing = ms.find((x) => x.status === "doing");
-  const nextMs = ms.find((x) => x.status === "todo");
-  const ck = (k) => {
-    const items = (mgmt.checklists && mgmt.checklists[k]) || [];
-    return items.length ? `${items.filter((i) => i.done).length} of ${items.length} done` : "—";
-  };
+  const curKey = dead ? (mgmt.dead && mgmt.dead.fromStage) || "analyzing" : stage;
+  const curIdx = Math.max(0, stageIdx(curKey));
+  const kpis = stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs: dealInputs || {}, projected });
+  const go = (to) => (String(to).startsWith("stage:") ? onOpenStage(to.slice(6)) : onGo(to));
   const rc = rehabClock(mgmt, today);
-  const rDay = rc.day;
-  const rPlan = rc.plan;
-  let pm;
-  if (stage === "analyzing") {
-    const lo = mgmt.offers[mgmt.offers.length - 1];
-    pm = (
-      <React.Fragment>
-        <div className="ov-pair">
-          <OvStat k="Offers made" v={String(mgmt.offers.length)} h={lo ? `last ${fmt(num(lo.amount))}, ${lo.status.toLowerCase()}` : "none yet"} big />
-          <OvStat k="Lead source" v={mgmt.source || "—"} />
-        </div>
-        <div className="ov-list">
-          <div>
-            <span>Next step</span>
-            <em>{lo && lo.status === "Accepted" ? "Mark under contract" : "Make an offer"}</em>
-          </div>
-        </div>
-      </React.Fragment>
-    );
-  } else if (stage === "contract") {
-    const dc = daysBetween(today, mgmt.contract.expectedClosing);
-    const di = daysBetween(today, mgmt.contract.inspectionEnd);
-    pm = (
-      <React.Fragment>
-        <div className="ov-pair">
-          <OvStat k="Closing" v={dc == null ? "—" : dc < 0 ? `${-dc} days late` : `${dc} days`} h={fmtDate(mgmt.contract.expectedClosing)} tone={dc != null && dc < 0 ? T.red : undefined} big />
-          <OvStat k="Inspection period" v={di == null ? "—" : di < 0 ? "Ended" : `${di} days left`} h={fmtDate(mgmt.contract.inspectionEnd)} />
-        </div>
-        <div className="ov-list">
-          <div>
-            <span>Contract checklist</span>
-            <em>{ck("contract")}</em>
-          </div>
-          <div>
-            <span>Earnest money</span>
-            <em>{fmt(num(mgmt.contract.emd))}</em>
-          </div>
-        </div>
-      </React.Fragment>
-    );
-  } else if (stage === "rehab") {
-    const sa = rehabStartActs(mgmt, setMgmt, addLog);
-    pm = (
-      <React.Fragment>
-        <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />
-        <div className="ov-pair">
-          {rc.waiting ? (
-            <OvStat k="Rehab" v="Not started" h={rc.gap != null ? `${rc.gap} day${rc.gap === 1 ? "" : "s"} since closing` : ""} tone={rc.gap > 30 ? T.red : rc.gap > 14 ? T.amber : undefined} big />
-          ) : (
-            <OvStat
-              k="Rehab day"
-              v={rDay == null ? "—" : String(rDay)}
-              h={(rPlan ? `of ${rPlan} planned, ` : "") + (rc.gap != null ? `started ${rc.gap} day${rc.gap === 1 ? "" : "s"} after closing` : "")}
-              tone={rPlan != null && rDay > rPlan ? T.red : undefined}
-              big
-            />
-          )}
-          <OvStat k="Work complete" v={mp == null ? "—" : `${mp}%`} big />
-        </div>
-        <div className="bb" style={{ height: 6, marginTop: 4 }}>
-          <i style={{ width: `${mp || 0}%`, background: T.txt }} />
-        </div>
-        <div className="ov-list">
-          {doing && (
-            <div>
-              <span>{doing.label}</span>
-              <em className="tag-doing">In progress</em>
-            </div>
-          )}
-          {nextMs && (
-            <div>
-              <span>{nextMs.label}</span>
-              <em>Next</em>
-            </div>
-          )}
-          <div>
-            <span>Rehab checklist</span>
-            <em>{ck("rehab")}</em>
-          </div>
-        </div>
-      </React.Fragment>
-    );
-  } else if (stage === "market") {
-    const dom = daysBetween(mgmt.listing.date, mgmt.buyer.date || today);
-    const offers = (mgmt.listing.offers || []).length;
-    pm = (
-      <React.Fragment>
-        <div className="ov-pair">
-          <OvStat k="Days on market" v={dom == null ? "—" : String(dom)} h={mgmt.buyer.date ? "sale pending" : `listed ${fmtDate(mgmt.listing.date)}`} big />
-          <OvStat k="List price" v={fmt(num(mgmt.listing.price))} h={mgmt.listing.prices.length > 1 ? `was ${fmt(num(mgmt.listing.prices[0].price))}` : ""} />
-        </div>
-        <div className="ov-list">
-          <div>
-            <span>Offers received</span>
-            <em>{offers}</em>
-          </div>
-          <div>
-            <span>Buyer</span>
-            <em>{mgmt.buyer.date ? `under contract, closing ${fmtDateShort(mgmt.buyer.expectedClosing)}` : "none yet"}</em>
-          </div>
-          <div>
-            <span>Listing checklist</span>
-            <em>{ck("market")}</em>
-          </div>
-        </div>
-      </React.Fragment>
-    );
-  } else if (stage === "sold") {
-    const hold = monthsBetween(mgmt.closing.date, mgmt.sale.date);
-    pm = (
-      <div className="ov-pair">
-        <OvStat
-          k="Hold time"
-          v={hold == null ? "—" : `${hold.toFixed(1)} mo`}
-          h={(uwBaseline ? `planned ${uwBaseline.inputs.holdMonths} mo` : "") + (rc.gap != null && mgmt.rehab.startDate ? `${uwBaseline ? ", " : ""}${rc.gap} days to start the rehab` : "")}
-          big
-        />
-        <OvStat k="Sold" v={fmtDate(mgmt.sale.date)} h={actualSale > 0 ? fmt(actualSale) : ""} />
-      </div>
-    );
-  } else {
-    pm = (
-      <div className="ov-pair">
-        <OvStat k="Status" v="Dead" tone={T.red} h={mgmt.dead ? mgmt.dead.reason : ""} big />
-        <OvStat k="Since" v={fmtDate(mgmt.dead && mgmt.dead.date)} />
-      </div>
-    );
-  }
-  // ---- accounting card ----
-  const spent = sumActuals(actuals);
-  const rSpent = sumActuals(actuals, "Rehab / Construction");
-  // the rehab budget: the forecast scenario's total rehab once scenarios are saved, else the analysis's
-  const fcSaved = forecastScenario(mgmt, stage);
-  const rFromForecast = !!fcSaved;
-  const rBudget = rFromForecast ? num(fcSaved.rehab) : uwBaseline ? uwBaseline.m.repair : m.repair;
-  const rBudgetFrom = rFromForecast ? `from the forecast (${fcSaved.name || "scenario"})` : uwBaseline ? "from the analysis plan" : "from the Flip analysis";
-  const plan = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
-  const actualProfit = actualSale - spent;
-  const rTone = rBudget > 0 && rSpent > rBudget ? (rSpent > rBudget * 1.1 ? "red" : "amber") : null;
+  const sa = rehabStartActs(mgmt, setMgmt, addLog || (() => {}));
   // ---- key dates ----
   const c = mgmt.contract;
   const tx = [
@@ -1500,204 +1431,96 @@ function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, 
       </div>
     );
   };
-  const log = (mgmt.log || []).slice(0, 4);
   const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
-  const specs = [
-    ["ARV", arv > 0 ? fmt(arv) : "—"],
-    ["Purchase", purchase > 0 ? fmt(purchase) : "—"],
-    [null, sqft ? `${Number(sqft).toLocaleString("en-US")} sq ft` : "— sq ft"],
-    ["Built", yearBuilt ? String(yearBuilt) : "—"],
-  ];
+  const alerts = health && health.all ? health.all : [];
   return (
-    <div className="ov">
-      <KpiStrip P={pos} uw={uw || {}} m={m} uwBaseline={uwBaseline} grade={deal.grade} actuals={actuals} position={position} mgmt={mgmt} actualSale={actualSale} stage={stage} today={today} />
-      <section className="dcard ov-hero">
-        <div className="ov-map">
-          {mapsKey && address.trim() ? (
-            <iframe title="Property location" loading="lazy" src={`https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(mapsKey)}&q=${q}`} />
-          ) : (
-            <a href={address.trim() ? `https://www.google.com/maps/search/?api=1&query=${q}` : undefined} target="_blank" rel="noopener noreferrer" className="ov-map-ph">
-              <Icon name="map" size={22} />
-              <span>{address.trim() ? "Open in Google Maps" : "Add an address"}</span>
-            </a>
-          )}
-        </div>
-        <div className="ov-hero-main">
-          <div className="ov-hero-top">
-            <div className="ov-hero-id">
-              <div className="ov-city">{[street, city].filter(Boolean).join(", ") || "No address yet"}</div>
-              <div className="ov-specs">
-                {specs.map(([k, v], i) => (
-                  <span key={i} className="ov-spec">
-                    {k && <span>{k}</span>}
-                    <b>{v}</b>
+    <div className="ov ov2">
+      <section className="dcard ovs" aria-label="Deal stages">
+        <ol className="ovs-bar">
+          {STAGES.map((s, i) => {
+            const on = i <= curIdx;
+            const cur = i === curIdx && !dead;
+            return (
+              <li key={s.key} style={stageVars(s.key)}>
+                <button
+                  className={"ovs-st" + (on ? " on" : "") + (cur ? " cur" : "")}
+                  disabled={!on}
+                  onClick={() => onOpenStage(s.key)}
+                  aria-current={cur ? "step" : undefined}
+                  title={on ? `${s.label}: see or edit its prices, dates and offers` : `Not reached yet: use the stage button in the header when the deal gets there`}
+                >
+                  <span className="ovs-n">{i + 1}</span>
+                  <span className="ovs-t">
+                    <b>{s.label}</b>
+                    <em>{on && dates[s.key] ? fmtDate(dates[s.key]) : on ? "No date yet" : "Not yet"}</em>
                   </span>
-                ))}
-              </div>
-            </div>
-            {photoEdit !== null ? (
-              <div className="ov-photo-edit">
-                <input
-                  autoFocus
-                  value={photoEdit}
-                  onChange={(e) => setPhotoEdit(e.target.value)}
-                  onKeyDown={(e) => (e.key === "Enter" ? savePhotos() : e.key === "Escape" ? setPhotoEdit(null) : null)}
-                  placeholder="Google Photos, Drive or Dropbox album link"
-                  aria-label="Photos link"
-                />
-                <button onClick={savePhotos} style={btnPrimary()}>
-                  Save
                 </button>
-                <button onClick={() => setPhotoEdit(null)} style={btnGhost()}>
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <div className="ov-links">
-                {links.map(([l, href, icn]) => (
-                  <a key={l} href={href} target="_blank" rel="noopener noreferrer">
-                    <Icon name={icn} size={13} /> {l}
-                  </a>
-                ))}
-                {comps > 0 && (
-                  <button className="ov-link-btn" onClick={() => onGo("expenses", "sec-docs")}>
-                    <Icon name="file" size={13} /> Comps ({comps})
-                  </button>
-                )}
-                {setPhotosUrl && (
-                  <button className="ov-link-btn quiet" onClick={() => setPhotoEdit(photosUrl || "")}>
-                    {photosUrl ? (
-                      "Change photos link"
-                    ) : (
-                      <>
-                        <Icon name="camera" size={13} /> Add photos link
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="ov-track">
-            <ol className="trk" aria-label="Deal stage">
-              {STAGES.map((s, i) => {
-                const on = i <= curIdx;
-                const cur = i === curIdx && !dead && s.key !== "sold";
-                return (
-                  <li key={s.key} className={"trk-st" + (on ? " on" : "") + (cur ? " cur" : "")} aria-current={cur ? "step" : undefined} style={stageVars(s.key)}>
-                    <span className="trk-tick" />
-                    <span className="trk-l" data-n={i + 1}>
-                      {s.label}
-                    </span>
-                    <span className="trk-d">{on && dates[s.key] ? fmtDate(dates[s.key]) : ""}</span>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-          {health && health.key !== "ok" && (
-            <div className="ov-health">
-              <HealthPill h={health} />
-              <span>{health.all.map((a) => a.text).join(". ")}.</span>
-            </div>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="ovs-foot">
+          {dead ? (
+            <span className="ovs-dead">
+              Dead since {fmtDate(mgmt.dead && mgmt.dead.date)}
+              {mgmt.dead && mgmt.dead.reason ? `: ${mgmt.dead.reason}` : ""}.{" "}
+              <button className="link-btn" onClick={() => onOpenStage("dead")}>
+                Details
+              </button>
+            </span>
+          ) : (
+            <span>Click a stage to see or edit its prices, dates and offers.</span>
           )}
         </div>
       </section>
-      <div className="ov-console">
-        <OvCard icon="calc" title="Deal analysis" onOpen={() => onGo("underwrite")} openLabel="Flip analysis">
-          <div className="ov-grade">
-            <div className={"ov-letter " + gradeTone(deal.grade)}>
-              {deal.grade === "REJECT" ? "Reject" : deal.grade}
-            </div>
-            <OvStat k={stage === "sold" ? "Underwritten profit" : "Forecast profit"} v={deal.incomplete ? "—" : fmt(m.netProfit)} h={uwBaseline ? `original plan ${fmt(uwBaseline.m.netProfit)}` : `Risk ${deal.riskLevel} target ${fmt(deal.threshold)}`} tone={m.netProfit < 0 ? T.red : undefined} big />
-          </div>
-          <div className="ov-grid4">
-            <OvStat k="ARV" v={fmt(arv)} />
-            <OvStat k="Max offer" v={deal.incomplete || mao.target == null ? "—" : fmt(mao.target)} />
-            <OvStat k="ROI" v={deal.incomplete ? "—" : pct(m.roi)} />
-            <OvStat k="Kappa cash" v={deal.incomplete ? "—" : fmt(m.cashIn)} />
-          </div>
-        </OvCard>
-        <OvCard icon="cal" title="Project management" onOpen={() => onGo("manage")} openLabel="Stages and milestones">
-          {pm}
-        </OvCard>
-        <OvCard icon="chart" title="Accounting" onOpen={() => onGo("expenses")} openLabel="Expenses & Documents">
-          {stage === "sold" ? (
-            <React.Fragment>
-              <div className="ov-pair">
-                <OvStat k="Actual profit" v={fmt(actualProfit)} tone={actualProfit < 0 ? T.red : undefined} big />
-                <OvStat k="Against plan" v={(actualProfit - plan >= 0 ? "+" : "") + fmt(actualProfit - plan)} tone={actualProfit - plan >= 0 ? T.green : T.red} h={`plan ${fmt(plan)}`} />
-              </div>
-              <div className="ov-list">
-                <div>
-                  <span>Total spent</span>
-                  <em>{fmt(spent)}</em>
-                </div>
-                <div>
-                  <span>Ledger entries</span>
-                  <em>{actuals.length}</em>
-                </div>
-              </div>
-            </React.Fragment>
-          ) : (
-            <React.Fragment>
-              <div className="ov-pair">
-                <OvStat k="Rehab spent" v={fmt(rSpent)} tone={rTone === "red" ? T.red : rTone === "amber" ? T.amber : undefined} big />
-                <OvStat k="Rehab budget" v={fmt(rBudget)} h={rBudgetFrom} />
-              </div>
-              <BudgetBar spent={rSpent} budget={rBudget} work={stage === "rehab" ? mp : null} />
-              <div className="ov-note">
-                {rBudget > 0 ? `${Math.round((rSpent / rBudget) * 100)}% of budget spent${stage === "rehab" && mp != null ? `, ${mp}% of work done` : ""}` : "No rehab budget yet"}
-              </div>
-              <div className="ov-list">
-                <div>
-                  <span>Paid so far</span>
-                  <em>{fmt(pos.paid)}</em>
-                </div>
-                <div>
-                  <span>Owed, not paid yet</span>
-                  <em>{fmt(pos.owedTotal)}</em>
-                </div>
-                {pos.estTotal > 0 && (
-                  <div>
-                    <span>Estimated, not recorded</span>
-                    <em>{fmt(pos.estTotal)}</em>
-                  </div>
-                )}
-                <div className="fin-total">
-                  <span>Committed to date</span>
-                  <em>{fmt(pos.committed)}</em>
-                </div>
-              </div>
-              {position && (
-                <button className="link-btn ov-more" onClick={() => setPosOpen(true)}>
-                  Position today <Icon name="chevron" size={13} />
-                </button>
-              )}
-            </React.Fragment>
-          )}
-        </OvCard>
-        <FinancingCard L={finL} investors={finInv} pos={finPos} soldOn={soldOn} asOf={soldOn && soldOn < today ? soldOn : today} onOpen={() => setFinOpen(true)} />
-      </div>
-      {posOpen && position && <PositionWindow {...position} actuals={actuals} mgmt={mgmt} m={m} stage={stage} setActuals={setActuals || (() => {})} setMgmt={setMgmt} onClose={() => setPosOpen(false)} />}
-      {finOpen && (
-        <FinancingWindow
-          L={finL}
-          investors={finInv}
-          draws={mgmt.draws}
-          spend={finSpendNow}
-          today={soldOn && soldOn < today ? soldOn : today}
-          payoffDate={finPayoffDefault(fin, mgmt, uw || {}, today)}
-          setFinancing={setFinancing}
-          setDraws={setDraws}
-          addLog={addLog || (() => {})}
-          onClose={() => setFinOpen(false)}
-        />
+      {stage === "rehab" && <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />}
+      {stage === "rehab" && rc.waiting && (
+        <div className="ov-wait">
+          <Icon name="clock" size={16} />
+          <span>
+            <b>The rehab hasn't started.</b> {rc.gap != null ? `${rc.gap} day${rc.gap === 1 ? "" : "s"} since closing.` : ""}
+          </span>
+          <button className="link-btn" onClick={() => onOpenStage("rehab")}>
+            Mark it started
+          </button>
+        </div>
       )}
+      <div className="pf-strip strip-4 ov-now">
+        {kpis.map(([l, v, tone, hint, to]) => {
+          const [icon, look] = tileLook(l);
+          const bad = tone === T.red || tone === T.amber;
+          return (
+            <button key={l} className={"pf-tile t-" + look} onClick={() => go(to)} title={`Open ${to.startsWith("stage:") ? stageMeta(to.slice(6)).label : (PROJECT_NAV.find((x) => x[0] === to) || [, to])[1]}`}>
+              <span className="pf-ico">
+                <Icon name={icon} size={22} stroke={2} />
+              </span>
+              <div className="pf-tile-b">
+                <span>{l}</span>
+                <b style={bad ? { color: tone } : undefined}>{v}</b>
+                {hint ? <em className={"pill p-" + (tone === T.red ? "red" : tone === T.amber ? "amber" : "gray")}>{hint}</em> : null}
+              </div>
+            </button>
+          );
+        })}
+      </div>
       <div className="ov-ops">
-        <NextUp stage={stage} mgmt={mgmt} setMgmt={setMgmt} address={address} by={userEmail || ""} addLog={addLog || (() => {})} onGo={onGo} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />
+        <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
         <div className="ov-side">
-          <OvCard icon="cal" title="Key dates">
+          {health && (
+            <OvCard icon="alert" title="Status and risks" tone={health.key === "risk" ? "red" : health.key === "watch" ? "amber" : "green"} right={<HealthPill h={health} />}>
+              {alerts.length === 0 ? (
+                <div className="ov-ok">Nothing needs attention.</div>
+              ) : (
+                alerts.map((a, i) => (
+                  <div key={i} className={"ov-alert " + a.lvl}>
+                    <i />
+                    <span>{a.text}</span>
+                  </div>
+                ))
+              )}
+            </OvCard>
+          )}
+          <OvCard icon="cal" title="Key dates" onOpen={() => onOpenStage(curKey === "dead" ? "analyzing" : curKey)} openLabel="Edit">
             <div className="ov-k">Transaction</div>
             {tx.map(dateRow)}
             <div className="ov-k" style={{ marginTop: 12 }}>
@@ -1706,18 +1529,6 @@ function ProjectOverview({ address, mapsKey, folderId, photosUrl, setPhotosUrl, 
             {cx.map(dateRow)}
           </OvCard>
           <ContactsPanel contacts={mgmt.contacts || []} upd={upd} directory={directory} onDirAdd={onDirAdd} onOpenDirectory={onOpenDirectory} onOpenContact={onOpenContact} />
-          <OvCard icon="pulse" title="Recent activity" onOpen={() => onGo("manage")} openLabel="Activity log">
-            {log.length === 0 && <div className="dcard-empty">Stage changes and updates show up here.</div>}
-            {log.map((l) => (
-              <div key={l.id} className="ov-log">
-                <em>
-                  {fmtTs(l.ts)}
-                  {l.by ? `, ${nameOnly(l.by)}` : ""}
-                </em>
-                <span>{l.text}</span>
-              </div>
-            ))}
-          </OvCard>
         </div>
       </div>
     </div>

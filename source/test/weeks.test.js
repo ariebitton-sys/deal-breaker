@@ -158,7 +158,7 @@ const deal = {
   assert(pay(0).querySelector(".lw-when-d").textContent === wkDate(1, day(14)) && pay(2).querySelector(".lw-when-d").textContent === wkDate(3, day(14)), "a later planned start: every weekly date moves with it");
 
   console.log("5. The rehab starts");
-  await click(nav(/^Stages and milestones$/));
+  await t.stagePanel("Rehab");
   const wait = d.querySelector(".rehab-wait");
   await setVal(wait.querySelector('[aria-label="Rehab start date"]'), day(-1));
   await click(btn("Mark rehab started", wait));

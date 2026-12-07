@@ -135,7 +135,7 @@ const deal = {
   await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("12 Gantt Ln")));
   await sleep(30);
   await settle(8);
-  assert([...doc.querySelectorAll(".ptabs button")].map((b) => b.textContent).join("|").includes("Stages and milestones|Schedule|Expenses"), "a Schedule tab after Stages and milestones");
+  assert([...doc.querySelectorAll(".sidebar .sb-pnav .sb-grp")].some((g) => /^Project management/.test(g.textContent) && /Tasks/.test(g.textContent) && /Schedule/.test(g.textContent)), "v95: Schedule in the menu under Project management, with Tasks");
   await click(nav(/^Schedule/));
   assert(G() && rows().length === 3 && rows()[1].querySelector(".gt-date").value === addWork(monday, 5), "the three milestones, one after the other, 5 work days each");
   assert(finish() === mmdd(addWork(monday, 14)) && /15 work days/.test(G().querySelector(".gt-sum").textContent), `finish ${finish()}: 15 work days from the rehab start`);
@@ -213,13 +213,14 @@ const deal = {
   await click(tool("Auto schedule"));
   assert(row("Rough-ins").querySelector(".gt-date").value === was && row("Rough-ins").querySelector('[aria-label="Auto schedule"]').checked, "Auto schedule: back to following its predecessor");
 
-  console.log("10. Done is the same milestone on the Stages tab");
-  await click(nav(/^Stages and milestones/));
-  const ms3 = [...doc.querySelectorAll(".milestones > div")].find((d) => d.textContent.includes("Demo & cleanout"));
-  assert(ms3 && /^Done/.test(ms3.querySelector("button").textContent), "Stages and milestones: Demo & cleanout is Done");
-  await click(ms3.querySelector("button"));
-  await click(btn("Schedule", doc.querySelector(".milestones").parentElement));
-  assert(G() && !row("Demo & cleanout").querySelector(".gt-done").checked, "cycled back to To do there; its Schedule button opens this tab, unticked here");
+  console.log("10. Done is the same milestone on the project's Tasks (v95; was the Stages tab)");
+  await click(nav(/^Tasks/));
+  await click(btn(/Rehab schedule/, doc.querySelector(".pt-lists")));
+  const ms3 = doc.querySelector('.pt-panel input[aria-label="Not done: Demo & cleanout"]');
+  assert(ms3 && ms3.checked, "Tasks → Rehab schedule: Demo & cleanout is done");
+  await click(ms3);
+  await click(btn("Open the Schedule", doc.querySelector(".pt-panel")));
+  assert(G() && !row("Demo & cleanout").querySelector(".gt-done").checked, "unticked there; its Open the Schedule link opens this tab, unticked here");
 
   console.log("11. Full screen and PDF");
   await click(tool("Full screen"));

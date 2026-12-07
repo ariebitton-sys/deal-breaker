@@ -48,7 +48,8 @@ const deal = {
   const saved = () => JSON.parse(drive.files[fid].content);
   const w = () => doc.querySelector(".pos-w");
   const hero = (k) => [...w().querySelectorAll(".xw-hero > div")].find((d) => d.querySelector("span").textContent === k).querySelector("b").textContent;
-  const accounting = () => [...doc.querySelectorAll(".ov-console > .dcard")].find((c) => c.querySelector(".dcard-h") && /Accounting/.test(c.querySelector(".dcard-h").textContent));
+  // v95: the Overview's Accounting card is gone; Position today opens from the ledger on Expenses
+  const accounting = () => doc.querySelector(".xd-ledger");
 
   // what the statement should say
   const paid = 100000 + 700 - 892.21 + 12050;
@@ -60,7 +61,7 @@ const deal = {
   const util = 200 * months;
   const committed = paid + owed + tax + ins + util;
 
-  console.log("1. The Accounting card adds it up");
+  console.log("1. Position today adds it up (v95: from the ledger; was the overview's Accounting card)");
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
   await sleep(40);
   await settle(10);
@@ -68,13 +69,16 @@ const deal = {
   await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("99 Ledger Ln")));
   await sleep(30);
   await settle(10);
-  const ac = accounting().textContent;
-  assert(ac.includes("Paid so far" + money(paid)) && ac.includes("Owed, not paid yet" + money(owed)), `paid ${money(paid)}, owed ${money(owed)} (the open bill, lender interest, the fee, the investor return)`);
-  assert(ac.includes("Estimated, not recorded" + money(tax + ins + util)) && ac.includes("Committed to date" + money(committed)), `estimated ${money(tax + ins + util)}; committed ${money(committed)}`);
+  await click(nav(/^Expenses/));
+  await click(btn("Position today", accounting()));
+  assert(hero("Paid") === money(paid) && hero("Owed, not paid yet") === money(owed), `paid ${money(paid)}, owed ${money(owed)} (the open bill, lender interest, the fee, the investor return)`);
+  assert(hero("Committed to date") === money(committed), `committed ${money(committed)} (estimated ${money(tax + ins + util)} included)`);
+  doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle(3);
 
   console.log("1b. The numbers strip under the address");
   const kpi = (k) => [...doc.querySelectorAll(".kpi-tile")].find((x) => x.querySelector(".kpi-k").textContent === k);
-  assert(doc.querySelectorAll(".kpi-strip .kpi-tile").length === 6 && doc.querySelector(".ov > .kpi-strip + .ov-hero"), "six tiles, above the map card");
+  assert(doc.querySelectorAll(".kpi-strip .kpi-tile").length === 6 && doc.querySelector(".kpi-strip + .xd"), "six tiles, above the ledger on Expenses (v95; were on the overview)");
   assert(/^Profit at analysis\$[\d,]+Grade .+plan not saved$/.test(kpi("Profit at analysis").textContent), "profit at analysis, flagged when no plan is saved");
   assert(kpi("Spent so far").textContent === "Spent so far" + money(paid) + "+ " + money(owed) + " owed, not paid yet", "spent so far, with what is owed");
   assert(kpi("Paying interest on").textContent === "Paying interest on$90,0001.5% a month, $44.38 a day", "paying interest on $90,000");

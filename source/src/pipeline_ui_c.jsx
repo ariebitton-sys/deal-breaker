@@ -20,89 +20,6 @@ function marketProjection(mgmt, dealInputs) {
   const projHold = held != null ? Math.max(dealInputs.holdMonths || 0, Math.round(held * 10) / 10) : dealInputs.holdMonths || 0;
   return { projHold, inputs: { ...dealInputs, holdMonths: projHold }, assumed: !mgmt.buyer.expectedClosing };
 }
-function StageSection({ st, open, onToggle, summary, current, children }) {
-  const meta = stageMeta(st);
-  return (
-    <section className={"stg" + (current ? " cur" : "") + (open ? " open" : "")} style={stageVars(st)}>
-      <button className="stg-head" onClick={onToggle} aria-expanded={open}>
-        <span className="stg-ico">
-          <Icon name={meta.icon || "scan"} size={18} stroke={2} />
-        </span>
-        <span className="stg-title">{meta.label}</span>
-        {current && <span className="stg-cur">Current stage</span>}
-        <span className="stg-sum">{!open ? summary : ""}</span>
-        <span className="stg-chev">
-          <Icon name="chevron" size={18} />
-        </span>
-      </button>
-      {open && <div className="stg-body">{children}</div>}
-    </section>
-  );
-}
-function Checklist({ items, onChange, by, gate }) {
-  const [draft, setDraft] = useState("");
-  const done = items.filter((i) => i.done).length;
-  const toggle = (id) =>
-    onChange(items.map((i) => (i.id === id ? { ...i, done: !i.done, doneAt: !i.done ? new Date().toISOString() : "", by: !i.done ? by : "" } : i)));
-  const add = () => {
-    if (!draft.trim()) return;
-    onChange([...items, { id: uid(), label: draft.trim(), done: false, custom: true, addedAt: new Date().toISOString() }]);
-    setDraft("");
-  };
-  return (
-    <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, ...subHead() }}>
-        <span>Checklist</span>
-        <span style={{ fontFamily: MONO, color: T.txtMute, letterSpacing: 0 }}>
-          {done}/{items.length}
-        </span>
-        <div style={{ flex: 1 }}>
-          <Bar pct={items.length ? (done / items.length) * 100 : 0} color={T.green} h={5} />
-        </div>
-      </div>
-      {items.map((i) => (
-        <div key={i.id} style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "6px 0", borderBottom: `1px solid ${T.border}` }}>
-          <input type="checkbox" checked={!!i.done} onChange={() => toggle(i.id)} style={{ cursor: "pointer" }} />
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <span style={{ fontSize: 13, color: i.done ? T.txtMute : T.txt, textDecoration: i.done ? "line-through" : "none" }}>{i.label}</span>
-            {i.note && !i.done && <span style={{ display: "block", fontSize: 12, color: T.txtMute, marginTop: 1 }}>{i.note}</span>}
-            {i.due && !i.done && <span style={{ display: "block", fontSize: 12, color: i.due < todayISO() ? T.red : T.txtMute, marginTop: 1 }}>Due {fmtDate(i.due)}</span>}
-            {gate && !i.done && (() => {
-              const g = gate(i);
-              return g && !g.ok ? <span className="ck-later">On the task board {g.why}</span> : null;
-            })()}
-          </span>
-          {i.url && (
-            <a href={i.url} target="_blank" rel="noopener noreferrer" className="ck-link" title="Open the provider's page">
-              Open <Icon name="link" size={12} />
-            </a>
-          )}
-          {i.done && i.doneAt && (
-            <span style={{ fontSize: 10, color: T.txtMute, fontFamily: MONO }}>
-              {fmtDateShort(isoOf(new Date(i.doneAt)))}
-              {i.by ? `, ${nameOnly(i.by)}` : ""}
-            </span>
-          )}
-          <button onClick={() => onChange(items.filter((x) => x.id !== i.id))} title="Remove" aria-label="Remove item" style={iconBtn()}>
-            <Icon name="x" size={13} />
-          </button>
-        </div>
-      ))}
-      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-          placeholder="Add a checklist item…"
-          style={{ ...inSt(), fontSize: 12.5, padding: "7px 9px" }}
-        />
-        <button onClick={add} style={smallBtn(T.teal, "#fff")}>
-          +
-        </button>
-      </div>
-    </div>
-  );
-}
 function MiniRow({ label, value, color, strong }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "5px 0", borderBottom: `1px solid ${T.border}`, gap: 10 }}>
@@ -418,26 +335,10 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
   const rc = rehabClock(mgmt, today);
   const plan = rc.plan;
   const elapsed = rc.day;
-  const [ms, setMs] = useState("");
   // v88: the planned start (what the Schedule and the payments tied to it count from until work starts)
   const planned = (r.sched && r.sched.start) || "";
   const sa = rehabStartActs(mgmt, setMgmt, addLog);
   const [startOn, setStartOn] = useState(() => (planned && planned <= today ? planned : today));
-  const cycle = (id) =>
-    upd(
-      "rehab.milestones",
-      r.milestones.map((x) => {
-        if (x.id !== id) return x;
-        const next = x.status === "todo" ? "doing" : x.status === "doing" ? "done" : "todo";
-        if (next === "done") addLog(`Milestone done: ${x.label}`);
-        return { ...x, status: next, doneAt: next === "done" ? new Date().toISOString() : "", by: next === "done" ? by : "" };
-      }),
-    );
-  const STATUS = {
-    todo: ["To do", T.txtMute],
-    doing: ["In progress", T.txt],
-    done: ["Done", T.green],
-  };
   return (
     <div>
       <div className="field-grid-2" style={grid2}>
@@ -492,134 +393,24 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
           </div>
         )
       )}
-      <div className="field-grid-2" style={{ ...grid2, marginTop: 4, marginBottom: 6 }}>
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: T.txtDim, marginBottom: 4 }}>
-            <span>Schedule</span>
-            <span style={{ fontFamily: MONO, color: plan != null && elapsed > plan ? T.red : T.txt }}>
-              {elapsed != null ? `day ${Math.max(0, elapsed)}` : "not started"}
-              {plan != null ? ` of ${plan}` : ""}
-            </span>
-          </div>
-          <Bar pct={plan > 0 ? (elapsed / plan) * 100 : 0} color={plan != null && elapsed > plan ? T.red : T.txt} />
-        </div>
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: T.txtDim, marginBottom: 4 }}>
-            <span>Budget {uwBaseline ? "(original)" : ""}</span>
-            <span style={{ fontFamily: MONO, color: spentPct > 110 ? T.red : spentPct > 100 ? T.amber : T.txt }}>
-              {fmt(spent)} / {fmt(budget)}
-            </span>
-          </div>
-          <Bar pct={spentPct} color={spentPct > 110 ? "#DC2626" : spentPct > 100 ? "#F59E0B" : T.txt} marker={mp} />
-          <div style={{ fontSize: 10.5, color: T.txtMute, marginTop: 3 }}>
-            {fmt(budget - spent)} {budget - spent >= 0 ? "remaining" : "over"}, bar = spent, line = work done ({mp != null ? mp : 0}%)
-          </div>
-        </div>
-      </div>
-      <div style={{ ...subHead(), display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span>Milestones</span>
-        <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {msBudget > 0 && (
-            <span style={{ fontFamily: MONO, color: T.txtDim, letterSpacing: 0, textTransform: "none" }} title="Sum of milestone budgets (from the SOW)">
-              SOW budget {fmt(msBudget)}
-            </span>
-          )}
-          <span style={{ fontFamily: MONO, color: T.txtMute, letterSpacing: 0 }} title={milestonesWeighted(r.milestones) ? "Weighted by milestone budget" : "Each milestone counts the same"}>
-            {mp != null ? mp : 0}% complete{milestonesWeighted(r.milestones) ? " (by $)" : ""}
-          </span>
+      {/* v95: the rehab's stages (the contractor's sections) and their progress live on the Schedule */}
+      <div className="stp-ms">
+        <span>
+          <b>Rehab stages:</b> {r.milestones.length ? `${r.milestones.filter((x) => x.status === "done").length} of ${r.milestones.length} done${mp != null ? `, ${mp}% of the work` : ""}` : "none yet"}
+          {msBudget > 0 ? `, SOW budget ${fmt(msBudget)}` : ""}. Their dates and progress are on the Schedule.
+        </span>
+        <span className="stp-ms-acts">
           {onSchedule && (
-            <button onClick={onSchedule} style={{ ...smallBtn(T.glass, T.txt), textTransform: "none", letterSpacing: 0 }} title="Durations, dependencies and dates on a Gantt chart">
-              Schedule
+            <button onClick={onSchedule} style={smallBtn(T.glass, T.txt)}>
+              Open the Schedule
             </button>
           )}
           {onImportSow && (
-            <button onClick={onImportSow} style={{ ...smallBtn(T.glass, T.violet), textTransform: "none", letterSpacing: 0 }}>
+            <button onClick={onImportSow} style={smallBtn(T.glass, T.violet)}>
               Read SOW
             </button>
           )}
         </span>
-      </div>
-      <div className="milestones" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(230px,1fr))", gap: 6 }}>
-        {r.milestones.map((x) => {
-          const [lbl, c] = STATUS[x.status] || STATUS.todo;
-          // v92: the work package a stage belongs to, when there are several (the house, the garage)
-          const xpk = x.pk && pkList(mgmt).length > 1 ? pkById(mgmt, x.pk) : null;
-          return (
-            <div
-              key={x.id}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "6px 8px",
-                borderRadius: 4,
-                border: `1px solid ${x.status === "done" ? T.green + "55" : T.border}`,
-                background: x.status === "done" ? `${T.green}0d` : x.status === "doing" ? "#F3F4F6" : "transparent",
-              }}
-            >
-              <button
-                onClick={() => cycle(x.id)}
-                title="Click to change status"
-                style={{
-                  border: `1px solid ${c}66`,
-                  background: `${c}18`,
-                  color: c,
-                  borderRadius: 4,
-                  fontSize: 10,
-                  fontWeight: 800,
-                  padding: "3px 8px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                  fontFamily: FONT,
-                }}
-              >
-                {lbl}
-              </button>
-              <span style={{ flex: 1, minWidth: 0 }} title={x.scope || ""}>
-                <span style={{ display: "block", fontSize: 12, color: x.status === "done" ? T.txtDim : T.txt }}>{x.label}</span>
-                {(num(x.budget) > 0 || x.scope || xpk) && (
-                  <span style={{ display: "block", fontSize: 10.5, color: T.txtMute, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {xpk && (
-                      <span className={"ms-pk s-" + pkStatus(xpk)} title={`${xpk.name}: ${PK_STATUS_LABEL[pkStatus(xpk)]}`}>
-                        {xpk.name}
-                      </span>
-                    )}
-                    {num(x.budget) > 0 && <b style={{ fontFamily: MONO, color: T.txtDim }}>{fmt(num(x.budget))}</b>}
-                    {num(x.budget) > 0 && x.scope ? ", " : ""}
-                    {x.scope}
-                  </span>
-                )}
-              </span>
-              <button onClick={() => upd("rehab.milestones", r.milestones.filter((y) => y.id !== x.id))} style={iconBtn()}>
-                ×
-              </button>
-            </div>
-          );
-        })}
-      </div>
-      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-        <input
-          value={ms}
-          onChange={(e) => setMs(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && ms.trim()) {
-              upd("rehab.milestones", [...r.milestones, { id: uid(), label: ms.trim(), status: "todo" }]);
-              setMs("");
-            }
-          }}
-          placeholder="Add a milestone…"
-          style={{ ...inSt(), fontSize: 12.5, padding: "7px 9px" }}
-        />
-        <button
-          onClick={() => {
-            if (!ms.trim()) return;
-            upd("rehab.milestones", [...r.milestones, { id: uid(), label: ms.trim(), status: "todo" }]);
-            setMs("");
-          }}
-          style={smallBtn(T.teal, "#fff")}
-        >
-          +
-        </button>
       </div>
       {rehabFunding === "draws" && <DrawsPanel draws={mgmt.draws} upd={upd} m={m} drawFee={drawFee} addLog={addLog} />}
     </div>
@@ -877,44 +668,6 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
 }
 
 // ----- Right column panels -----
-function KeyDates({ mgmt, analysisDate }) {
-  const today = todayISO();
-  const c = mgmt.contract;
-  const rows = [
-    ["Analyzed", analysisDate],
-    ["Contract signed", c.date],
-    ["Inspection period ends", c.inspectionEnd],
-    [mgmt.closing.date ? null : "Expected closing", c.expectedClosing],
-    ["Purchase closed", mgmt.closing.date],
-    ["Rehab started", mgmt.rehab.startDate],
-    [mgmt.rehab.endDate ? null : "Rehab target", mgmt.rehab.targetEnd],
-    ["Rehab completed", mgmt.rehab.endDate],
-    ["Listed", mgmt.listing.date],
-    ["Buyer under contract", mgmt.buyer.date],
-    ["Buyer inspection ends", mgmt.buyer.inspectionEnd],
-    [mgmt.sale.date ? null : "Expected sale closing", mgmt.buyer.expectedClosing],
-    ["Sold", mgmt.sale.date],
-  ]
-    .filter(([l, d]) => l && d)
-    .sort((a, b) => a[1].localeCompare(b[1]));
-  return (
-    <Panel title="Key Dates" accent={T.teal} icon="cal" tone="blue">
-      {rows.length === 0 && <div style={{ fontSize: 12, color: T.txtMute }}>Dates appear here as the deal moves forward.</div>}
-      {rows.map(([l, d]) => {
-        const dd = daysBetween(today, d);
-        const future = dd > 0;
-        return (
-          <div key={l} style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 0", borderBottom: `1px solid ${T.border}` }}>
-            <span style={{ width: 7, height: 7, borderRadius: "50%", background: future ? "#D1D5DB" : T.txt, flexShrink: 0 }} />
-            <span style={{ flex: 1, fontSize: 12.5, color: T.txt }}>{l}</span>
-            <span style={{ fontFamily: MONO, fontSize: 11.5, color: T.txtDim }}>{fmtDate(d)}</span>
-            {future && dd <= 30 && <span style={{ fontSize: 10.5, color: dd <= 7 ? T.txt : T.txtMute, fontWeight: 700 }}>{relDays(dd)}</span>}
-          </div>
-        );
-      })}
-    </Panel>
-  );
-}
 function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const blank = { role: CONTACT_ROLES[0], name: "", company: "", phone: "", email: "" };
   const [d, setD] = useState(blank);
@@ -938,7 +691,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
   return (
     <OvCard
       icon="users"
-      title="Contacts"
+      title="Project team"
       className="ov-contacts"
       right={
         !adding && (
@@ -1174,261 +927,117 @@ function LogChanges({ e }) {
     </div>
   );
 }
-function ActivityLog({ log, upd, addLog, userEmail }) {
-  const [text, setText] = useState("");
-  const [link, setLink] = useState("");
-  const [showLink, setShowLink] = useState(false);
-  const add = () => {
-    if (!text.trim()) return;
-    const l = link.trim() ? (/^https?:\/\//i.test(link.trim()) ? link.trim() : "https://" + link.trim()) : "";
-    addLog(text.trim(), l);
-    setText("");
-    setLink("");
-    setShowLink(false);
-  };
-  return (
-    <Panel title="Activity Log" kicker={`${log.length}`} icon="pulse" tone="gray">
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) add();
-        }}
-        rows={2}
-        placeholder="Site visit, contractor update, call with the title company…"
-        style={{ ...inSt(), resize: "vertical", lineHeight: 1.5, fontSize: 12.5 }}
-      />
-      {showLink && (
-        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Photo / document link (optional)" style={{ ...inSt(), marginTop: 6, fontSize: 12 }} />
-      )}
-      <div style={{ display: "flex", gap: 6, marginTop: 6, justifyContent: "space-between" }}>
-        <button onClick={() => setShowLink((s) => !s)} style={smallBtn(T.glass, T.txtDim)}>
-          {showLink ? "Remove link" : "Add link"}
-        </button>
-        <button onClick={add} disabled={!text.trim()} style={smallBtn(text.trim() ? T.txt : T.glass, text.trim() ? "#fff" : T.txtMute)}>
-          Add update
-        </button>
-      </div>
-      <div style={{ marginTop: 10, maxHeight: 420, overflowY: "auto" }}>
-        {log.length === 0 && <div style={{ fontSize: 12, color: T.txtMute }}>Every stage change and update lands here, with who and when.</div>}
-        {log.map((e) => (
-          <div key={e.id} style={{ padding: "7px 0", borderBottom: `1px solid ${T.border}` }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-              <span style={{ fontSize: 10.5, fontFamily: MONO, color: T.txtMute }}>{fmtTs(e.upd || e.ts)}</span>
-              {e.by && <span style={{ fontSize: 10.5, fontWeight: 700, color: T.teal }}>{nameOnly(e.by)}</span>}
-              <span style={{ flex: 1 }} />
-              {(!e.by || e.by === userEmail) && (
-                <button onClick={() => upd("log", log.filter((x) => x.id !== e.id))} title="Delete" style={{ ...iconBtn(), fontSize: 12 }}>
-                  ×
-                </button>
-              )}
-            </div>
-            <div style={{ fontSize: 12.5, color: e.kind === "clash" ? T.amber : e.auto ? T.txtDim : T.txt, lineHeight: 1.45, whiteSpace: "pre-wrap", fontStyle: e.auto ? "italic" : "normal" }}>
-              {e.text}
-            </div>
-            <LogChanges e={e} />
-            {e.link && (
-              <a href={e.link} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11.5, color: T.teal }}>
-                {e.link.replace(/^https?:\/\//, "").slice(0, 48)}
-              </a>
-            )}
-          </div>
-        ))}
-      </div>
-    </Panel>
-  );
-}
-
-// ----- The tab -----
-function ManagementTab(p) {
-  const { stage, mgmt, setMgmt, m, deal, uwBaseline, actuals, actualSale, dealInputs, userEmail, analysisDate } = p;
-  const today = todayISO();
+// ----- v95: a stage's details, in a panel opened from the stage bar on the Overview -----
+// (was the "Stages and milestones" tab: its checklists are on Tasks, its milestones on the Schedule, its log on
+// the Activity log; what's left is each stage's own prices, dates and offers)
+function StagePanel(p) {
+  const { stageKey, stage, mgmt, setMgmt, m, uwBaseline, actuals, actualSale, dealInputs, userEmail, onClose, onPick, onGoTasks } = p;
   const dead = stage === "dead";
   const curKey = dead ? (mgmt.dead && mgmt.dead.fromStage) || "analyzing" : stage;
   const curIdx = Math.max(0, stageIdx(curKey));
-  const [open, setOpen] = useState(() => ({ [curKey]: true }));
-  useEffect(() => setOpen((o) => ({ ...o, [curKey]: true })), [curKey]);
+  const key = stageKey === "dead" && !dead ? curKey : stageKey;
   const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
   const addLog = (text, link) =>
-    setMgmt((mm) => ({ ...mm, log: [{ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, link: link || "" }, ...mm.log] }));
-  const spent = sumActuals(actuals);
-  const rehabSpent = sumActuals(actuals, "Rehab / Construction");
-  const budget = uwBaseline ? uwBaseline.m.repair : m.repair;
-  const mp = milestonePct(mgmt.rehab.milestones);
+    setMgmt((mm) => ({ ...mm, log: [{ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, link: link || "", auto: true }, ...mm.log] }));
+  useEffect(() => {
+    const k = (e) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, []);
   const c = mgmt.contract;
-  const kpis = (() => {
-    if (dead)
-      return [
-        ["Status", "Dead", T.red, mgmt.dead ? mgmt.dead.reason : ""],
-        ["Since", fmtDate(mgmt.dead && mgmt.dead.date), T.txtDim],
-        ["Was in", stageMeta(curKey).label, stageMeta(curKey).color],
-        ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), T.txtDim],
-      ];
-    if (stage === "analyzing") {
-      const lo = mgmt.offers[mgmt.offers.length - 1];
-      return [
-        ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, deal.tier],
-        ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red],
-        ["Max allowable offer", p.mao.target == null ? "—" : fmt(p.mao.target), T.teal, p.mao.walk != null ? `walk away above ${fmt(p.mao.walk)}` : ""],
-        ["Last offer", lo ? fmt(num(lo.amount)) : "—", T.blue, lo ? `${lo.status}, ${fmtDateShort(lo.date)}` : "none sent"],
-      ];
-    }
-    if (stage === "contract") {
-      const dc = daysBetween(today, c.expectedClosing);
-      const di = daysBetween(today, c.inspectionEnd);
-      return [
-        ["Closing", dc == null ? "—" : dc < 0 ? `${-dc}d overdue` : `${dc} days`, dc != null && dc < 0 ? T.red : dc != null && dc <= 7 ? T.amber : T.blue, fmtDate(c.expectedClosing)],
-        ["Inspection period", di == null ? "—" : di < 0 ? "ended" : `${di} days left`, di != null && di >= 0 && di <= 3 ? T.amber : T.txtDim, fmtDate(c.inspectionEnd)],
-        ["Contract price", fmt(num(c.price)), T.txt],
-        ["Earnest money", fmt(num(c.emd)), T.violet],
-      ];
-    }
-    if (stage === "rehab") {
-      const rc = rehabClock(mgmt, today);
-      const el = rc.day;
-      const plan = rc.plan;
-      const sp = budget > 0 ? Math.round((rehabSpent / budget) * 100) : null;
-      return [
-        rc.waiting
-          ? ["Rehab", "Not started", rc.gap > 30 ? T.red : rc.gap > 14 ? T.amber : T.txt, rc.gap != null ? `${rc.gap} days since closing` : ""]
-          : ["Rehab day", el == null ? "—" : String(el), plan != null && el > plan ? T.red : T.txt, (plan != null ? `of ${plan} planned` : "") + (rc.gap != null ? `${plan != null ? ", " : ""}started ${rc.gap}d after closing` : "")],
-        ["Budget used", sp == null ? "—" : `${sp}%`, sp > 110 ? T.red : sp > 100 ? T.amber : T.txt, `${fmt(rehabSpent)} of ${fmt(budget)}`],
-        ["Work complete", mp == null ? "—" : `${mp}%`, T.green],
-        ["Forecast profit", fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, uwBaseline ? `original ${fmt(uwBaseline.m.netProfit)}` : ""],
-      ];
-    }
-    if (stage === "market") {
-      const dom = daysBetween(mgmt.listing.date, mgmt.buyer.date || today);
-      const lp = num(mgmt.listing.price);
-      const proj = marketProjection(mgmt, dealInputs);
-      const atList = lp > 0 ? calcDeal({ ...proj.inputs, arv: lp }).netProfit : null;
-      return [
-        ["Days on market", dom == null ? "—" : String(dom), dom > 60 ? T.red : dom > 30 ? T.amber : T.violet, mgmt.buyer.date ? "sale pending" : ""],
-        ["List price", fmt(lp), T.txt, mgmt.listing.prices.length > 1 ? `original ${fmt(num(mgmt.listing.prices[0].price))}` : ""],
-        ["Profit at list", atList == null ? "—" : fmt(atList), atList >= 0 ? T.green : T.red, `${proj.projHold} mo actual hold`],
-        ["Extra month costs", fmt((m.monthlyInterest || 0) + (m.totalMonthlyHold || 0)), T.txt, "interest plus holding"],
-      ];
-    }
-    // sold
-    const ap = actualSale - spent;
-    const plan = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
-    const hold = monthsBetween(mgmt.closing.date, mgmt.sale.date);
-    return [
-      ["Actual profit", fmt(ap), ap >= 0 ? T.green : T.red],
-      [uwBaseline ? "vs original plan" : "vs plan", (ap - plan >= 0 ? "+" : "") + fmt(ap - plan), ap - plan >= 0 ? T.green : T.red, `plan ${fmt(plan)}`],
-      ["Hold time", hold == null ? "—" : `${hold.toFixed(1)} mo`, T.violet, uwBaseline ? `planned ${uwBaseline.inputs.holdMonths} mo` : ""],
-      ["Sale price", fmt(actualSale), T.blue],
-    ];
-  })();
-  const sectionSummary = {
-    analyzing: `${mgmt.source ? `Source: ${mgmt.source}` : "Source not set"}, ${mgmt.offers.length ? `${mgmt.offers.length} offer${mgmt.offers.length === 1 ? "" : "s"} logged` : "no offers logged"}`,
-    contract: `${fmt(num(c.price))}, contract ${fmtDateShort(c.date)}, EMD ${fmt(num(c.emd))}`,
-    rehab: `closed ${fmtDateShort(mgmt.closing.date)}, ${fmt(rehabSpent)} spent, ${mp || 0}% done`,
-    market: `listed ${fmtDateShort(mgmt.listing.date)} at ${fmt(num(mgmt.listing.price))}`,
-    sold: `${fmt(actualSale)}, ${fmtDateShort(mgmt.sale.date)}`,
-  };
-  const sections = STAGES.slice(0, curIdx + 1).reverse();
+  const meta = key === "dead" ? DEAD_STAGE : stageMeta(key);
+  const ck = { contract: "contract", rehab: "rehab", market: "market" }[key];
+  const items = ck ? ((mgmt.checklists && mgmt.checklists[ck]) || []).filter((i) => !i.ut || ck !== "market") : [];
+  const reached = STAGES.slice(0, curIdx + 1);
   return (
-    <React.Fragment>
-      <div className="pf-strip strip-4 stg-strip">
-        {kpis.map(([l, v, tone, hint]) => {
-          const [icon, look] = tileLook(l);
-          const bad = tone === T.red || tone === T.amber;
-          return (
-            <div key={l} className={"pf-tile t-" + look}>
-              <span className="pf-ico">
-                <Icon name={icon} size={22} stroke={2} />
-              </span>
-              <div className="pf-tile-b">
-                <span>{l}</span>
-                <b style={bad ? { color: tone } : undefined}>{v}</b>
-                {hint ? <em className={"pill p-" + (tone === T.red ? "red" : tone === T.amber ? "amber" : "gray")}>{hint}</em> : null}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="actuals-two-col" style={{ display: "grid", gap: 16, alignItems: "start" }}>
-        <div>
-          {sections.map((s) => (
-            <StageSection
-              key={s.key}
-              st={s.key}
-              current={s.key === curKey && !dead}
-              open={!!open[s.key]}
-              onToggle={() => setOpen((o) => ({ ...o, [s.key]: !o[s.key] }))}
-              summary={sectionSummary[s.key]}
-            >
-              {s.key === "analyzing" && <OffersMade mgmt={mgmt} upd={upd} addLog={addLog} past={curKey !== "analyzing"} />}
-              {s.key === "contract" && (
-                <React.Fragment>
-                  <div className="field-grid-2" style={grid2}>
-                    <TextIn label="Contract date" type="date" value={c.date} onChange={(v) => upd("contract.date", v)} />
-                    <Field label="Contract price" value={num(c.price)} onChange={(v) => upd("contract.price", v)} prefix="$" step={1000} />
-                    <TextIn label="Inspection period ends" type="date" value={c.inspectionEnd} onChange={(v) => upd("contract.inspectionEnd", v)} />
-                    <TextIn label="Expected closing" type="date" value={c.expectedClosing} onChange={(v) => upd("contract.expectedClosing", v)} />
-                    <Field label="Earnest money (EMD)" value={num(c.emd)} onChange={(v) => upd("contract.emd", v)} prefix="$" step={500} />
-                  </div>
-                  <Checklist items={mgmt.checklists.contract || []} onChange={(v) => upd("checklists.contract", v)} by={userEmail} gate={(i) => taskGate(i, "contract", mgmt, stage)} />
-                </React.Fragment>
-              )}
-              {s.key === "rehab" && (
-                <React.Fragment>
-                  <RehabSection
-                    mgmt={mgmt}
-                    setMgmt={setMgmt}
-                    upd={upd}
-                    m={m}
-                    uwBaseline={uwBaseline}
-                    actuals={actuals}
-                    rehabFunding={p.rehabFunding}
-                    drawFee={dealInputs.drawFee}
-                    addLog={addLog}
-                    by={userEmail}
-                    onImportSow={p.onImportSow}
-                    onSchedule={p.onSchedule}
-                  />
-                  <div style={{ marginTop: 14 }}>
-                    <Checklist items={mgmt.checklists.rehab || []} onChange={(v) => upd("checklists.rehab", v)} by={userEmail} gate={(i) => taskGate(i, "rehab", mgmt, stage)} />
-                  </div>
-                </React.Fragment>
-              )}
-              {s.key === "market" && (
-                <React.Fragment>
-                  <MarketSection mgmt={mgmt} upd={upd} m={m} dealInputs={dealInputs} addLog={addLog} />
-                  <div style={{ marginTop: 14 }}>
-                    <Checklist items={mgmt.checklists.market || []} onChange={(v) => upd("checklists.market", v)} by={userEmail} gate={(i) => taskGate(i, "market", mgmt, stage)} />
-                  </div>
-                </React.Fragment>
-              )}
-              {s.key === "sold" && (
-                <SoldSection
-                  mgmt={mgmt}
-                  upd={upd}
-                  m={m}
-                  uwBaseline={uwBaseline}
-                  actuals={actuals}
-                  actualSale={actualSale}
-                  setActualSale={p.setActualSale}
-                  arv={p.arv}
-                  holdMonths={p.holdMonths}
-                  purchase={p.purchase}
-                />
-              )}
-            </StageSection>
+    <div className="dv-back no-print" onClick={onClose}>
+      <aside className="dv stp" role="dialog" aria-label={`${meta.label} details`} onClick={(e) => e.stopPropagation()} style={stageVars(key)}>
+        <header className="dv-h stp-h">
+          <span className="stp-ico">
+            <Icon name={meta.icon || "scan"} size={18} stroke={2} />
+          </span>
+          <div className="dv-h-txt">
+            <span className="dv-k">{key === "dead" ? "Dead deal" : `Stage ${stageIdx(key) + 1} of ${STAGES.length}${key === curKey && !dead ? ", current" : ""}`}</span>
+            <h3>{meta.label}</h3>
+          </div>
+          <button className="dv-x" onClick={onClose} aria-label="Close">
+            <Icon name="x" size={16} />
+          </button>
+        </header>
+        <div className="stp-tabs" role="tablist" aria-label="Stages">
+          {reached.map((s) => (
+            <button key={s.key} role="tab" aria-selected={s.key === key} className={"stp-tab" + (s.key === key ? " on" : "")} style={stageVars(s.key)} onClick={() => onPick(s.key)}>
+              <i />
+              {s.label}
+            </button>
           ))}
           {dead && (
-            <Panel title="Why it died" accent={T.red} icon="alert" tone="red">
-              <SelectIn label="Reason" value={mgmt.dead && mgmt.dead.reason} onChange={(v) => upd("dead.reason", v)} options={DEAD_REASONS} />
-              <TextIn label="Note" value={mgmt.dead && mgmt.dead.note} onChange={(v) => upd("dead.note", v)} />
-            </Panel>
+            <button role="tab" aria-selected={key === "dead"} className={"stp-tab" + (key === "dead" ? " on" : "")} style={stageVars("dead")} onClick={() => onPick("dead")}>
+              <i />
+              Dead
+            </button>
           )}
         </div>
-        <div>
-          <KeyDates mgmt={mgmt} analysisDate={analysisDate} />
-          <ActivityLog log={mgmt.log} upd={upd} addLog={addLog} userEmail={userEmail} />
+        <div className="stp-body">
+          {key === "analyzing" && <OffersMade mgmt={mgmt} upd={upd} addLog={addLog} past={curKey !== "analyzing"} />}
+          {key === "contract" && (
+            <div className="field-grid-2" style={grid2}>
+              <TextIn label="Contract date" type="date" value={c.date} onChange={(v) => upd("contract.date", v)} />
+              <Field label="Contract price" value={num(c.price)} onChange={(v) => upd("contract.price", v)} prefix="$" step={1000} />
+              <TextIn label="Inspection period ends" type="date" value={c.inspectionEnd} onChange={(v) => upd("contract.inspectionEnd", v)} />
+              <TextIn label="Expected closing" type="date" value={c.expectedClosing} onChange={(v) => upd("contract.expectedClosing", v)} />
+              <Field label="Earnest money (EMD)" value={num(c.emd)} onChange={(v) => upd("contract.emd", v)} prefix="$" step={500} />
+            </div>
+          )}
+          {key === "rehab" && (
+            <RehabSection
+              mgmt={mgmt}
+              setMgmt={setMgmt}
+              upd={upd}
+              m={m}
+              uwBaseline={uwBaseline}
+              actuals={actuals}
+              rehabFunding={p.rehabFunding}
+              drawFee={dealInputs.drawFee}
+              addLog={addLog}
+              by={userEmail}
+              onImportSow={p.onImportSow}
+              onSchedule={p.onSchedule}
+            />
+          )}
+          {key === "market" && <MarketSection mgmt={mgmt} upd={upd} m={m} dealInputs={dealInputs} addLog={addLog} />}
+          {key === "sold" && (
+            <SoldSection
+              mgmt={mgmt}
+              upd={upd}
+              m={m}
+              uwBaseline={uwBaseline}
+              actuals={actuals}
+              actualSale={actualSale}
+              setActualSale={p.setActualSale}
+              arv={p.arv}
+              holdMonths={p.holdMonths}
+              purchase={p.purchase}
+            />
+          )}
+          {key === "dead" && (
+            <div className="field-grid-2" style={grid2}>
+              <SelectIn label="Reason" value={mgmt.dead && mgmt.dead.reason} onChange={(v) => upd("dead.reason", v)} options={DEAD_REASONS} />
+              <TextIn label="Note" value={mgmt.dead && mgmt.dead.note} onChange={(v) => upd("dead.note", v)} />
+            </div>
+          )}
+          {ck && items.length > 0 && onGoTasks && (
+            <div className="stp-ck">
+              <span>
+                <b>{meta.label} checklist:</b> {items.filter((i) => i.done).length} of {items.length} done
+              </span>
+              <button className="link-btn" onClick={() => onGoTasks(ck)}>
+                Open in Tasks <Icon name="chevron" size={13} />
+              </button>
+            </div>
+          )}
         </div>
-      </div>
-    </React.Fragment>
+      </aside>
+    </div>
   );
 }

@@ -185,14 +185,15 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   assert(S.actuals.find((x) => x.id === 14).amount === 2450 && S.actuals.find((x) => x.id === 14).files.length === 1, "edits made in the window and the receipt saved");
 
   console.log("6. Utilities: the status pill writes to the checklist");
-  await click(nav(/^Project overview$/));
+  await click(nav(/^Property data$/));
   const urow = (label) => [...doc.querySelectorAll("table.util-table tbody tr")].find((r) => r.querySelector(".util-type").textContent === label);
   const pill = (label) => urow(label).querySelector(".util-st");
   assert(pill("Electric").textContent === "To do", "starts at To do");
   await click(pill("Electric"));
   await click(pill("Electric"));
   assert(pill("Electric").textContent === "Active", "To do → Confirmed → Active");
-  assert(/Permits pulled/.test(doc.querySelector(".nx").textContent) && /Roof/.test(doc.querySelector(".nx").textContent), "Next up lists the open rehab task and the milestone in progress");
+  await click(nav(/^Overview$/));
+  assert(/Permits pulled/.test(doc.querySelector(".nx").textContent) && /Roof in progress/.test(doc.querySelector(".ov-now").textContent), "Next up lists the open rehab task; the rehab stage in progress is on the Work complete number (v95)");
   await click(btn("Save deal"));
   await sleep(40);
   await settle(8);

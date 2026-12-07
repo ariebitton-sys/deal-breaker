@@ -32,6 +32,15 @@ async function openDeal(t) {
   await t.click([...t.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton Ave")));
   await t.sleep(20);
   await t.settle(10);
+  await t.click(t.nav(/^Property data$/)); // v95: the utilities are on Property data (were on the overview)
+}
+// v95: the deal's status and risks are on the Overview; look there, then come back to Property data
+async function healthText(t) {
+  await t.click(t.nav(/^Overview$/));
+  const h = [...t.doc.querySelectorAll(".ov2 section.dcard")].find((x) => /Status and risks/.test(x.textContent));
+  const out = h ? h.textContent : "";
+  await t.click(t.nav(/^Property data$/));
+  return out;
 }
 
 (async () => {
@@ -52,7 +61,7 @@ async function openDeal(t) {
   const fid = drive.add("4623 Carrollton Ave, Indianapolis, IN 46205.json", deal);
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   await openDeal(t);
-  assert(utilCard(t) && /Find utilities/.test(utilCard(t).textContent), "Project overview offers Find utilities");
+  assert(utilCard(t) && /Find utilities/.test(utilCard(t).textContent), "Property data offers Find utilities");
   await t.click(t.btn("Find utilities", utilCard(t)));
   await t.sleep(40);
   await t.settle(10);
@@ -67,10 +76,11 @@ async function openDeal(t) {
   assert(startLink && startLink.href === "https://www.citizensenergygroup.com/My-Account/Start-Stop-Transfer?Type=Start", "Citizens start link");
   assert(/Added 4 tasks to Under contract and 2 to On market/.test(utilCard(t).textContent), "tasks added message");
   assert(/Matched 4623 CARROLLTON AVE, INDIANAPOLIS, IN, 46205, Indianapolis, Marion County/.test(utilCard(t).textContent), "matched address shown");
-  assert(/utility tasks? still open before closing/.test(t.doc.querySelector(".ov-health") ? t.doc.querySelector(".ov-health").textContent : ""), "closing in 5 days with open utility tasks → health warning");
+  assert(/utility tasks? still open before closing/.test(await healthText(t)), "closing in 5 days with open utility tasks → health warning");
 
   console.log("3. Tasks on the Under contract checklist");
-  await t.click(t.nav(/^Stages and milestones$/));
+  await t.click(t.nav(/^Tasks/));
+  await t.click(t.btn(/^Under contract/, t.doc.querySelector(".pt-lists")));
   const txt = t.text();
   assert(txt.includes("Citizens Energy Group: start water, sewer and gas in the LLC's name from the closing date"), "one Citizens task for water, sewer and gas");
   assert(txt.includes("AES Indiana: start electric in the LLC's name from the closing date"), "AES Indiana start task");
@@ -83,7 +93,7 @@ async function openDeal(t) {
   await t.settle(4);
 
   console.log("4. Status, confirm, account number, change provider");
-  await t.click(t.nav(/^Project overview$/));
+  await t.click(t.nav(/^Property data$/));
   const pill = (label) => row(t, label).querySelector(".util-st");
   assert(pill("Water").textContent === "Active" && pill("Electric").textContent === "To do", "status follows the checklist (Citizens active, AES to do)");
   assert(/317-261-8222/.test(row(t, "Electric").querySelector(".util-phone").textContent), "the provider's phone is a one-click copy button");
@@ -157,6 +167,7 @@ async function openDeal(t) {
   await t3.click([...t3.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("3615 W 105th St")));
   await t3.sleep(20);
   await t3.settle(10);
+  await t3.click(t3.nav(/^Property data$/));
   await t3.click(t3.btn("Find utilities", utilCard(t3)));
   await t3.sleep(40);
   await t3.settle(10);
@@ -170,7 +181,7 @@ async function openDeal(t) {
   const trRow = row(t3, "Trash");
   assert(/City of Cleveland \(Waste Collection\)/.test(trRow.textContent) && [...trRow.querySelectorAll("a")].some((a) => /waste-collection-fee/.test(a.href)), "trash: City of Cleveland with the waste fee link");
   assert(/Added 4 tasks to Under contract, 3 to Rehab and 4 to On market\./.test(utilCard(t3).textContent), "tasks split before closing, after closing and for the sale");
-  assert(/4 utility tasks still open before closing/.test(t3.doc.querySelector(".ov-health") ? t3.doc.querySelector(".ov-health").textContent : ""), "closing warning counts only the 4 before-closing tasks, not the Rehab ones");
+  assert(/4 utility tasks still open before closing/.test(await healthText(t3)), "closing warning counts only the 4 before-closing tasks, not the Rehab ones");
 
   await t3.click(t3.btn("Cleveland Public Power", row(t3, "Electric")));
   const el3b = row(t3, "Electric");

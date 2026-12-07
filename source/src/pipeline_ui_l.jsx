@@ -10,7 +10,7 @@ const TASK_INDEX_KEY = "kappa_task_index_v1";
 const TASK_SEEN_KEY = "kappa_tasks_seen_v1";
 const TASK_CKS = ["contract", "rehab", "market"];
 const TASK_CK_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On market", pm: "Project manager", sched: "Rehab schedule", liens: "Lien waivers" };
-const TASK_INDEX_V = 3; // v69: entries carry the schedule's tasks; v72: lien waivers. Older entries are read again
+const TASK_INDEX_V = 4; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to. Older entries are read again
 const TASK_STAGES = ["contract", "rehab", "market", "sold"];
 const readTaskIndex = () => {
   try {
@@ -135,7 +135,7 @@ function dealTasks(d, today) {
       // past stages: only what still matters after the stage (utilities, tasks someone added by hand)
       if (carried && !(i.ut || i.custom)) return;
       if (cur === "sold" && (ck !== "market" || !i.ut)) return;
-      const base = { id: i.id, ck, label: i.label, note: i.note || "", url: i.url || "", ut: i.ut || "", custom: !!i.custom, carried };
+      const base = { id: i.id, ck, label: i.label, note: i.note || "", url: i.url || "", ut: i.ut || "", custom: !!i.custom, carried, who: i.who || "" };
       if (i.done) {
         if (i.doneAt && i.doneAt.slice(0, 10) >= weekAgo) done.push({ ...base, doneAt: i.doneAt, by: i.by || "" });
         return;
@@ -393,7 +393,7 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
       {err && <div className="tk-err">{err}</div>}
       {busy && <div className="tk-busy">Reading the projects' checklists… {busy.done} of {busy.total}</div>}
       {groups.length === 0 && !busy && (
-        <div className="dcard tk-empty">{tasks.length ? "Nothing matches this filter." : "No open tasks. Tasks come from each project's stage checklist (Stages and milestones), and you can add one above."}</div>
+        <div className="dcard tk-empty">{tasks.length ? "Nothing matches this filter." : "No open tasks. Tasks come from each project's task lists (Tasks in the project's menu), and you can add one above."}</div>
       )}
       {groups.map((g) => (
         <section key={g.fid} className="dcard tk-group" style={stageVars(g.st)}>
@@ -461,6 +461,7 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
                         <React.Fragment>
                           {TASK_CK_LABEL[t.ck]} checklist{t.carried ? ", still open from that stage" : ""}
                           {t.ut ? " · Utilities" : ""}
+                          {t.who ? ` · for ${/@/.test(t.who) ? whoName(t.who) : t.who}` : ""}
                           {t.note ? ` · ${t.note}` : ""}
                         </React.Fragment>
                       )}

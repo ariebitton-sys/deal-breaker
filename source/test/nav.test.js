@@ -53,7 +53,7 @@ const mk = (address, stage, extra) => ({
   await t.click(nav(/^Expenses & Documents/));
   assert(H.state.v === "deal" && H.state.m === "expenses" && H.length >= 3 && /Expenses & Documents/.test(activeNav()), "tab change is its own entry");
   await back();
-  assert(addr() === "100 Alpha St, Cleveland, OH 44102" && H.state.m === "overview" && /Project overview/.test(t.text()), "Back → the deal's overview");
+  assert(addr() === "100 Alpha St, Cleveland, OH 44102" && H.state.m === "overview" && !!t.doc.querySelector(".ovs"), "Back → the deal's overview");
   await t.click(backBtn());
   await t.sleep(30); await t.settle(10);
   assert(!t.doc.querySelector(".dh-addr") && H.state.v === "portfolio" && !backBtn(), "Back button → dashboard, button hidden again");
@@ -85,7 +85,7 @@ const mk = (address, stage, extra) => ({
   assert(Object.keys(drive.files).length === 3, "no duplicate file");
 
   console.log("4b. Autosave: a change reaches Drive by itself a moment later");
-  await t.click(nav(/^Stages and milestones$/));
+  await t.click(nav(/^Activity log$/));
   await t.setVal(t.doc.querySelector('textarea[placeholder^="Site visit"]'), "Lockbox code changed");
   await t.click(t.btn("Add update"));
   assert(status() === "Saving…", "Saving… while the change waits");
@@ -104,7 +104,7 @@ const mk = (address, stage, extra) => ({
   await t.settle(6);
   await t.setVal(t.doc.querySelector(".dh-addr"), "12 Main");
   assert(status() === "Not saved yet: add the full address", "header explains why it isn't saved");
-  await t.click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
   await t.settle(6);
   await openRow("300 Gamma Rd");
   assert(/Save the current deal first/.test(t.text()), "opening another deal asks (nothing to save it under)");
@@ -119,7 +119,7 @@ const mk = (address, stage, extra) => ({
   pv.mgmt.log = [{ id: "pg1", ts: new Date().toISOString(), by: "partner@kappainv.com", text: "Plumber booked for Tuesday" }, ...((pv.mgmt && pv.mgmt.log) || [])];
   drive.files[gid].content = JSON.stringify(pv);
   drive.touch(gid, "Partner");
-  await t.click(nav(/^Stages and milestones$/));
+  await t.click(nav(/^Activity log$/));
   await t.setVal(t.doc.querySelector('textarea[placeholder^="Site visit"]'), "Roof bid in");
   await t.click(t.btn("Add update"));
   await t.sleep(1800); await t.settle(10);
@@ -151,38 +151,36 @@ const mk = (address, stage, extra) => ({
   await t.setVal(t.doc.querySelector(".dh-addr"), "210 Beta Ave, Cleveland, OH 44103");
   await t.sleep(4400); await t.settle(10);
   assert(Object.keys(drive.files).length === 4 && status() === "All changes saved", "a new address → the new deal is saved");
-  await t.click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
   await t.settle(6);
   await openRow("300 Gamma Rd");
 
   console.log("5. Empty Portfolio explains how deals get there; past stages keep forms folded");
-  await t.click(nav(/^\s*Sold Properties/));
+  await t.dash(/^\s*Sold Properties/);
   assert(/No sold flips yet\. When a sale closes, open the deal and choose “Mark as sold”/.test(t.text()), "empty Portfolio explains how sold deals land there");
   await t.click(nav(/^\s*Active projects/));
   await openRow("200 Beta Ave");
-  await t.click(nav(/^Stages and milestones$/));
-  const anaHead = [...t.doc.querySelectorAll(".stg-head")].find((b) => /Analyzing/.test(b.textContent));
-  assert(/Source not set, no offers logged/.test(anaHead.textContent), "collapsed Analyzing shows a one-line summary");
-  await t.click(anaHead);
-  const ana = anaHead.closest("section");
+  const ana = await t.stagePanel("Analyzing");
+  assert(ana && /Analyzing/.test(ana.querySelector("h3").textContent), "the stage bar opens Analyzing's details (v95: no Stages and milestones tab)");
   assert(/No offers were logged for this deal/.test(ana.textContent) && !/\+ Offer/.test(ana.textContent) && /Log an offer/.test(ana.textContent), "past Analyzing: history only, the offer form folded behind “Log an offer”");
   await t.click(t.btn("Log an offer", ana));
   assert(/\+ Offer/.test(ana.textContent), "“Log an offer” opens the form");
 
-  console.log("6. Property section removed from Flip analysis; comps moved to Documents; photos link from the overview");
-  await t.click(nav(/^\s*Active projects/));
+  console.log("6. Property section removed from Flip analysis; comps moved to Documents; photos link on Property data (v95; was the overview)");
+  await t.dash(/^\s*Active projects/);
   await openRow("300 Gamma Rd");
   if (/Discard and open/.test(t.text())) await t.click(t.btn("Discard and open"));
   await t.sleep(30); await t.settle(10);
   assert(t.doc.querySelector(".dh-addr").value === "300 Gamma Rd, Cleveland, OH 44104", "deal with old comps opened");
-  const ovLinks = () => t.doc.querySelector(".ov-links").textContent;
-  assert(/Comps \(2\)/.test(ovLinks()) && /Add photos link/.test(ovLinks()), "overview: Comps (2) — the already-filed one isn't doubled — and Add photos link");
-  await t.click(t.btn("Add photos link", t.doc.querySelector(".ov-links")));
+  await t.click(nav(/^Property data$/));
+  const ovLinks = () => t.doc.querySelector(".pd-links").textContent;
+  assert(/Comps \(2\)/.test(ovLinks()) && /Add a photos link/.test(ovLinks()), "Property data: Comps (2) — the already-filed one isn't doubled — and Add a photos link");
+  await t.click(t.btn("Add a photos link", t.doc.querySelector(".pd-links")));
   await t.setVal(t.doc.querySelector(".ov-photo-edit input"), "photos.app.goo.gl/abc");
   await t.click(t.btn("Save", t.doc.querySelector(".ov-photo-edit")));
-  const ph = [...t.doc.querySelectorAll(".ov-links a")].find((a) => /Photos/.test(a.textContent));
-  assert(ph && ph.href === "https://photos.app.goo.gl/abc" && /Change photos link/.test(ovLinks()), "photos link set from the overview");
-  await t.click(t.btn(/Comps \(2\)/, t.doc.querySelector(".ov-links")));
+  const ph = [...t.doc.querySelectorAll(".pd-links a")].find((a) => /Photos/.test(a.textContent));
+  assert(ph && ph.href === "https://photos.app.goo.gl/abc" && /Change the photos link/.test(ovLinks()), "photos link set from Property data");
+  await t.click(t.btn(/Comps \(2\)/, t.doc.querySelector(".pd-links")));
   assert(/Gamma comps\.pdf/.test(t.text()) && /Agent CMA/.test(t.text()) && (t.text().match(/Gamma comps\.pdf/g) || []).length === 1, "Comps (2) opens Documents with both comps, no duplicate");
   await t.click(nav(/^Flip analysis$/));
   assert(![...t.doc.querySelectorAll(".grp-head, .grp")].some((g) => /Map, Zillow, photos and comps/.test(g.textContent)), "Flip analysis has no Property section");

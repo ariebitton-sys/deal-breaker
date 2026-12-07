@@ -169,7 +169,7 @@ const AI = (start) => ({
   assert(s.mgmt.log.some((l) => l.text === `Rehab start (${G.fmtDate(CLOSED)}) cleared: work hasn't started yet`), "the activity log says the start was cleared");
 
   console.log("5. Stages and Schedule");
-  await click(nav(/^Stages and milestones$/));
+  await t.stagePanel("Rehab");
   const wait = d.querySelector(".rehab-wait");
   assert(wait && /The rehab hasn't started/.test(wait.textContent) && wait.querySelector(".rehab-plan [aria-label=\"Planned start\"]").value === day(9) && /count from it/.test(wait.querySelector(".rehab-plan").textContent), "the Rehab section waits for the work, with the planned start");
   await click(nav(/^Schedule/));
@@ -233,7 +233,7 @@ const AI = (start) => ({
   console.log("9. Undo a start marked by mistake");
   await open("7 Oops Rd");
   assert(!d.querySelector(".start-fix"), "a start someone chose isn't questioned");
-  await click(nav(/^Stages and milestones$/));
+  await t.stagePanel("Rehab");
   await click(btn("Not started yet?", d.querySelector(".rehab-gap")));
   await settle(6);
   assert(d.querySelector(".rehab-wait") && /The rehab hasn't started/.test(d.querySelector(".rehab-wait").textContent), "Not started yet?: the deal waits for the work again");

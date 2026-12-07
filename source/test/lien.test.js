@@ -316,7 +316,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   assert(/Not requested/.test(row(kCp2).textContent) && /\$25,000/.test(row(kCp2).textContent), "the new amount: payment 2's conditional waiver is for $25,000");
 
   console.log("9. Tasks and team settings");
-  await click([...d.querySelectorAll(".sidebar .sb-item")].find((b) => /Tasks/.test(b.textContent)));
+  await t.dash(/^Tasks/);
   await sleep(20);
   await settle(6);
   const lwTask = [...d.querySelectorAll(".tk-row")].find((r) => /Lien waivers before payment 2: 2 of 3 not signed/.test(r.textContent));

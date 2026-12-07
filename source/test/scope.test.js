@@ -407,8 +407,9 @@ const deal = {
   await settle(6);
   b = budget();
   assert(/Detached garage\s*Not doing/.test([...b.querySelectorAll("tr.ba-pk")][1].textContent) && /not in the budget/.test(b.textContent) && /Rehab total\s*\$103,000/.test(b.textContent), "dropped: out of the budget ($103,000 left)");
-  await click(nav(/^Stages and milestones$/));
-  assert(!/Detached garage/.test(d.querySelector(".milestones").textContent) && /House renovation/.test(d.querySelector(".milestones .ms-pk").textContent), "and out of the stages; the rest say their package");
+  await click(nav(/^Tasks/));
+  await click(btn(/Rehab schedule/, d.querySelector(".pt-lists")));
+  assert(!/Detached garage/.test(d.querySelector(".pt-panel").textContent) && /House renovation/.test(d.querySelector(".pt-panel .ms-pk").textContent), "and out of the stages (Tasks → Rehab schedule, v95); the rest say their package");
 
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));
   console.log("\nALL WORK PACKAGE TESTS PASSED");

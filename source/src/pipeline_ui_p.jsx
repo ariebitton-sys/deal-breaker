@@ -905,7 +905,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
           <div className="cp-rows">
             {[...agreements, ...bids].map((l, i) => (
               <div key={i} className="cp-row doc2">
-                {proj(l.p, l.t === "agreement" ? "liens" : "manage")}
+                {proj(l.p, l.t === "agreement" ? "liens" : "overview")}
                 <span className="cp-kind">{l.t === "agreement" ? "Contractor agreement" : "Bid / scope of work"}</span>
                 <b className="cp-name">{l.name}</b>
                 <b className="cp-amt">{l.total ? fmt(l.total) : ""}</b>
@@ -1012,14 +1012,42 @@ const AC_PERIODS = [
   ["all", "All", null],
 ];
 const AC_TONES = ["teal", "violet", "amber", "blue", "green", "orange"];
-function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenProject, onOpenContacts }) {
+// v95: what kind of thing an entry is, for the type filter. Older entries carry no type, so it's read from the text
+// the app wrote (each automatic entry starts the same way); notes are what people typed, edits the saved changes.
+const AC_KINDS = [
+  ["note", "Notes"],
+  ["stage", "Stages and offers"],
+  ["money", "Money"],
+  ["tasks", "Tasks and schedule"],
+  ["docs", "Documents"],
+  ["liens", "Lien waivers"],
+  ["edit", "Edits"],
+];
+function acKind(r) {
+  if (!r) return "other";
+  if (r.kind === "edit" || r.kind === "clash") return "edit";
+  if (!r.auto) return "note";
+  const t = String(r.text || "");
+  if (/lien waiver/i.test(t)) return "liens";
+  if (/^(Task|Milestone|Schedule)\b/i.test(t)) return "tasks";
+  if (/^(Under contract|Closed on|Listed at|List price|Sold on|Marked dead|Moved back|Restored|Rehab start|Buyer contract|Accepted offer|Offer )/i.test(t)) return "stage";
+  if (/^(Imported|Invoice|Draw #|Lender|Investor|Project manager|Contractor payment|Removed a duplicate|Forecast|Original (plan|underwriting))/i.test(t)) return "money";
+  if (/^(Read |Work package)|photo|document|uploaded/i.test(t)) return "docs";
+  return "other";
+}
+function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenProject, onOpenContacts, project }) {
+  const [kind, setKind] = useState("all");
+  const [note, setNote] = useState("");
+  const [noteLink, setNoteLink] = useState("");
+  const [showLink, setShowLink] = useState(false);
   const [who, setWho] = useState("all");
   const [period, setPeriod] = useState("30");
   const [proj, setProj] = useState("all");
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(150);
-  const sub = "Everything the team did on the projects and the contacts, newest first";
-  if (!connected)
+  const sub = project ? "Everything done on this project, newest first: stage changes, money, documents, tasks and the team's notes" : "Everything the team did on the projects and the contacts, newest first";
+  const title = project ? "Activity log" : "Activity";
+  if (!connected && !project)
     return (
       <div className="ct ac">
         <DashHead title="Activity" sub={sub} />
@@ -1050,6 +1078,7 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
   const shown = all.filter(
     (r) =>
       (who === "all" || String(r.by || "").toLowerCase() === who) &&
+      (kind === "all" || acKind(r) === kind) &&
       (proj === "all" || (proj === "contacts" ? !r.fid : r.fid === proj)) &&
       (!from || day(at(r)) >= from) &&
       (!qq || [r.text, r.address, ...(r.changes || []).map((c) => c.text)].some((v) => String(v || "").toLowerCase().includes(qq))),
@@ -1067,9 +1096,41 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
     groups[groups.length - 1].rows.push(r);
   });
   const count = (e) => all.filter((r) => String(r.by || "").toLowerCase() === e && (!from || day(at(r)) >= from)).length;
+  // the type chips count what the other filters leave
+  const kindBase = all.filter((r) => (who === "all" || String(r.by || "").toLowerCase() === who) && (proj === "all" || (proj === "contacts" ? !r.fid : r.fid === proj)) && (!from || day(at(r)) >= from));
+  const kindN = (k) => kindBase.filter((r) => acKind(r) === k).length;
+  const addNote = () => {
+    if (!note.trim() || !project) return;
+    const l = noteLink.trim() ? (/^https?:\/\//i.test(noteLink.trim()) ? noteLink.trim() : "https://" + noteLink.trim()) : "";
+    project.onAdd(note.trim(), l);
+    setNote("");
+    setNoteLink("");
+    setShowLink(false);
+  };
   return (
-    <div className="ct ac">
-      <DashHead title="Activity" sub={sub} />
+    <div className={"ct ac" + (project ? " ac-own" : "")}>
+      {project ? <ProjHead icon="pulse" tone="gray" title={title} sub={sub} /> : <DashHead title={title} sub={sub} />}
+      {project && (
+        <section className="dcard ac-compose">
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && addNote()}
+            rows={2}
+            placeholder="Site visit, contractor update, call with the title company"
+            aria-label="New update"
+          />
+          {showLink && <input value={noteLink} onChange={(e) => setNoteLink(e.target.value)} placeholder="Photo or document link (optional)" aria-label="Link" />}
+          <div className="ac-compose-acts">
+            <button className="ct-btn" onClick={() => setShowLink((v) => !v)}>
+              {showLink ? "Remove link" : "Add link"}
+            </button>
+            <button className="ct-btn primary" onClick={addNote} disabled={!note.trim()}>
+              Add update
+            </button>
+          </div>
+        </section>
+      )}
       <div className="ct-bar ac-bar">
         <div className="lg-chips" role="group" aria-label="Who">
           <button className={"lg-chip" + (who === "all" ? " on" : "")} onClick={() => setWho("all")} aria-pressed={who === "all"}>
@@ -1089,6 +1150,7 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
             </button>
           ))}
         </div>
+        {!project && (
         <select className="ac-proj" value={proj} onChange={(e) => setProj(e.target.value)} aria-label="Project">
           <option value="all">All projects and contacts</option>
           <option value="contacts">Team contacts</option>
@@ -1098,20 +1160,34 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
             </option>
           ))}
         </select>
+        )}
         <span className="pf-search ct-search">
           <Icon name="search" size={15} />
           <input placeholder="Search what was done" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search activity" />
         </span>
+      </div>
+      <div className="lg-chips ac-kinds" role="group" aria-label="Type">
+        <button className={"lg-chip" + (kind === "all" ? " on" : "")} onClick={() => setKind("all")} aria-pressed={kind === "all"}>
+          Every type <em>{kindBase.length}</em>
+        </button>
+        {AC_KINDS.map(([k, l]) => {
+          const n = kindN(k);
+          return (
+            <button key={k} className={"lg-chip" + (kind === k ? " on" : "") + (n === 0 ? " zero" : "")} onClick={() => setKind(kind === k ? "all" : k)} aria-pressed={kind === k} data-kind={k}>
+              {l} <em>{n}</em>
+            </button>
+          );
+        })}
       </div>
       <section className="dcard ac-list">
         <div className="dcard-h">
           <span className="dp-ico t-gray">
             <Icon name="pulse" size={18} stroke={2} />
           </span>
-          Activity
+          {title}
           <span className="dcard-r">{shown.length === 1 ? "1 entry" : `${shown.length} entries`}</span>
         </div>
-        {shown.length === 0 && <div className="ct-none">{busy ? `Reading the projects… ${busy.done} of ${busy.total}` : all.length ? "Nothing matches these filters." : "Nothing yet. Every change on a project or a contact shows up here, with who made it and when."}</div>}
+        {shown.length === 0 && <div className="ct-none">{busy ? `Reading the projects… ${busy.done} of ${busy.total}` : all.length ? "Nothing matches these filters." : project ? "Nothing yet. Every stage change, expense, document and update on this project lands here, with who and when." : "Nothing yet. Every change on a project or a contact shows up here, with who made it and when."}</div>}
         {groups.map((g) => (
           <div key={g.d} className="ac-day">
             <div className="ac-day-h">{dayLabel(g.d)}</div>
@@ -1131,9 +1207,22 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
                       {!r.auto && r.kind !== "edit" && r.kind !== "clash" && <span className="ac-tag note">Note</span>}
                       <span className="ac-text">{r.text}</span>
                     </div>
+                    {r.link && (
+                      <a className="ac-link" href={r.link} target="_blank" rel="noopener noreferrer">
+                        {r.link.replace(/^https?:\/\//, "").slice(0, 60)}
+                      </a>
+                    )}
                     <LogChanges e={r} />
                   </div>
-                  {r.fid ? (
+                  {project ? (
+                    !r.auto && r.kind !== "edit" && r.kind !== "clash" && (!r.by || e === String(me || "").toLowerCase()) ? (
+                      <button className="ac-del" onClick={() => project.onDelete(r.id)} aria-label="Delete this note" title="Delete this note">
+                        <Icon name="x" size={13} />
+                      </button>
+                    ) : (
+                      <span />
+                    )
+                  ) : r.fid ? (
                     <button className="ct-proj ac-proj-b" style={stageVars(r.st)} onClick={() => onOpenProject(r.fid)} title={`Open ${r.address}`}>
                       {splitAddress(r.address)[0]}
                     </button>

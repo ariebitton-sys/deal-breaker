@@ -44,7 +44,7 @@ const base = {
   assert(/Project manager payment due: \$1,200/.test(t.text()), "alert: the first PM installment (40% of $3,000) is due since the rehab started");
 
   console.log("2. Flip analysis: the fee lowers profit, not the deal's size class");
-  await click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
   await settle(4);
   await click(row("10 Analyze Rd"));
   await sleep(30); await settle(10);
@@ -72,7 +72,7 @@ const base = {
   assert(JSON.parse(drive.files[fA].content).pm.type === "flat" && JSON.parse(drive.files[fA].content).pm.val === 4500, "saved with the deal");
 
   console.log("3. Expenses: installments by flip step; paying one logs it under Services");
-  await click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
   await settle(4);
   await click(row("30 Paid Ave"));
   await sleep(30); await settle(10);
@@ -99,12 +99,12 @@ const base = {
   assert(sp.actuals.some((a) => a.tag === "pm_fee" && a.cat === "Services" && a.amount === 1200 && a.pmInst === "pm1"), "saved: the payment is tied to installment 1");
 
   console.log("4. Waiting deal: mark the start, the rehab clock starts then");
-  await click(nav(/^Overview\d/));
+  await t.dash(/^Overview\d/);
   await settle(4);
   await click(row("20 Wait St"));
   await sleep(30); await settle(10);
   assert(/Closed 20 days ago, rehab not started/.test(t.text()), "header: closed 20 days ago, rehab not started");
-  await click(nav(/^Stages and milestones$/));
+  await t.stagePanel("Rehab");
   const w = doc.querySelector(".rehab-wait");
   assert(w && /20 days since closing/.test(w.textContent), "rehab section: waiting note");
   await setVal(w.querySelector('[aria-label="Rehab start date"]'), daysAgo(2));

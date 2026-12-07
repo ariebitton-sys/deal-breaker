@@ -869,7 +869,7 @@ function AddExpenseRow({ onAdd, defaultCat }) {
 
 // ---------- right rail: live budget burn ----------
 const BASIS_KEY = "kappa_ledger_basis";
-function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, filter, onFilter, setActualSale, onReadSale, fc }) {
+function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, filter, onFilter, setActualSale, onReadSale, fc, extra }) {
   const [basis, setBasisRaw] = useState(() => {
     try {
       return localStorage.getItem(BASIS_KEY) === "cash" ? "cash" : "projected";
@@ -1018,6 +1018,7 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
         </div>
         <Field label="Final sale price" value={actualSale} onChange={setActualSale} prefix="$" step={1000} />
       </section>
+      {extra}
     </aside>
   );
 }
@@ -1563,6 +1564,7 @@ function ExpensesDocs(p) {
         setActualSale={setActualSale}
         onReadSale={() => p.onImportClosing("sell")}
         fc={fcRail}
+        extra={p.railExtra}
       />
       {posOpen && p.position && <PositionWindow {...p.position} actuals={actuals} mgmt={mgmt} m={m} stage={stage} setActuals={setActuals} setMgmt={p.setMgmt} onClose={() => setPosOpen(false)} />}
       {view && <DocViewer key={JSON.stringify(viewer)} view={view} onClose={() => setViewer(null)} onOpenAnalysis={(a) => (setViewer(null), p.onOpenAnalysis(a))} />}

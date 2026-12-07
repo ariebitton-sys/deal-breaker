@@ -67,7 +67,8 @@ const monthly = (amt, from, to) => {
   await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("88 Loan Way")));
   await sleep(30);
   await settle(10);
-  assert(card() && /Financing/.test(card().querySelector(".dcard-h").textContent), "a Financing card sits beside the other three");
+  await click(nav(/^Expenses/));
+  assert(card() && card().closest(".xd-rail") && /Financing/.test(card().querySelector(".dcard-h").textContent), "a Financing card in the Expenses rail (v95; was on the overview)");
   // plan: $80,000 at closing, the $10,000 rehab draw not received; investors (auto) $20,000 + 9% flat
   const i80 = (80000 * 0.18 * 174) / 365;
   assert(/Interest owed today/.test(card().textContent) && card().querySelector(".ov-stat.big b").textContent === money(i80), "derived: interest owed today on the $80,000 released at closing");
