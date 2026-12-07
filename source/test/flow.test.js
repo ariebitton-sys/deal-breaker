@@ -148,6 +148,10 @@ const STMT = {
   const addr = () => doc.querySelector('input[placeholder="Property address"]');
   const group = (title) => [...doc.querySelectorAll("section.grp")].find((s) => s.querySelector(".grp-title").textContent === title);
   const docsSection = () => doc.getElementById("sec-docs");
+  const openSaved = async () => {
+    await click(nav(/^Documents$/));
+    await click(doc.querySelector('.pt-li[data-folder="claude"]'));
+  };
   const openAnalysisRow = async (label) => {
     const row = [...docsSection().querySelectorAll(".analysis-row")].find((r) => r.textContent.includes(label));
     await click(btn(/^Open$/, row));
@@ -175,7 +179,7 @@ const STMT = {
   assert(!cards().includes("55 Oak Ave") && doc.querySelector(".fn.filtered"), "funnel: one click filters the table to a stage");
   await click(btn(/^All/, doc.querySelector(".fn")));
   assert(cards().includes("55 Oak Ave"), "funnel: All shows every active deal again");
-  await click(btn(/Board$/));
+  await click(btn(/Pipeline$/, doc.querySelector(".pf-band")));
   assert(doc.querySelectorAll(".board-col").length === 3 && doc.querySelector(".board-col:nth-child(2)").textContent.includes("55 Oak Ave"), "board view: one column per active stage");
   await click(btn(/Table$/));
   await click(nav(/^Properties\d/));
@@ -190,7 +194,7 @@ const STMT = {
   assert(btn("Mark under contract"), "header shows the next stage action");
   assert(doc.querySelector(".ovs") && doc.querySelectorAll(".ov-now .pf-tile").length === 4 && text().includes("Next up") && text().includes("Key dates"), "deal opens on the Overview: the stage bar, four numbers for the stage, Next up and Key dates (v95)");
   const pnav = doc.querySelector(".sidebar .sb-pnav");
-  assert(pnav && ["Overview", "Activity log", "Property data", "Flip analysis", "Expenses & Documents"].every((x) => pnav.textContent.includes(x)) && ["Deal analysis", "Accounting"].every((x) => pnav.textContent.includes(x)) && !/Stages and milestones/.test(text()), "v95: inside a deal the rail is its grouped menu; no Stages and milestones tab");
+  assert(pnav && ["Overview", "Activity log", "Property data", "Flip analysis", "Expenses", "Documents", "Photo log"].every((x) => pnav.textContent.includes(x)) && !pnav.textContent.includes("Profit statement") && ["Deal analysis", "Accounting", "Files"].every((x) => pnav.textContent.includes(x)) && !/Stages and milestones/.test(text()), "v95: inside a deal the rail is its grouped menu; no Stages and milestones tab");
   assert(!/Tasks/.test(pnav.textContent) && !/Forecast/.test(pnav.textContent), "tools that don't apply while analyzing aren't on the menu (Tasks, Forecast)");
   assert(doc.querySelector(".crumbs").textContent.includes("Properties"), "breadcrumb: Properties / address");
   await click(nav(/^Flip analysis$/));
@@ -357,6 +361,7 @@ const STMT = {
   assert(JSON.stringify(vals) === JSON.stringify(estBefore) && field("Points / Lender Fees").value === pointsBefore, "re-applying still leaves Flip analysis untouched");
   await click(nav(/^Expenses/));
   assert(ledgerCount() === before, `re-apply replaced the imported entries (${before} → ${ledgerCount()})`);
+  await openSaved();
   await openAnalysisRow("Purchase closing statement");
   md = modal();
   const wireSel = [...md.querySelectorAll("tr")].find((r) => r.textContent.includes("Wire fee")).querySelector("select");
@@ -387,8 +392,9 @@ const STMT = {
   await click(nav(/^Overview$/));
   assert(text().includes("DK Renovations"), "contractor added to contacts (on the project overview)");
   await click(nav(/^Expenses/));
-  assert(/Scope of work/.test(docsSection().textContent), "SOW analysis listed under Documents");
   assert(/SOW v1/.test(doc.querySelector(".xd-chips").textContent), "source chips: SOW v1 on file");
+  await openSaved();
+  assert(/Scope of work/.test(docsSection().textContent), "SOW analysis listed under Documents");
 
   console.log("9c2. Budget vs actual: log a rehab draw, assign it to a milestone");
   await click(nav(/^Expenses/));

@@ -112,7 +112,7 @@ const deal = {
   assert(!s.actuals.find((a) => a.id === 5).unpaid && s.mgmt.position.positionSkip.includes("ins"), "saved: the bill paid, insurance left out");
 
   console.log("4. The ledger: a bill not paid yet");
-  await click(nav(/^Expenses & Documents/));
+  await click(nav(/^Expenses/));
   const addRow = doc.querySelector(".ledger-add-row");
   await setVal(addRow.querySelector('input[placeholder="Description"]'), "Plumber invoice");
   await setVal(addRow.querySelector('input[type="number"]'), "650");

@@ -95,19 +95,22 @@ const PROJECT_MENU = [
   ["Property", [["property", "Property data", "building"]]],
   ["Deal analysis", [["underwrite", "Flip analysis", "calc"], ["forecast", "Forecast", "chart"]]],
   ["Project management", [["tasks", "Tasks", "list"], ["schedule", "Schedule", "gantt"]]],
-  ["Accounting", [["expenses", "Expenses & Documents", "receipt"], ["liens", "Lien waivers", "shield"]]],
+  ["Accounting", [["expenses", "Expenses", "receipt"], ["liens", "Lien waivers", "shield"], ["profit", "Profit statement", "dollar"]]],
+  ["Files", [["docs", "Documents", "folder"], ["photos", "Photo log", "camera"]]],
 ];
 const PROJECT_NAV = PROJECT_MENU.reduce((a, [, items]) => a.concat(items), []);
 // Older tab keys (saved history entries, links inside the app) land on the screens that took their place:
 // v50 merged Budget vs actual, Expenses and Documents; v95 split "Stages and milestones" (stages: the stage bar on
 // the Overview, checklists: Tasks, milestones: Schedule, the log: Activity log).
-const MODE_ALIAS = { budget: "expenses", actuals: "expenses", docs: "expenses", manage: "overview" };
+// v96: Documents has its own screen again (Files › Documents)
+const MODE_ALIAS = { budget: "expenses", actuals: "expenses", manage: "overview" };
 // which of a deal's tools apply at its stage
 const projectHidden = (stage) => [
   ...(FC_STAGES.includes(stage) ? [] : ["forecast"]),
   ...(GT_STAGES.includes(stage) ? [] : ["schedule"]),
   ...(LW_STAGES.includes(stage) ? [] : ["liens"]),
   ...(PT_STAGES.includes(stage) ? [] : ["tasks"]),
+  ...(stage === "analyzing" || stage === "dead" ? ["profit"] : []),
 ];
 const normMode = (k) => MODE_ALIAS[k] || (PROJECT_NAV.some((x) => x[0] === k) ? k : "overview");
 const RAIL_KEY = "kappa_rail_collapsed";
@@ -498,7 +501,8 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   const [stageF, setStageF] = useState("all");
   const [layout, setLayoutRaw] = useState(() => {
     try {
-      return localStorage.getItem(DASH_LAYOUT_KEY) === "board" ? "board" : "table";
+      const v = localStorage.getItem(DASH_LAYOUT_KEY);
+      return v === "board" || v === "map" ? v : "table";
     } catch (e) {
       return "table";
     }
@@ -670,8 +674,9 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   const attention = attDeals
     .flatMap((d) => d.att.map((a) => ({ ...a, d })))
     .sort((a, b) => (a.lvl === b.lvl ? 0 : a.lvl === "red" ? -1 : 1));
+  // v96: Table, Pipeline (the board, one column per stage) and Map; one stage has no pipeline to show
   const canBoard = meta.stages.length > 1;
-  const lay = canBoard ? layout : "table";
+  const lay = layout === "board" && !canBoard ? "table" : layout;
 
   return (
     <div>
@@ -682,16 +687,19 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
         right={
           <React.Fragment>
             {busy && <span className="pf-busy">Loading deals…</span>}
-            {canBoard && (
-              <div className="seg" role="group" aria-label="Layout">
-                <button className={lay === "table" ? "on" : ""} onClick={() => setLayout("table")}>
-                  <Icon name="list" size={15} /> Table
-                </button>
+            <div className="seg" role="group" aria-label="Layout">
+              <button className={lay === "table" ? "on" : ""} onClick={() => setLayout("table")}>
+                <Icon name="list" size={15} /> Table
+              </button>
+              {canBoard && (
                 <button className={lay === "board" ? "on" : ""} onClick={() => setLayout("board")}>
-                  <Icon name="board" size={15} /> Board
+                  <Icon name="board" size={15} /> Pipeline
                 </button>
-              </div>
-            )}
+              )}
+              <button className={lay === "map" ? "on" : ""} onClick={() => setLayout("map")}>
+                <Icon name="map" size={15} /> Map
+              </button>
+            </div>
             <button onClick={onRefresh} className="band-btn">
               <Icon name="refresh" /> Refresh
             </button>
@@ -760,6 +768,8 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
         </div>
       ) : lay === "board" ? (
         <Board stages={stageF === "all" ? meta.stages : [stageF]} deals={shown} today={today} onOpen={onOpen} />
+      ) : lay === "map" ? (
+        <DealMap deals={shown} onOpen={onOpen} />
       ) : (
         <DealTable filter={filter} deals={shown} today={today} onOpen={onOpen} />
       )}
@@ -1389,7 +1399,7 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage }) {
     </section>
   );
 }
-function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
+function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const today = todayISO();
   const dates = {
     analyzing: analysisDate,
@@ -1506,6 +1516,7 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
       <div className="ov-ops">
         <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
         <div className="ov-side">
+          {photosCard}
           {health && (
             <OvCard icon="alert" title="Status and risks" tone={health.key === "risk" ? "red" : health.key === "watch" ? "amber" : "green"} right={<HealthPill h={health} />}>
               {alerts.length === 0 ? (

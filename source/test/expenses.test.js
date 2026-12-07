@@ -87,7 +87,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   await click(row("4623 Carrollton"));
   await sleep(30);
   await settle(10);
-  await click(nav(/^Expenses & Documents/));
+  await click(nav(/^Expenses/));
   assert(/HUD-1 Purchase/.test(doc.querySelector(".xd-chips").textContent) && /SOW v1/.test(doc.querySelector(".xd-chips").textContent) && /Add Sale HUD/.test(doc.querySelector(".xd-chips").textContent), "chips: ✓ HUD-1 Purchase, ✓ SOW v1, + Add Sale HUD");
   const grp = doc.querySelector(".lg-group");
   assert(grp && /Purchase price/.test(grp.textContent) && /\$145,000/.test(grp.querySelector(".lg-amt").textContent) && /\$2,500 EMD/.test(grp.textContent), "EMD + closing balance grouped under one $145,000 Purchase price row");
@@ -200,7 +200,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   const S2 = saved();
   assert(S2.mgmt.utilities.items.find((x) => x.type === "electric").confirmed && S2.mgmt.checklists.contract.find((i) => i.ut === "aes-indiana:buy").done, "saved: provider confirmed, the start task done");
   console.log("7. Expense search across projects");
-  await click(nav(/^Expenses & Documents/));
+  await click(nav(/^Expenses/));
   await setVal(doc.querySelector(".lg-search input"), "water heater");
   await click(btn("Search all projects", doc.querySelector(".lg-tools")));
   await sleep(60);
@@ -219,7 +219,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   await click(csRows().find((r) => /1188 W 104th/.test(r.textContent)));
   await sleep(60);
   await settle(12);
-  assert(/1188 W 104th/.test(doc.querySelector(".crumbs").textContent) && /Expenses & Documents/.test(doc.querySelector(".ptab.on").textContent), "a result opens its project on Expenses & Documents");
+  assert(/1188 W 104th/.test(doc.querySelector(".crumbs").textContent) && /^Expenses/.test(doc.querySelector(".ptab.on").textContent), "a result opens its project on Expenses");
   const xw2 = doc.querySelector(".xw");
   assert(xw2 && /Purchase closing costs/.test(xw2.querySelector("h3").textContent) && /Title services/.test(xw2.querySelector(".xw-item.hit").textContent), "with that expense's window open and the matching sub-item highlighted");
   const ix = JSON.parse(t.win.localStorage.getItem("kappa_ledger_index_v1") || "{}");

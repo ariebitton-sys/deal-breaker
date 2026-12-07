@@ -50,8 +50,8 @@ const mk = (address, stage, extra) => ({
   console.log("2. Open a deal, switch tab, go back step by step");
   await openRow("100 Alpha St");
   assert(addr() === "100 Alpha St, Cleveland, OH 44102" && backBtn(), "deal opened; Back button appears");
-  await t.click(nav(/^Expenses & Documents/));
-  assert(H.state.v === "deal" && H.state.m === "expenses" && H.length >= 3 && /Expenses & Documents/.test(activeNav()), "tab change is its own entry");
+  await t.click(nav(/^Expenses/));
+  assert(H.state.v === "deal" && H.state.m === "expenses" && H.length >= 3 && /^Expenses/.test(activeNav()), "tab change is its own entry");
   await back();
   assert(addr() === "100 Alpha St, Cleveland, OH 44102" && H.state.m === "overview" && !!t.doc.querySelector(".ovs"), "Back → the deal's overview");
   await t.click(backBtn());

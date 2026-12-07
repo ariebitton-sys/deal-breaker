@@ -24,7 +24,7 @@ function ProjHead({ icon, tone, title, sub, right }) {
 // ---------- Property data ----------
 // What's known about the property itself: where it is, its size and age, links, the lead it came from, and its
 // utility providers.
-function PropertyData({ address, mapsKey, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo }) {
+function PropertyData({ address, mapsKey, rcKey, onSettings, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder }) {
   const [mapType, setMapType] = useState("roadmap");
   const [photoEdit, setPhotoEdit] = useState(null);
   const a = (address || "").trim();
@@ -44,7 +44,7 @@ function PropertyData({ address, mapsKey, sqft, setSqft, yearBuilt, setYearBuilt
   ].filter(Boolean);
   return (
     <div className="pd">
-      <ProjHead icon="building" tone="blue" title="Property data" sub="The property itself: where it is, its size and age, the lead it came from and its utility providers." />
+      <ProjHead icon="building" tone="blue" title="Property data" sub="The property itself: where it is, its size and age, its public records, the lead it came from and its utility providers." />
       <div className="pd-grid">
         <section className="dcard pd-map">
           <div className="pd-map-box">
@@ -93,7 +93,7 @@ function PropertyData({ address, mapsKey, sqft, setSqft, yearBuilt, setYearBuilt
                 </a>
               ))}
               {comps > 0 && (
-                <button className="ov-link-btn" onClick={() => onGo("expenses", "sec-docs")}>
+                <button className="ov-link-btn" onClick={() => (onOpenFolder ? onOpenFolder("comps") : onGo("docs"))}>
                   <Icon name="file" size={13} /> Comps ({comps})
                 </button>
               )}
@@ -140,6 +140,17 @@ function PropertyData({ address, mapsKey, sqft, setSqft, yearBuilt, setYearBuilt
             <OffersMade mgmt={mgmt} upd={upd} addLog={(text) => addLog(text)} past={stage !== "analyzing"} />
           </div>
         </section>
+        <PublicRecords
+          address={address}
+          rec={mgmt.records || null}
+          setRec={(r) => setMgmt((mm) => ({ ...mm, records: r }))}
+          rcKey={rcKey}
+          sqft={sqft}
+          setSqft={setSqft}
+          yearBuilt={yearBuilt}
+          setYearBuilt={setYearBuilt}
+          onSettings={onSettings}
+        />
         {stage !== "dead" && (
           <div className="pd-util">
             <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />

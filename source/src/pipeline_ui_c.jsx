@@ -786,8 +786,11 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
   );
 }
 // Files and links kept with the deal (Drive uploads or URLs). Lives under Expenses & Documents.
-function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact }) {
+// v96: on Documents, `docs` is one folder's (writes go to `allDocs`), each row can move to another folder, and
+// `extra` lists the files kept elsewhere (receipts on the ledger, signed lien waivers) to open from here
+function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact, folderOf, onMove, extra }) {
   const fileRef = useRef(null);
+  const all = allDocs || docs;
   // v83: who each document is with — the deal's contacts and lien parties first, then the team's contacts
   const people = [];
   const addP = (key, c, grp) => {
@@ -806,7 +809,7 @@ function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploadin
     const p = people.find((x) => x.key === key);
     upd(
       "docs",
-      docs.map((d) => {
+      all.map((d) => {
         if (d.id !== f.id) return d;
         const { who, ...rest } = d;
         return p ? { ...rest, who: ctWho(p.c) } : rest;
@@ -818,14 +821,14 @@ function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploadin
   const addLink = () => {
     if (!link.url.trim()) return;
     const url = /^https?:\/\//i.test(link.url.trim()) ? link.url.trim() : "https://" + link.url.trim();
-    upd("docs", [...docs, { id: uid(), type: "link", url, name: link.name.trim() || url.replace(/^https?:\/\//, "").slice(0, 40), date: todayISO() }]);
+    upd("docs", [...all, { id: uid(), type: "link", url, name: link.name.trim() || url.replace(/^https?:\/\//, "").slice(0, 40), date: todayISO() }]);
     setLink({ name: "", url: "" });
     setAdding(false);
   };
   return (
     <div className="dcard-b xd-files">
       <div className="xd-sub-h">Files and links</div>
-      {docs.length === 0 && <div className="dcard-empty">No files yet. Upload a file to the deal's Drive folder or add a link.</div>}
+      {docs.length === 0 && !(extra || []).length && <div className="dcard-empty">No files yet. Upload a file to the deal's Drive folder or add a link.</div>}
       {docs.map((f) => (
         <div key={f.id} className="doc-row">
           <span className="doc-ic">
@@ -861,11 +864,34 @@ function DocsPanel({ docs, upd, onUploadDoc, openAttachment, connected, uploadin
               )}
             </span>
           )}
+          {onMove && (
+            <select className="doc-fold" value={folderOf(f)} onChange={(e) => onMove(f, e.target.value)} aria-label={`Folder for ${f.name}`} title="The folder it's in">
+              {DOC_FOLDERS.map((x) => (
+                <option key={x.k} value={x.k}>
+                  {x.l}
+                </option>
+              ))}
+            </select>
+          )}
           <button onClick={() => openAttachment(f)} style={smallBtn("#FFFFFF", T.blue)}>
             Open
           </button>
-          <button onClick={() => upd("docs", docs.filter((x) => x.id !== f.id))} title="Remove from this deal (the Drive file stays)" aria-label="Remove file" style={iconBtn()}>
+          <button onClick={() => upd("docs", all.filter((x) => x.id !== f.id))} title="Remove from this deal (the Drive file stays)" aria-label="Remove file" style={iconBtn()}>
             <Icon name="x" size={14} />
+          </button>
+        </div>
+      ))}
+      {(extra || []).map((f) => (
+        <div key={f.id} className="doc-row doc-extra">
+          <span className="doc-ic">
+            <Icon name="file" />
+          </span>
+          <div className="doc-txt">
+            <b>{f.name}</b>
+            <span>{[f.from, f.date ? fmtDate(f.date) : ""].filter(Boolean).join(" · ")}</span>
+          </div>
+          <button onClick={() => openAttachment(f)} style={smallBtn("#FFFFFF", T.blue)}>
+            Open
           </button>
         </div>
       ))}

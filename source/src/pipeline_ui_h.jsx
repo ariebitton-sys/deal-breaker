@@ -1361,10 +1361,8 @@ function ExpensesDocs(p) {
     else if (k === "contract" && p.onReadContract) p.onReadContract(source);
     else p.onReadInvoice(source);
   };
-  const showDocs = () => {
-    const el = document.getElementById("sec-docs");
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: "start", behavior: "smooth" });
-  };
+  // v96: the saved analyses are on Documents (Files › Documents › Saved analyses)
+  const showDocs = () => p.onShowDocs && p.onShowDocs();
   // a source pill opens the document (HUD-1, SOW); for other entries it opens the expense itself
   const openSource = (a) => {
     const sv = entrySource(a, src, msById);
@@ -1521,36 +1519,7 @@ function ExpensesDocs(p) {
           onEditPk={p.onEditPk}
           onImportSow={p.onImportSow}
         />
-        <section className="dcard" id="sec-docs">
-          <div className="dcard-h">
-            <Icon name="folder" /> Documents
-            <span className="dcard-r">{(mgmt.docs || []).length} files</span>
-          </div>
-          <div className="dcard-b">
-            <div className="xd-sub-h">Read with AI</div>
-            <AnalysesList
-              analyses={mgmt.analyses}
-              onOpen={p.onOpenAnalysis}
-              onView={(a) => p.openAttachment({ type: "drive_file", driveFileId: a.driveFileId })}
-              onDelete={p.onDeleteAnalysis}
-              empty="Drop a closing statement or SOW above. Claude reads it and you approve each line before anything changes. Every analysis is kept here and reopens for free."
-            />
-          </div>
-          <DocsPanel
-            docs={mgmt.docs}
-            upd={p.upd}
-            onUploadDoc={p.onUploadDoc}
-            openAttachment={p.openAttachment}
-            connected={p.connected}
-            uploading={p.docUploading}
-            stage={stage}
-            plain
-            contacts={mgmt.contacts || []}
-            parties={(mgmt.liens && mgmt.liens.parties) || []}
-            directory={p.directory}
-            onOpenContact={p.onOpenContact}
-          />
-        </section>
+
       </div>
       <BudgetRail
         cats={cats}

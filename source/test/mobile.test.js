@@ -119,7 +119,7 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   assert(/Maple/.test(rows[0].textContent) && /Rehab/.test(rows[0].textContent), "the one in rehab first, with its stage");
   await click(rows[0]);
   await wait();
-  assert(d.querySelector(".ptab.on").textContent.startsWith("Expenses & Documents"), "the project opens on Expenses & Documents, under the sheet");
+  assert(d.querySelector(".ptab.on").textContent.startsWith("Expenses"), "the project opens on Expenses, under the sheet");
   assert(/Add to the project/.test(sheet().textContent) && sheet().querySelector(".qa-deal").textContent.includes("10 Maple St"), "then: what to add, to 10 Maple St");
   assert(sheet().querySelectorAll(".qa-tile").length === 3, "Expense, Photos, Document");
 

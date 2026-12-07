@@ -242,7 +242,9 @@ assert(G.ctLinkedIn("Dan Kowalski") === null && G.ctHost("https://www.dkreno.com
   await wait();
 
   console.log("10. Tagging a project's document");
-  await click(nav(/^Expenses & Documents/));
+  await click(nav(/^Documents$/));
+  await wait();
+  await click(btn(/^List$/));
   await wait();
   const sel = (name) => [...d.querySelectorAll(".doc-row")].find((r) => r.textContent.includes(name)).querySelector(".doc-who select");
   assert(sel("DK bid.pdf").selectedOptions[0].textContent === "Dan Kowalski, DK Renovations" && sel("ALTA.pdf").value === "", "the bid shows it's Dan's; the statement has no one");

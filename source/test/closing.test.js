@@ -191,7 +191,8 @@ const acq = (actuals) => Math.round(actuals.reduce((t, a) => t + (["Acquisition"
   await t3.sleep(30); await t3.settle(10);
   await t3.click([...t3.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton")));
   await t3.sleep(20); await t3.settle(10);
-  await t3.click(t3.nav(/^Expenses/));
+  await t3.click(t3.nav(/^Documents$/));
+  await t3.click(t3.doc.querySelector('.pt-li[data-folder="claude"]'));
   const arow = [...t3.doc.querySelectorAll(".analysis-row")].find((r) => /Purchase closing statement/.test(r.textContent));
   await t3.click(t3.btn(/^Open$/, arow));
   await t3.settle(6);

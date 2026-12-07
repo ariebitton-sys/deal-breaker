@@ -1079,6 +1079,38 @@ async function driveCreateFolder(token, parentId, name) {
   }
   return r.json();
 }
+// v96: the photos in a folder (the Photo log), with Drive's thumbnail and when each was taken
+async function driveListImages(token, folderId) {
+  const q = encodeURIComponent(`'${folderId}' in parents and mimeType contains 'image/' and trashed=false`);
+  const fields = encodeURIComponent("nextPageToken,files(id,name,mimeType,createdTime,modifiedTime,thumbnailLink,imageMediaMetadata(time),size)");
+  let files = [],
+    pageToken = "";
+  do {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!r.ok) {
+      const e = new Error(`Drive photos: ${r.status}`);
+      e.status = r.status;
+      throw e;
+    }
+    const j = await r.json();
+    files = files.concat(j.files || []);
+    pageToken = j.nextPageToken || "";
+  } while (pageToken);
+  return files;
+}
+// a file's bytes, for a photo whose Drive thumbnail the browser can't show
+async function driveBlob(token, fileId) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) {
+    const e = new Error(`Drive read: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return r.blob();
+}
+const blobUrls = {};
 async function driveUploadFile(token, folderId, file) {
   const arrayBuffer = await file.arrayBuffer();
   const boundary = "kappa_file_bnd_xyz";
@@ -1115,13 +1147,14 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
   const [cid, setCid] = useState(settings.clientId || "");
   const [fid, setFid] = useState(settings.folderId || "");
   const [mapsKey, setMapsKey] = useState(settings.mapsApiKey || "");
+  const [rcKey, setRcKey] = useState(settings.rentcastKey || "");
   const [aiKey, setAiKey] = useState(settings.anthropicKey || "");
   const [keyTest, setKeyTest] = useState(null);
   const [share, setShare] = useState(true);
   const cleanKey = cleanApiKey(aiKey);
-  const formKeys = { anthropicKey: cleanKey, mapsApiKey: mapsKey.trim() };
+  const formKeys = { anthropicKey: cleanKey, mapsApiKey: mapsKey.trim(), rentcastKey: rcKey.trim() };
   const teamKeys = settings.teamKeys || {};
-  const hasKeys = !!(formKeys.anthropicKey || formKeys.mapsApiKey);
+  const hasKeys = TEAM_KEYS.some((k) => !!formKeys[k]);
   const differs = TEAM_KEYS.some((k) => formKeys[k] && formKeys[k] !== (teamKeys[k] || ""));
   const canShare = connected && !!fid.trim() && fid.trim() === (settings.folderId || "") && hasKeys && (!team || differs);
   const teamDate = team && team.modifiedTime ? fmtDate(isoOf(new Date(team.modifiedTime))) : "";
@@ -1305,6 +1338,13 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             Enable "Maps Embed API" for this key — free, no billing card required.
           </span>
         </label>
+        <label style={{ display: "block", marginBottom: 22 }}>
+          <span style={{ display: "block", fontSize: 11, color: T.txtDim, marginBottom: 5, fontWeight: 600 }}>RentCast API Key</span>
+          <input value={rcKey} onChange={(e) => setRcKey(e.target.value)} placeholder="Public records for Property data" aria-label="RentCast API key" style={{ ...ss, fontFamily: MONO, fontSize: 12 }} />
+          <span style={{ display: "block", fontSize: 10.5, color: T.txtMute, marginTop: 4, lineHeight: 1.5 }}>
+            From app.rentcast.io → API dashboard. Fills Property data from public records (size, owner, taxes, sales): one request per property, kept with the deal.
+          </span>
+        </label>
         <label
           style={{
             display: "block",
@@ -1395,7 +1435,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             <React.Fragment>
               <label className="set-check">
                 <input type="checkbox" checked={share && hasKeys} disabled={!hasKeys} onChange={(e) => setShare(e.target.checked)} />
-                <span>Share the Maps and Anthropic keys with the team</span>
+                <span>Share the Maps, Anthropic and RentCast keys with the team</span>
               </label>
               <p>
                 Saved as “{TEAM_FILE.replace(/\.json$/, "")}” in the deals folder. Anyone you share that folder with gets the keys and the
@@ -1448,6 +1488,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
                   clientId: cid.trim(),
                   folderId: fid.trim(),
                   mapsApiKey: mapsKey.trim(),
+                  rentcastKey: rcKey.trim(),
                   anthropicKey: cleanKey,
                 },
                 { share: canShare && share },
@@ -2132,7 +2173,9 @@ const KAPPA_CLIENT_ID = "297783038765-bhfkd9b5ik3phs5pi1r4kdv8mqcpqj3o.apps.goog
 // The Maps and Anthropic keys are shared through a small file in the deals folder; whoever the folder is
 // shared with finds it when they connect Google, and with it the folder itself. Never in this public code.
 const TEAM_FILE = "Deal Breaker team settings.json";
-const TEAM_KEYS = ["anthropicKey", "mapsApiKey"];
+const TEAM_KEYS = ["anthropicKey", "mapsApiKey", "rentcastKey"];
+// the team's keys as kept in the team file (v96: the RentCast key too)
+const teamKeysOf = (o) => Object.fromEntries(TEAM_KEYS.map((k) => [k, String((o && o[k]) || "").trim()]));
 const withBuiltIns = (s) => ({ ...s, clientId: (s && s.clientId) || KAPPA_CLIENT_ID });
 async function driveFindTeamFile(token) {
   const q = encodeURIComponent(`name='${TEAM_FILE}' and trashed=false`);
@@ -2648,7 +2691,7 @@ function App() {
         s[k] = tv;
       }
     });
-    s.teamKeys = { anthropicKey: String(content.anthropicKey || "").trim(), mapsApiKey: String(content.mapsApiKey || "").trim() };
+    s.teamKeys = teamKeysOf(content);
     if (content && content.liens && typeof content.liens === "object") s.lienCfg = content.liens;
     s.teamSync = meta.modifiedTime;
     if (!s.folderId) {
@@ -2817,8 +2860,7 @@ function App() {
       v: 1,
       note: "Read by Deal Breaker: team members get these keys when they connect Google. Anyone with access to this folder can read them.",
       folderId: s.folderId,
-      anthropicKey: s.anthropicKey || "",
-      mapsApiKey: s.mapsApiKey || "",
+      ...teamKeysOf(s),
       ...(s.lienCfg ? { liens: s.lienCfg } : {}),
       updatedBy: userEmailRef.current || "",
       updatedAt: new Date().toISOString(),
@@ -2834,7 +2876,7 @@ function App() {
         }
         return driveCreate(tok, s.folderId, TEAM_FILE, data, { dbTeam: "1" });
       });
-      persistSettings({ ...settingsRef.current, teamKeys: { anthropicKey: data.anthropicKey, mapsApiKey: data.mapsApiKey }, teamSync: res.modifiedTime });
+      persistSettings({ ...settingsRef.current, teamKeys: teamKeysOf(data), teamSync: res.modifiedTime });
       setTeamFile({ id: res.id, modifiedTime: res.modifiedTime, by: userEmailRef.current || "" });
       setDriveMsg("✓ Keys shared with the Kappa team");
       clearMsgLater(3000);
@@ -2904,8 +2946,7 @@ function App() {
       v: 1,
       note: "Read by Deal Breaker: team members get these keys when they connect Google. Anyone with access to this folder can read them.",
       folderId: s.folderId,
-      anthropicKey: tk.anthropicKey || "",
-      mapsApiKey: tk.mapsApiKey || "",
+      ...teamKeysOf(tk),
       liens: cfg,
       updatedBy: userEmailRef.current || "",
       updatedAt: new Date().toISOString(),
@@ -3772,6 +3813,7 @@ function App() {
   // v95: a stage's details over the Overview ({ key }), and the list open on the project's Tasks
   const [stagePanel, setStagePanel] = useState(null);
   const [taskList, setTaskList] = useState("all");
+  const [docFolderSel, setDocFolderSel] = useState("all");
   // v83: the contact whose screen is open under Contacts (ctKeyOf), part of the browser history
   const [ctSel, setCtSel] = useState(null);
   const ledgerIndexPut = (f, d, mt) => setLedgerIndex((ix) => ({ ...ix, [f.id]: ledgerIndexEntry(d, mt || f.modifiedTime, f.name) }));
@@ -4622,6 +4664,7 @@ function App() {
   useEffect(() => {
     setStagePanel(null);
     setTaskList("all");
+    setDocFolderSel("all");
   }, [loadedId, view]);
   const gradeCardRef = useRef(null);
   const [showStickyGrade, setShowStickyGrade] = useState(false);
@@ -4811,6 +4854,28 @@ function App() {
       setDriveMsg("❌ " + e.message);
     }
     return n;
+  };
+  // v96: the Photo log reads the project's photos folder with the signed-in account
+  const photoApi = useMemo(
+    () => ({
+      listImages: (folderId) => withAuthRetry((tok) => driveListImages(tok, folderId)),
+      blobUrl: async (id) => {
+        if (blobUrls[id]) return blobUrls[id];
+        const b = await withAuthRetry((tok) => driveBlob(tok, id));
+        return (blobUrls[id] = URL.createObjectURL(b));
+      },
+    }),
+    [accessToken],
+  );
+  // v96: the Forecast tab's numbers (its main scenario) and the plan, for the Overview and the Profit statement
+  const forecastNow = () => {
+    const today = todayISO();
+    const P = positionToday({ actuals, mgmt, uw: posUw, m, stage, today });
+    const ctx = { P, actuals, mgmt, uw: posUw, m, sellingAt: positionProps.sellingAt, position: positionProps, today, uwBaseline, holdMonths, arv, grade: deal.grade, purchase: m.purchase };
+    const plan = fcPlan(ctx);
+    if (!FC_STAGES.includes(stage)) return { plan, fc: null };
+    const { sc, f } = fcMain(ctx);
+    return { plan, fc: { ...f, name: Array.isArray(mgmt.scenarios) && mgmt.scenarios.length ? sc.name || "" : "" } };
   };
   // the app's shortcuts (long-press its icon): Add an expense, Tasks, Contacts
   useEffect(() => {
@@ -5551,14 +5616,13 @@ function App() {
               // the Forecast tab's projected profit (its main scenario), as on the Expenses numbers
               if (!FC_STAGES.includes(stage) || stage === "market") return null;
               try {
-                const today = todayISO();
-                const P = positionToday({ actuals, mgmt, uw: posUw, m, stage, today });
-                const { sc, f } = fcMain({ P, actuals, mgmt, uw: posUw, m, sellingAt: positionProps.sellingAt, position: positionProps, today, uwBaseline, holdMonths, grade: deal.grade, purchase: m.purchase });
-                return { profit: f.profit, name: Array.isArray(mgmt.scenarios) && mgmt.scenarios.length ? sc.name || "" : "" };
+                const { fc } = forecastNow();
+                return fc ? { profit: fc.profit, name: fc.name } : null;
               } catch (e) {
                 return null;
               }
             })()}
+            photosCard={<LatestPhotos photosUrl={photosUrl} api={photoApi} connected={!!accessToken && !!settings.folderId} onGo={goProject} />}
             tasks={ownTasks.open}
             onToggleTask={toggleTaskLive}
             directory={directory}
@@ -5585,6 +5649,8 @@ function App() {
           <PropertyData
             address={address}
             mapsKey={settings.mapsApiKey}
+            rcKey={settings.rentcastKey || ""}
+            onSettings={() => setShowSettings(true)}
             sqft={sqft}
             setSqft={setSqft}
             yearBuilt={yearBuilt}
@@ -5600,7 +5666,42 @@ function App() {
             openAttachment={openAttachment}
             connected={!!accessToken && !!settings.folderId}
             onGo={goProject}
+            onOpenFolder={(k) => {
+              setDocFolderSel(k);
+              goProject("docs");
+            }}
           />
+        ) : mode === "docs" ? (
+          <DocumentsScreen
+            mgmt={mgmt}
+            upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
+            actuals={actuals}
+            onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
+            openAttachment={openAttachment}
+            connected={!!accessToken && !!settings.folderId}
+            uploading={docUploading}
+            directory={directory}
+            onOpenContact={openContact}
+            onOpenAnalysis={openAnalysis}
+            onDeleteAnalysis={deleteAnalysis}
+            onRead={(k) =>
+              k === "buy" || k === "sell"
+                ? setAiModal({ kind: "closing", side: k, origin: "ledger", source: null })
+                : k === "sow"
+                  ? setAiModal({ kind: "sow", origin: "ledger", source: null })
+                  : setAiModal({ kind: k, source: null })
+            }
+            onGo={goProject}
+            folder={docFolderSel}
+            setFolder={setDocFolderSel}
+          />
+        ) : mode === "photos" ? (
+          <PhotoLog photosUrl={photosUrl} docs={mgmt.docs} api={photoApi} connected={!!accessToken && !!settings.folderId} onUpload={qaUploadPhotos} onGo={goProject} />
+        ) : mode === "profit" && !projectHidden(stage).includes("profit") ? (
+          (() => {
+            const { plan, fc } = forecastNow();
+            return <ProfitStatement address={address} stage={stage} mgmt={mgmt} actuals={actuals} actualSale={actualSale} m={m} uwBaseline={uwBaseline} fc={stage === "sold" ? null : fc} plan={plan} onGo={goProject} />;
+          })()
         ) : mode === "tasks" && PT_STAGES.includes(stage) ? (
           <ProjectTasks
             stage={stage}
@@ -6309,6 +6410,10 @@ function App() {
             position={positionProps}
             setMgmt={setMgmt}
             onSearchAll={accessToken ? searchAllProjects : null}
+            onShowDocs={() => {
+              setDocFolderSel("claude");
+              goProject("docs");
+            }}
             pmPanel={
               pmFeeFor(mgmt, stage, m) > 0 || actuals.some((a) => a.tag === "pm_fee") ? (
                 <PmPayments
