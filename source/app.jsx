@@ -6432,6 +6432,8 @@ function App() {
           <React.Fragment>
           <MoneyStrip actuals={actuals} mgmt={mgmt} uw={posUw} m={m} stage={stage} uwBaseline={uwBaseline} grade={deal.grade} position={positionProps} actualSale={actualSale} />
           <ExpensesDocs
+            contacts={mgmt.contacts || []}
+            directory={directory}
             railExtra={<FinancingPanel mgmt={mgmt} setMgmt={setMgmt} uw={posUw} m={m} stage={stage} actuals={actuals} addLog={addLogEntry} />}
             actuals={actuals}
             setActuals={setActuals}
@@ -6476,6 +6478,8 @@ function App() {
               pmFeeFor(mgmt, stage, m) > 0 || actuals.some((a) => a.tag === "pm_fee") ? (
                 <PmPayments
                   mgmt={mgmt}
+                  directory={directory}
+                  onOpenContact={openContact}
                   upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
                   actuals={actuals}
                   pushActuals={pushActuals}

@@ -152,8 +152,29 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
 // ----- Project manager payments (Expenses page) -----
 // The fee comes from Flip analysis; it's paid in installments tied to steps of the flip. Paying one
 // logs it in the ledger under Services.
-function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onEditFee }) {
+function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onEditFee, directory, onOpenContact }) {
   const today = todayISO();
+  // v107: who the project manager is: the deal's contact with that role (the Project team); chosen or changed here too
+  const contacts = mgmt.contacts || [];
+  const pm = contacts.find((c) => ctHas(c, "Project manager") && (c.name || c.company)) || null;
+  const [choosing, setChoosing] = useState(false);
+  const dirList = ((directory && directory.contacts) || []).slice().sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
+  const pmPick = dirList.filter((x) => ctHas(x, "Project manager"));
+  const otherPick = dirList.filter((x) => !ctHas(x, "Project manager"));
+  const choosePm = (id) => {
+    const x = dirList.find((y) => y.id === id);
+    if (!x) return;
+    let next = pm ? ctOffDeal(contacts, pm.id, "Project manager") : contacts;
+    next = ctOnDeal(next, { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id }, "Project manager");
+    upd("contacts", next);
+    addLog(`Project manager: ${ctLabel(x)}${pm ? ` (was ${ctLabel(pm)})` : ""}`);
+    setChoosing(false);
+  };
+  // the fee as it stands, kept with the deal so the project manager's contact page can show what's left of it
+  useEffect(() => {
+    const f = Math.round((fee || 0) * 100) / 100;
+    if (f > 0 && num(mgmt.pm && mgmt.pm.fee) !== f) upd("pm", { ...(mgmt.pm || {}), fee: f });
+  }, [fee]);
   const plan = pmPlan(mgmt, actuals, fee, today);
   const list = (mgmt.pm && mgmt.pm.installments) || [];
   const [pay, setPay] = useState(null); // { id, date, amount }
@@ -177,11 +198,12 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
     pushActuals([
       {
         cat: "Services",
-        label: `Project manager: installment ${r.i + 1} of ${n} (${pmWhenLabel(r.inst.when, mgmt, r.inst).toLowerCase()})`,
+        label: `Project manager${pm ? ` (${pm.name || pm.company})` : ""}: installment ${r.i + 1} of ${n} (${pmWhenLabel(r.inst.when, mgmt, r.inst).toLowerCase()})`,
         amount: amt,
         date: pay.date || today,
         tag: "pm_fee",
         pmInst: r.inst.id,
+        ...(pm ? { payee: ctWho(pm) } : {}),
       },
     ]);
     // paying means the terms were agreed
@@ -207,6 +229,56 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
         </span>
         <div className="pm-pay-t">
           <h3>Project manager payments</h3>
+          <div className="pm-who">
+            {pm && !choosing ? (
+              <React.Fragment>
+                <span>Project manager:</span>
+                {onOpenContact ? (
+                  <button className="ct-name" onClick={() => onOpenContact(pm)} title={`Open ${ctLabel(pm)}`}>
+                    {pm.name || pm.company}
+                  </button>
+                ) : (
+                  <b>{pm.name || pm.company}</b>
+                )}
+                {dirList.length > 0 && (
+                  <button className="pm-link" onClick={() => setChoosing(true)}>
+                    Change
+                  </button>
+                )}
+              </React.Fragment>
+            ) : dirList.length > 0 ? (
+              <React.Fragment>
+                <select value="" onChange={(e) => e.target.value && choosePm(e.target.value)} aria-label="The project manager" autoFocus={choosing}>
+                  <option value="">{pm ? "Change the project manager…" : "Who's the project manager?"}</option>
+                  {pmPick.length > 0 && (
+                    <optgroup label="Project managers">
+                      {pmPick.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {ctLabel(x)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherPick.length > 0 && (
+                    <optgroup label="Everyone else">
+                      {otherPick.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {ctLabel(x)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                {choosing && (
+                  <button className="pm-link" onClick={() => setChoosing(false)}>
+                    Cancel
+                  </button>
+                )}
+              </React.Fragment>
+            ) : (
+              <span className="pm-who-none">Add the project manager on the Overview's Project team to tie the payments to them.</span>
+            )}
+          </div>
           <p>
             Fee {fmt(fee)} ({feeNote}), paid out of pocket.{" "}
             <button className="pm-link" onClick={onEditFee}>

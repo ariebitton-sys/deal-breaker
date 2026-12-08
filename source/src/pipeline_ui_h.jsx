@@ -498,7 +498,54 @@ function EntryRow({ a, src, child, itemsOpen, toks, onOpen, onDelete, onToggleIt
 }
 
 // ---------- the expense window: one expense, large, with its sub-expenses and files ----------
-function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools }) {
+// v107: who an expense was paid to: the deal's people (Project team) first, then the team's contacts. Kept on the entry
+// (payee) so it adds up on the person's contact page. An invoice's vendor counts there by itself.
+function PayeeSelect({ a, people, onPatch }) {
+  const deal = (people && people.deal) || [];
+  const dir = ((people && people.dir) || []).filter((x) => !deal.some((c) => (c.dirId && c.dirId === x.id) || ctMatch(c, x)));
+  const opts = [...deal.map((c) => ["d:" + c.id, c, `${ctLabel(c)} (${ctRoles(c).join(", ")})`]), ...dir.map((c) => ["x:" + c.id, { ...c, dirId: c.id }, ctLabel(c)])];
+  const cur = a.payee && (a.payee.name || a.payee.company || a.payee.email) ? opts.find(([, c]) => ctIs(a.payee, c) || (a.payee.dirId && a.payee.dirId === c.dirId)) : null;
+  const v = cur ? cur[0] : a.payee && (a.payee.name || a.payee.company) ? "keep" : "";
+  return (
+    <label className="span2">
+      <span>Paid to</span>
+      <select
+        value={v}
+        onChange={(e) => {
+          const o = opts.find(([k]) => k === e.target.value);
+          if (e.target.value !== "keep") onPatch(a.id, { payee: o ? ctWho(o[1]) : undefined });
+        }}
+        aria-label="Paid to"
+      >
+        <option value="">{a.vendor ? `${a.vendor} (the invoice's vendor)` : "No one in particular"}</option>
+        {v === "keep" && <option value="keep">{ctLabel(a.payee)}</option>}
+        {deal.length > 0 && (
+          <optgroup label="On this project">
+            {opts
+              .filter(([k]) => k.startsWith("d:"))
+              .map(([k, , l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+          </optgroup>
+        )}
+        {dir.length > 0 && (
+          <optgroup label="Team contacts">
+            {opts
+              .filter(([k]) => k.startsWith("x:"))
+              .map(([k, , l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+          </optgroup>
+        )}
+      </select>
+    </label>
+  );
+}
+function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools, people }) {
   const [d, setD] = useState(() => (a ? { label: a.label || "", amount: String(amtOf(a)) } : null));
   const [fi, setFi] = useState(0);
   const [link, setLink] = useState(null);
@@ -691,6 +738,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
                 <span>Description</span>
                 <input className="xw-label" data-xw="text" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} onBlur={commit} onKeyDown={fieldKeys("label")} />
               </label>
+              {people && (people.deal.length > 0 || people.dir.length > 0) && !a.lwPay && <PayeeSelect a={a} people={people} onPatch={onPatch} />}
               {showLines && (
                 <label className="wide">
                   <span>Rehab budget line</span>
@@ -1554,6 +1602,7 @@ function ExpensesDocs(p) {
             setViewer({ kind: k });
           }}
           entryTools={p.entryTools}
+          people={{ deal: (p.contacts || []).filter((c) => c && (c.name || c.company)), dir: ((p.directory && p.directory.contacts) || []).slice().sort((x, y) => ctLabel(x).localeCompare(ctLabel(y))) }}
         />
       )}
     </div>

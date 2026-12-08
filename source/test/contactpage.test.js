@@ -157,7 +157,7 @@ assert(G.ctMatch({ email: "dan@dkreno.com" }, { email: "dan.k@gmail.com", email2
   assert(page() && page().querySelector("h1").textContent === "Dan Kowalski" && /DK Renovations/.test(page().querySelector(".cp-co").textContent) && /dan@dkreno\.com/.test(page().textContent), "his name, company, email");
   assert(tile("Projects").querySelector(".kpi-v").textContent === "2" && /1 active, 1 sold/.test(tile("Projects").textContent), "on 2 projects, 1 active and 1 sold (both from the index)");
   assert(/Contacts\s*\/\s*Dan Kowalski\s*$/.test(d.querySelector(".crumbs").textContent), "the breadcrumb: Contacts / Dan Kowalski");
-  assert(tile("Paid").querySelector(".kpi-v").textContent === "$34,000" && /\$6,000 more planned/.test(tile("Paid").textContent), "paid $14,000 + $20,000; $6,000 planned");
+  assert(tile("Paid").querySelector(".kpi-v").textContent === "$36,500" && /\$6,000 more to pay/.test(tile("Paid").textContent), "paid $14,000 + $20,000 on lien waivers and the $2,500 invoice; $6,000 planned");
   assert(tile("Invoices").querySelector(".kpi-v").textContent === "$2,500" && tile("Lien waivers").querySelector(".kpi-v").textContent === "2 of 3" && /1 not signed yet/.test(tile("Lien waivers").textContent), "an invoice; 2 of 3 waivers signed");
   assert(/Insurance certificate: expires in 10 days/.test(tile("Documents").textContent), "the documents tile warns of the insurance");
   assert(sec("docs").querySelectorAll(".cp-row.doc").length === 1 && /DK COI 2026\.pdf/.test(sec("docs").textContent) && sec("docs").querySelector(".cp-exp em.soon"), "his insurance certificate, expiring");

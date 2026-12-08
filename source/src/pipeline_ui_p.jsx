@@ -116,9 +116,28 @@ function contactLinksOf(d) {
   (mg.docs || []).forEach((x) => {
     if (x && x.who && (x.who.name || x.who.company || x.who.email)) out.push({ t: "doc", who: ctWho(x.who), name: x.name || "", kind: x.kind || "", file: x.driveFileId || "", url: x.type === "link" ? x.url || "" : "", date: x.date || "" });
   });
-  ((d && d.actuals) || []).forEach(
-    (a) => a && a.vendor && out.push({ t: "invoice", who: ctWho({ company: a.vendor }), label: a.label || "", amount: num(a.amount), date: a.date || "", cat: a.cat || "", file: ((a.files || []).find((x) => x && x.driveFileId) || {}).driveFileId || "" }),
-  );
+  // v107: who was paid, from the ledger: the project manager's fee (to the payee on the entry, else the deal's project
+  // manager), any expense with a "Paid to", and invoices by their vendor. A lien waiver payment's entry (lwPay) is
+  // already on the contact as that payment.
+  const pm = (mg.contacts || []).find((c) => c && ctHas(c, "Project manager") && (c.name || c.company));
+  const fileOf = (a) => ((a.files || []).find((x) => x && x.driveFileId) || {}).driveFileId || "";
+  const has = (w) => w && (w.name || w.company || w.email);
+  let pmPaid = 0;
+  ((d && d.actuals) || []).forEach((a) => {
+    if (!a) return;
+    const base = { label: a.label || "", amount: num(a.amount), date: a.date || "", cat: a.cat || "", unpaid: !!a.unpaid, file: fileOf(a) };
+    if (a.tag === "pm_fee") {
+      pmPaid += num(a.amount);
+      const w = has(a.payee) ? a.payee : pm;
+      if (w) out.push({ t: "pmfee", who: ctWho(w), ...base });
+      return;
+    }
+    if (has(a.payee)) return a.lwPay ? null : out.push({ t: "paid", who: ctWho(a.payee), ...base, inv: !!a.vendor });
+    if (a.vendor) out.push({ t: "invoice", who: ctWho({ company: a.vendor }), ...base, lw: !!a.lwPay });
+  });
+  // the project manager's fee on this deal, and what's left of it
+  const fee = num(mg.pm && mg.pm.fee);
+  if (pm && fee > 0) out.push({ t: "pmplan", who: ctWho(pm), fee, paid: pmPaid });
   return out;
 }
 // A contact's own documents (insurance certificate, W-9, …), kept on the team's contacts
@@ -841,13 +860,21 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
     subs = of("sub"),
     agreements = of("agreement"),
     bids = of("bid"),
-    invoices = of("invoice");
+    invoices = of("invoice"),
+    pmFees = of("pmfee"),
+    paidTo = of("paid"),
+    pmPlans = of("pmplan");
   // a tagged document that is also an agreement or a bid read with AI shows once, as the agreement or bid
   const seen = new Set([...agreements, ...bids, ...invoices].map((l) => l.file).filter(Boolean));
   const dealDocs = of("doc").filter((l) => !l.file || !seen.has(l.file));
   const paidPays = [...payments, ...subs].filter((l) => l.paidOn);
-  const paid = paidPays.reduce((s, l) => s + l.amount, 0);
-  const owed = payments.filter((l) => !l.paidOn).reduce((s, l) => s + l.amount, 0);
+  // v107: everything paid to them that the projects show: lien waiver payments, the project manager's fee, expenses
+  // paid to them and their invoices (an invoice paid as a lien waiver payment counts once, as the payment)
+  const ledgerPaid = [...pmFees, ...paidTo, ...invoices.filter((l) => !l.lw)];
+  const paid = paidPays.reduce((s, l) => s + l.amount, 0) + ledgerPaid.filter((l) => !l.unpaid).reduce((s, l) => s + l.amount, 0);
+  const pmLeft = pmPlans.reduce((s, l) => s + Math.max(0, l.fee - l.paid), 0);
+  const owed = payments.filter((l) => !l.paidOn).reduce((s, l) => s + l.amount, 0) + ledgerPaid.filter((l) => l.unpaid).reduce((s, l) => s + l.amount, 0) + pmLeft;
+  const nPaid = paidPays.length + ledgerPaid.filter((l) => !l.unpaid).length;
   const invTotal = invoices.reduce((s, l) => s + l.amount, 0);
   const signed = waivers.filter((l) => l.status === "signed" || l.status === "complete").length;
   const own = (inDir && c.docs) || [];
@@ -897,7 +924,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
     const x = p.contacts.find(isHim);
     if (x) return ctRoles(x).join(", ");
     const l = links.find((y) => y.p.fid === p.fid);
-    return l ? { waiver: "Lien waivers", payment: "Lien waivers", sub: "Lien waivers", agreement: "Agreement", bid: "Bid", doc: "Documents", invoice: "Invoices" }[l.t] : "";
+    return l ? { waiver: "Lien waivers", payment: "Lien waivers", sub: "Lien waivers", agreement: "Agreement", bid: "Bid", doc: "Documents", invoice: "Invoices", pmfee: "Project manager", pmplan: "Project manager", paid: "Payments" }[l.t] : "";
   };
   const proj = (p, tab) => (
     <button className="ct-proj" style={stageVars(p.st)} onClick={() => onOpenProject(p.fid, tab)} title={`Open ${p.address}`}>
@@ -906,7 +933,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
   );
   const tiles = [
     ["Projects", String(projs.length), projs.length ? cpProjHint(projs) : "None yet", "briefcase", "blue"],
-    payments.length || subs.length ? ["Paid", fmt(paid), owed > 0 ? `${fmt(owed)} more planned` : `${paidPays.length} payment${paidPays.length === 1 ? "" : "s"}`, "dollar", "green"] : null,
+    payments.length || subs.length || ledgerPaid.length || pmPlans.length ? ["Paid", fmt(paid), owed > 0 ? `${fmt(owed)} more to pay` : `${nPaid} payment${nPaid === 1 ? "" : "s"}`, "dollar", "green"] : null,
     invoices.length ? ["Invoices", fmt(invTotal), `${invoices.length} logged`, "receipt", "teal"] : null,
     waivers.length ? ["Lien waivers", `${signed} of ${waivers.length}`, signed === waivers.length ? "All signed" : `${waivers.length - signed} not signed yet`, "shield", signed === waivers.length ? "green" : "amber"] : null,
     ["Documents", String(own.length), alert ? alert.text : own.length ? "Nothing expiring" : inDir ? "None yet" : "Add them to the team first", "file", alert && alert.bad ? "red" : alert ? "amber" : "violet"],
@@ -1116,6 +1143,43 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
                 </div>
               );
             })}
+          </div>
+        </section>
+      )}
+      {(pmPlans.length > 0 || pmFees.length > 0 || paidTo.length > 0) && (
+        <section className="dcard cp-sec" data-sec="ledgerpay">
+          <div className="dcard-h">
+            <span className="dp-ico t-green">
+              <Icon name="dollar" size={18} stroke={2} />
+            </span>
+            {pmPlans.length || pmFees.length ? (paidTo.length ? "Fees and payments" : "Project manager fees") : "Payments"}
+            <span className="dcard-r">
+              {fmt([...pmFees, ...paidTo].filter((l) => !l.unpaid).reduce((s, l) => s + l.amount, 0))} paid
+              {pmLeft > 0 ? ` · ${fmt(pmLeft)} of the fee to go` : ""}
+            </span>
+          </div>
+          <div className="cp-rows">
+            {pmPlans.map((l, i) => (
+              <div key={"f" + i} className="cp-row pay">
+                {proj(l.p, "expenses")}
+                <span className="cp-kind">Project manager fee</span>
+                <span className="cp-sub">{l.fee - l.paid > 0 ? `${fmt(l.paid)} paid, ${fmt(l.fee - l.paid)} to go` : "Paid in full"}</span>
+                <b className="cp-amt">{fmt(l.fee)}</b>
+                <span className={"cp-st " + (l.fee - l.paid > 0 ? "" : "ok")}>{l.fee - l.paid > 0 ? `${Math.round((l.paid / l.fee) * 100)}% paid` : "Done"}</span>
+              </div>
+            ))}
+            {[...pmFees, ...paidTo]
+              .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+              .map((l, i) => (
+                <div key={"l" + i} className="cp-row pay">
+                  {proj(l.p, "expenses")}
+                  <span className="cp-kind">{l.t === "pmfee" ? "Project manager fee" : l.cat || "Payment"}</span>
+                  <span className="cp-sub">{l.label.replace(/^Project manager( \([^)]*\))?: /, "")}</span>
+                  <b className="cp-amt">{fmt(l.amount)}</b>
+                  <span className={"cp-st " + (l.unpaid ? "" : "ok")}>{l.unpaid ? "Not paid yet" : l.date ? `Paid ${fmtDate(l.date)}` : "Paid"}</span>
+                  {l.file ? cpOpen(l) : <span className="cp-open none" />}
+                </div>
+              ))}
           </div>
         </section>
       )}
