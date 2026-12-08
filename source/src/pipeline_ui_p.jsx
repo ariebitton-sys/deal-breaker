@@ -657,8 +657,8 @@ const cpProjHint = (ps) => {
   ].filter(([k]) => k > 0);
   return parts.map(([k, l]) => `${k} ${l}`).join(", ") || `${ps.length}`;
 };
-// v103: the contact page's avatar: a photo from a file or pasted (copy the picture on their Facebook profile, then
-// paste it here), changed or removed
+// v103: the contact page's avatar: a photo from a file or pasted (copy the picture on their Facebook or LinkedIn
+// profile, then paste it here), changed or removed. Neither lets an app read someone else's profile picture.
 function CtPhoto({ c, busy, onSet }) {
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
@@ -701,7 +701,7 @@ function CtPhoto({ c, busy, onSet }) {
         <div className="cp-ph-pop" role="dialog" aria-label="Contact photo" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
           <div className="cp-ph-paste" tabIndex={0} onPaste={paste} ref={pasteRef} aria-label="Paste a photo here">
             <b>Paste a photo here</b>
-            <span>On their Facebook profile, right-click the profile picture › Copy image, then click here and press Ctrl+V.</span>
+            <span>On their Facebook or LinkedIn profile, right-click the profile picture › Copy image, then click here and press Ctrl+V.</span>
           </div>
           <div className="cp-ph-row">
             <button className="ct-btn" onClick={() => fileRef.current && fileRef.current.click()} disabled={busy}>
@@ -710,6 +710,11 @@ function CtPhoto({ c, busy, onSet }) {
             {c.facebook && (
               <a className="ct-btn" href={c.facebook} target="_blank" rel="noopener noreferrer">
                 Open Facebook
+              </a>
+            )}
+            {c.linkedin && (
+              <a className="ct-btn" href={c.linkedin} target="_blank" rel="noopener noreferrer">
+                Open LinkedIn
               </a>
             )}
             {c.photo && (

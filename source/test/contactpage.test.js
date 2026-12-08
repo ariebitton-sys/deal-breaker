@@ -192,7 +192,7 @@ assert(G.ctMatch({ email: "dan@dkreno.com" }, { email: "dan.k@gmail.com", email2
   await click(row(/Dan Kowalski/).querySelector("button.ct-name"));
   await wait(14);
   await click(page().querySelector(".cp-ph-btn"));
-  assert(page().querySelector('.cp-ph-pop a[href="https://www.facebook.com/dan.kowalski"]'), "the photo box opens his Facebook, to copy the picture");
+  assert(page().querySelector('.cp-ph-pop a[href="https://www.facebook.com/dan.kowalski"]') && !/Open LinkedIn/.test(page().querySelector(".cp-ph-pop").textContent), "the photo box opens his Facebook, to copy the picture (no LinkedIn on file)");
   await click(btn(/^Remove$/, page().querySelector(".cp-ph-pop")));
   await wait(14);
   assert(!dir().find((c) => c.id === "dk").photo && !page().querySelector(".cp-av img") && /DK/.test(page().querySelector(".cp-av").textContent), "Remove: back to the initials");
