@@ -334,6 +334,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   projects.forEach((p) =>
     p.contacts.forEach((x) => {
       if (!(x.name || x.company)) return;
+      if (x.role === "Seller") return; // v100: an owner who sold to us stays with that deal
       if (list.some((c) => (x.dirId && x.dirId === c.id) || ctMatch(x, c))) return;
       const o = orphans.find((y) => ctMatch(y.c, x));
       if (o) {

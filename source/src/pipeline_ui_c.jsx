@@ -31,7 +31,8 @@ function MiniRow({ label, value, color, strong }) {
 
 // ----- Analyzing: source & offers we sent -----
 // `past`: the deal has moved beyond analyzing, so the offers are history and the form stays folded.
-function OffersMade({ mgmt, upd, addLog, past }) {
+// v100: `lead` (who brought the deal, by its source) goes between the source and the offers
+function OffersMade({ mgmt, upd, addLog, past, lead }) {
   const [d, setD] = useState({ date: todayISO(), amount: 0, status: "Sent", note: "" });
   const [adding, setAdding] = useState(!past);
   const add = () => {
@@ -44,6 +45,7 @@ function OffersMade({ mgmt, upd, addLog, past }) {
   return (
     <div>
       <SelectIn label="Deal source" value={mgmt.source} onChange={(v) => upd("source", v)} options={DEAL_SOURCES} placeholder="— select —" style={{ maxWidth: 280 }} />
+      {lead}
       <div style={subHead()}>Offers we made</div>
       {mgmt.offers.length === 0 && <div style={{ fontSize: 12, color: T.txtMute, marginBottom: 8 }}>{past ? "No offers were logged for this deal." : "No offers logged yet."}</div>}
       {mgmt.offers.map((o) => (
@@ -676,7 +678,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
     if (!d.name.trim() && !d.company.trim()) return;
     const c = { ...d, name: d.name.trim(), company: d.company.trim(), phone: d.phone.trim(), email: d.email.trim(), id: uid() };
     upd("contacts", [...contacts, c]);
-    if (onDirAdd) onDirAdd(c); // the team's contacts get it too
+    if (onDirAdd && c.role !== "Seller") onDirAdd(c); // the team's contacts get it too (v100: not an owner selling to us)
     setD(blank);
     setAdding(false);
   };
@@ -767,7 +769,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
           </div>
           <TextIn label="Email" value={d.email} onChange={(v) => setD({ ...d, email: v })} onKeyDown={(e) => e.key === "Enter" && add()} />
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", alignItems: "center" }}>
-            {onDirAdd && <span className="ct-hint">Saved to the team's contacts too</span>}
+            {onDirAdd && <span className="ct-hint">{d.role === "Seller" ? "Kept with this deal only" : "Saved to the team's contacts too"}</span>}
             <button onClick={() => setAdding(false)} style={smallBtn(T.glass, T.txtDim)}>
               Cancel
             </button>

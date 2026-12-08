@@ -2583,3 +2583,22 @@ p.sched-from{display:block}
 .pr-foot a:hover{text-decoration:underline}
 @media (max-width:1100px){.pr-grid{grid-template-columns:1fr 1fr}}
 @media (max-width:640px){.pr-grid{grid-template-columns:1fr}.pd-rec .dcard-h{flex-wrap:wrap}.pd-rec .dcard-r{order:3;flex:1 0 100%;margin-left:0;font-size:12px;font-weight:500}.pd-rec .dcard-r+.dcard-link{margin-left:auto}}
+
+/* v100: who brought the deal (Property data › Lead) */
+.ld-p{margin:2px 0 14px}
+.ld-card{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line,#E5E9F0);border-radius:10px;background:#FAFBFC}
+.ld-who{flex:1;min-width:0}
+.ld-who b{font-size:13.5px;font-weight:700;color:var(--ink)}
+.ld-who .ct-name{font-weight:700}
+.ld-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12px;margin-top:3px;color:var(--soft)}
+.ld-meta a{color:var(--accent);text-decoration:none;font-family:var(--mono,ui-monospace,monospace)}
+.ld-note{font-size:11.5px;color:var(--soft);margin-top:4px}
+.ld-acts{display:flex;gap:10px;align-items:center;flex-shrink:0}
+.ld-acts .link-btn{font-size:12px}
+.ld-empty{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap}
+.ld-pick{flex:1 1 220px;max-width:360px;border:1px solid #D6DCE4;border-radius:9px;padding:8px 10px;font-size:13px;background:#fff;color:var(--ink)}
+.ld-empty .link-btn{font-size:12.5px}
+.ld-hint{flex-basis:100%;font-size:11.5px;color:var(--soft)}
+.ld-form-f{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.ld-chk{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--soft);margin-right:auto}
+@media (max-width:640px){.ld-card{flex-direction:column}.ld-acts{align-self:flex-end}}

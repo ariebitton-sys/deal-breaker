@@ -5692,6 +5692,9 @@ function App() {
               setDocFolderSel(k);
               goProject("docs");
             }}
+            directory={directory}
+            onDirAdd={accessToken && settings.folderId ? addToDirectory : null}
+            onOpenContact={openContact}
           />
         ) : mode === "docs" ? (
           <DocumentsScreen

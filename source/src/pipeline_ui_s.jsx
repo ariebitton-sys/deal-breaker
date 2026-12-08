@@ -24,7 +24,150 @@ function ProjHead({ icon, tone, title, sub, right }) {
 // ---------- Property data ----------
 // What's known about the property itself: where it is, its size and age, links, the lead it came from, and its
 // utility providers.
-function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder }) {
+// ---------- v100: who brought the deal ----------
+// By the deal's source: the wholesaler, the seller's (listing) agent, or the owner selling direct. It's one of the
+// deal's contacts (mgmt.contacts) with that role, so it's also on the Overview's Project team and on the contact's own
+// page. Wholesalers and agents go to the team's contacts too (they bring more deals); an owner selling direct stays
+// with this deal unless asked (and isn't suggested on Contacts), and can be filled from the public records' owner.
+const LEAD_ROLE = { Wholesaler: "Wholesaler", "Facebook group": "Wholesaler", MLS: "Seller's agent", Agent: "Seller's agent", "Off-market / direct": "Seller", Probate: "Seller" };
+const LEAD_TITLE = { Wholesaler: "Wholesaler", "Seller's agent": "Seller's agent", Seller: "Owner (seller)" };
+const LEAD_EMPTY = { Wholesaler: "Who sent the deal", "Seller's agent": "The agent who listed it", Seller: "The owner selling to us" };
+// a name that's a company, trust or estate rather than a person
+const leadEntity = (s) => /\b(llc|l\.l\.c\.?|inc|corp|corporation|trust|trustee|estate|bank|company|co|lp|llp|ltd|partners|partnership|holdings|properties|investments|association|church|city|county|state|hud|federal|national|mortgage|realty)\b/i.test(s || "");
+function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact, records, addLog }) {
+  const role = LEAD_ROLE[source];
+  const [form, setForm] = useState(null);
+  if (!role) return null;
+  const seller = role === "Seller";
+  const title = LEAD_TITLE[role];
+  const cur = contacts.find((c) => c.role === role && (c.name || c.company));
+  const dirList = (directory && directory.contacts) || [];
+  const inDir = (c) => dirList.some((x) => (c.dirId && c.dirId === x.id) || ctMatch(c, x));
+  const ownerName = records && !records.none && records.owner && records.owner.names && records.owner.names[0];
+  const blank = { name: "", company: "", phone: "", email: "", toDir: !seller };
+  const label = (c) => (c.name && c.company ? `${c.name}, ${c.company}` : ctLabel(c));
+  const save = () => {
+    const f = { name: form.name.trim(), company: form.company.trim(), phone: form.phone.trim(), email: form.email.trim() };
+    if (!f.name && !f.company) return;
+    if (form.id) {
+      upd("contacts", contacts.map((c) => (c.id === form.id ? { ...c, ...f } : c)));
+    } else {
+      const c = { role, ...f, id: uid() };
+      upd("contacts", [...contacts, c]);
+      if (onDirAdd && form.toDir) onDirAdd(c);
+      addLog(`${title}: ${label(c)}`);
+    }
+    setForm(null);
+  };
+  const pick = (id) => {
+    const x = dirList.find((y) => y.id === id);
+    if (!x) return;
+    const c = { role, name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", id: uid(), dirId: x.id };
+    upd("contacts", [...contacts, c]);
+    addLog(`${title}: ${label(c)}`);
+  };
+  // the team's contacts to pick from: this role first, then everyone else
+  const others = dirList.filter((x) => !contacts.some((c) => (c.dirId && c.dirId === x.id) || ctMatch(c, x))).sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
+  const groups = [role, ...CONTACT_ROLES.filter((r) => r !== role)].filter((r) => others.some((x) => (x.role || "Other") === r));
+  const fromRecords = () => setForm({ ...blank, ...(leadEntity(ownerName) ? { company: ownerName } : { name: ownerName }) });
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  return (
+    <div className="ld-p">
+      <div style={subHead()}>{title}</div>
+      {cur && !form ? (
+        <div className="ld-card">
+          <div className="ld-who">
+            <b>
+              {onOpenContact && inDir(cur) ? (
+                <button className="ct-name" onClick={() => onOpenContact(cur)} title={`Open ${ctLabel(cur)}`}>
+                  {label(cur)}
+                </button>
+              ) : (
+                label(cur)
+              )}
+            </b>
+            <div className="ld-meta">
+              {cur.phone && <a href={telHref(cur.phone)}>{cur.phone}</a>}
+              {cur.phone && <PhoneActions phone={cur.phone} who={cur.name || cur.company} />}
+              {cur.email && <a href={`mailto:${cur.email}`}>{cur.email}</a>}
+              {!cur.phone && !cur.email && <span>No phone or email yet</span>}
+            </div>
+            {seller && !inDir(cur) && <div className="ld-note">Kept with this deal only.</div>}
+          </div>
+          <div className="ld-acts">
+            {!inDir(cur) && (
+              <button className="link-btn" onClick={() => setForm({ ...blank, ...cur, toDir: false })}>
+                Edit
+              </button>
+            )}
+            {!inDir(cur) && onDirAdd && (
+              <button className="link-btn" onClick={() => onDirAdd(cur)} title="Add to the team's contacts, to use on other deals">
+                Add to contacts
+              </button>
+            )}
+            <button onClick={() => upd("contacts", contacts.filter((x) => x.id !== cur.id))} style={iconBtn()} title={`Remove the ${title.toLowerCase()} from this deal`} aria-label="Remove">
+              ×
+            </button>
+          </div>
+        </div>
+      ) : form ? (
+        <div className="ld-form" onKeyDown={(e) => e.key === "Escape" && setForm(null)}>
+          <div className="field-grid-2" style={grid2}>
+            <TextIn label="Name" value={form.name} onChange={set("name")} autoFocus />
+            <TextIn label="Company" value={form.company} onChange={set("company")} />
+            <TextIn label="Phone" value={form.phone} onChange={set("phone")} />
+            <TextIn label="Email" value={form.email} onChange={set("email")} onKeyDown={(e) => e.key === "Enter" && save()} />
+          </div>
+          <div className="ld-form-f">
+            {!form.id && onDirAdd && (seller ? (
+              <label className="ld-chk">
+                <input type="checkbox" checked={!!form.toDir} onChange={(e) => set("toDir")(e.target.checked)} /> Add to the team's contacts too
+              </label>
+            ) : (
+              <span className="ct-hint">Saved to the team's contacts too</span>
+            ))}
+            <button onClick={() => setForm(null)} style={smallBtn(T.glass, T.txtDim)}>
+              Cancel
+            </button>
+            <button onClick={save} style={smallBtn(T.blue, "#fff")}>
+              Save {title.toLowerCase()}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="ld-empty">
+          {groups.length > 0 && (
+            <select className="ld-pick" value="" onChange={(e) => e.target.value && pick(e.target.value)} aria-label={`${title} from the team's contacts`}>
+              <option value="">{`${title} from the team's contacts…`}</option>
+              {groups.map((r) => (
+                <optgroup key={r} label={r}>
+                  {others
+                    .filter((x) => (x.role || "Other") === r)
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {label(x)}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
+          <button className="link-btn" onClick={() => setForm(blank)}>
+            + New {title.toLowerCase()}
+          </button>
+          {seller && ownerName && (
+            <button className="link-btn" onClick={fromRecords} title="The owner on the county's public records">
+              Use the owner on record: {ownerName}
+            </button>
+          )}
+          <div className="ld-hint">{LEAD_EMPTY[role]}{seller ? ": kept with this deal, not in the team's contacts unless you add them." : "."}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder, directory, onDirAdd, onOpenContact }) {
   const [mapType, setMapType] = useState("roadmap");
   const [photoEdit, setPhotoEdit] = useState(null);
   const a = (address || "").trim();
@@ -137,7 +280,24 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, y
             Lead
           </div>
           <div className="dcard-b">
-            <OffersMade mgmt={mgmt} upd={upd} addLog={(text) => addLog(text)} past={stage !== "analyzing"} />
+            <OffersMade
+              mgmt={mgmt}
+              upd={upd}
+              addLog={(text) => addLog(text)}
+              past={stage !== "analyzing"}
+              lead={
+                <LeadPerson
+                  source={mgmt.source}
+                  contacts={mgmt.contacts || []}
+                  upd={upd}
+                  directory={directory}
+                  onDirAdd={onDirAdd}
+                  onOpenContact={onOpenContact}
+                  records={mgmt.records}
+                  addLog={(text) => addLog(text)}
+                />
+              }
+            />
           </div>
         </section>
         <PublicRecords address={address} rec={mgmt.records || null} status={recStatus} onRun={onRecords} sqft={sqft} yearBuilt={yearBuilt} />

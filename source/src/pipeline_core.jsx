@@ -127,6 +127,8 @@ const DEAD_REASONS = [
 const CONTACT_ROLES = [
   "Title company",
   "Lender",
+  "Wholesaler",
+  "Seller",
   "Seller's agent",
   "Listing agent",
   "Buyer's agent",
