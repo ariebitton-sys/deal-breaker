@@ -13,7 +13,7 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console, TextEncoder };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={contactLinksOf,ctIs,ctWho,ctCo,ctExpiry,ctExpiryAlert,ctKeyOf,ctFromKey,ledgerIndexEntry,CONTACT_ROLES,ctUrl,ctLinkedIn,ctHost};", C);
+vm.runInContext(code + ";this.__g={contactLinksOf,ctIs,ctWho,ctCo,ctExpiry,ctExpiryAlert,ctKeyOf,ctFromKey,ledgerIndexEntry,CONTACT_ROLES,ctUrl,ctLinkedIn,ctHost,ctFacebook,ctMatch};", C);
 const G = C.__g;
 const pad = (n) => String(n).padStart(2, "0");
 const day = (n) => {
@@ -119,6 +119,11 @@ assert(G.ctUrl("dk reno") === null && G.ctUrl("dkreno") === null, "words or no d
 assert(G.ctLinkedIn("linkedin.com/in/dan-kowalski") === "https://www.linkedin.com/in/dan-kowalski" && G.ctLinkedIn("https://www.linkedin.com/in/dan-kowalski/") === "https://www.linkedin.com/in/dan-kowalski/", "a profile link, with or without https://www.");
 assert(G.ctLinkedIn("dan-kowalski") === "https://www.linkedin.com/in/dan-kowalski" && G.ctLinkedIn("company/dk-renovations") === "https://www.linkedin.com/company/dk-renovations" && G.ctLinkedIn("@dan") === "https://www.linkedin.com/in/dan", "just the name in the link, or a company page");
 assert(G.ctLinkedIn("Dan Kowalski") === null && G.ctHost("https://www.dkreno.com/") === "dkreno.com", "a full name isn't a profile; a site shows without https://www.");
+console.log("4c. Facebook and a secondary email (v102, v103)");
+assert(G.ctFacebook("facebook.com/dan.kowalski") === "https://www.facebook.com/dan.kowalski" && G.ctFacebook("https://m.facebook.com/dan.kowalski") === "https://www.facebook.com/dan.kowalski" && G.ctFacebook("fb.com/dkreno") === "https://www.facebook.com/dkreno", "a Facebook profile typed any way: one link");
+assert(G.ctFacebook("https://www.facebook.com/profile.php?id=100012345678") === "https://www.facebook.com/profile.php?id=100012345678" && G.ctFacebook("dan.kowalski") === "https://www.facebook.com/dan.kowalski" && G.ctFacebook("") === "", "a numeric profile, or the name alone");
+assert(G.ctFacebook("Dan Kowalski") === null && G.ctFacebook("facebook.com/") === null, "a full name or a bare facebook.com isn't a profile");
+assert(G.ctMatch({ email: "dan@dkreno.com" }, { email: "dan.k@gmail.com", email2: "dan@dkreno.com" }) && !G.ctMatch({ email: "x@y.com" }, { email: "dan.k@gmail.com", email2: "dan@dkreno.com" }), "the same contact by either email");
 
 (async () => {
   const drive = makeDrive();
@@ -163,6 +168,34 @@ assert(G.ctLinkedIn("Dan Kowalski") === null && G.ctHost("https://www.dkreno.com
   assert(sec("agreements").querySelectorAll(".cp-row").length === 1 && /\$40,000/.test(sec("agreements").textContent) && sec("agreements").querySelector('a[href*="agr1"]'), "the agreement (matched by email), its price and file");
   assert(sec("invoices").querySelectorAll(".cp-row").length === 1 && sec("invoices").querySelector('a[href*="inv1"]'), "the invoice, with its file");
   assert(sec("dealdocs").querySelectorAll(".cp-row").length === 1 && /DK bid\.pdf/.test(sec("dealdocs").textContent), "the tagged bid (the agreement isn't listed twice)");
+
+  console.log("6b. A photo instead of the initials, and his Facebook (v103)");
+  await click(page().querySelector(".cp-ph-btn"));
+  assert(page().querySelector(".cp-ph-pop") && /Copy image/.test(page().querySelector(".cp-ph-paste").textContent) && t.doc.activeElement === page().querySelector(".cp-ph-paste"), "the photo box: paste one (e.g. from Facebook) or choose a file");
+  const phIn = page().querySelector('.cp-ph-pop input[type="file"]');
+  Object.defineProperty(phIn, "files", { value: [new win.File(["fakejpeg"], "dan.jpg", { type: "image/jpeg" })], configurable: true });
+  phIn.dispatchEvent(new win.Event("change", { bubbles: true }));
+  await wait(14);
+  const ph = dir().find((c) => c.id === "dk").photo;
+  assert(/^data:image\//.test(ph || "") && !page().querySelector(".cp-ph-pop") && page().querySelector(".cp-av img").getAttribute("src") === ph, "kept with the contact; the page shows it");
+  await click(btn(/^\s*Edit$/, page()));
+  await setVal(page().querySelector('[aria-label="Facebook"]'), "Dan Kowalski");
+  await click(btn("Save contact", page()));
+  assert(/Facebook profile doesn't look right/.test(page().textContent), "a name isn't a Facebook profile");
+  await setVal(page().querySelector('[aria-label="Facebook"]'), "facebook.com/dan.kowalski");
+  await click(btn("Save contact", page()));
+  await wait(14);
+  assert(dir().find((c) => c.id === "dk").facebook === "https://www.facebook.com/dan.kowalski" && page().querySelector('.cp-line a[href="https://www.facebook.com/dan.kowalski"]') && dir().find((c) => c.id === "dk").photo === ph, "his Facebook, linked; the photo kept");
+  await click(nav(/^Contacts/));
+  await wait(8);
+  assert(row(/Dan Kowalski/).querySelector(".ct-av img") && !row(/Lisa Park/).querySelector(".ct-av img") && row(/Dan Kowalski/).querySelector('a[href="https://www.facebook.com/dan.kowalski"]'), "the list: his photo and Facebook, her initials");
+  await click(row(/Dan Kowalski/).querySelector("button.ct-name"));
+  await wait(14);
+  await click(page().querySelector(".cp-ph-btn"));
+  assert(page().querySelector('.cp-ph-pop a[href="https://www.facebook.com/dan.kowalski"]'), "the photo box opens his Facebook, to copy the picture");
+  await click(btn(/^Remove$/, page().querySelector(".cp-ph-pop")));
+  await wait(14);
+  assert(!dir().find((c) => c.id === "dk").photo && !page().querySelector(".cp-av img") && /DK/.test(page().querySelector(".cp-av").textContent), "Remove: back to the initials");
 
   console.log("7. His documents");
   await click(btn("+ Add document", sec("docs")));

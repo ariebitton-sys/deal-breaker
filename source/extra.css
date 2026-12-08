@@ -2604,3 +2604,19 @@ p.sched-from{display:block}
 .ld-chk{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--soft);margin-right:auto}
 @media (max-width:640px){.ld-card{flex-direction:column}.ld-acts{align-self:flex-end}}
 .phl-secs{margin:0 0 12px}
+
+/* v103: a contact's photo */
+.ct-av.has-ph{padding:0;overflow:hidden;background:#E2E8F0}
+.ct-av img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+.cp-ph{position:relative;flex:0 0 auto}
+.cp-ph-btn{position:relative;display:block;border:0;background:none;padding:0;cursor:pointer;border-radius:50%}
+.cp-ph-btn:focus-visible{outline:2px solid #0E7C86;outline-offset:2px}
+.cp-ph-cam{position:absolute;right:-3px;bottom:-3px;width:22px;height:22px;border-radius:50%;background:#fff;border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;color:var(--mut);box-shadow:0 1px 3px rgba(15,23,42,.14)}
+.cp-ph-btn:hover .cp-ph-cam{color:var(--ink);border-color:#94A3B8}
+.cp-ph-pop{position:absolute;top:66px;left:0;z-index:40;width:310px;max-width:calc(100vw - 40px);background:#fff;border:1px solid var(--line2);border-radius:12px;box-shadow:0 14px 34px rgba(15,23,42,.18);padding:12px;display:flex;flex-direction:column;gap:10px}
+.cp-ph-paste{border:1.5px dashed #CBD5E1;border-radius:10px;padding:14px 12px;text-align:center;display:flex;flex-direction:column;gap:4px;cursor:text;outline:none}
+.cp-ph-paste:focus{border-color:#0E7C86;background:#F0FDFA}
+.cp-ph-paste b{font-size:13px;color:var(--ink)}
+.cp-ph-paste span{font-size:11.5px;color:var(--soft);line-height:1.45}
+.cp-ph-row{display:flex;gap:8px;flex-wrap:wrap}
+.cp-ph-row a.ct-btn{text-decoration:none;display:inline-flex;align-items:center}

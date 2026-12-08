@@ -207,7 +207,7 @@ const CT_TONE = {
   Investor: "green",
 };
 const ctTone = (role) => CT_TONE[role] || "gray";
-const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", email2: "", website: "", linkedin: "", notes: "" };
+const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", email2: "", website: "", linkedin: "", facebook: "", notes: "" };
 const ctEmailOk = (s) => !String(s || "").trim() || /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(String(s).trim());
 // v86: a website and a LinkedIn profile, typed any common way, kept as full links
 const ctUrl = (s) => {
@@ -225,6 +225,54 @@ const ctLinkedIn = (s) => {
   if (/^(in|company)\/[\w\-%.]+$/i.test(h)) return "https://www.linkedin.com/" + h;
   return /^[\w\-%.]+$/.test(h) ? "https://www.linkedin.com/in/" + h : null;
 };
+// v103: a Facebook profile or page, typed any common way (facebook.com/name, fb.com/name, m.facebook.com/…,
+// profile.php?id=…, or the name alone), kept as a full link
+const ctFacebook = (s) => {
+  const v = String(s || "").trim();
+  if (!v) return "";
+  if (/(^|\/\/|\.)(facebook\.com|fb\.com|fb\.me)\//i.test(v)) {
+    const u = ctUrl(v.replace(/^(https?:\/\/)?((www|m|web|mbasic)\.)?(facebook\.com|fb\.com)\//i, "https://www.facebook.com/"));
+    return u && /^https:\/\/(www\.facebook\.com|fb\.me)\/./i.test(u) ? u : null;
+  }
+  const h = v.replace(/^@/, "").replace(/^\/+|\/+$/g, "");
+  return /^[\w.\-]{2,}$/.test(h) ? "https://www.facebook.com/" + h : null;
+};
+// v103: a contact's photo (uploaded or pasted, e.g. copied from their Facebook profile), kept small in the contact
+// itself (a 128 px JPEG): it shows everywhere the contact does, for everyone on the team, with nothing to load
+async function ctPhotoOf(file) {
+  if (!file || !/^image\//i.test(file.type || "")) throw new Error("That isn't an image.");
+  const readUrl = () =>
+    new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result || ""));
+      r.onerror = () => rej(new Error("Couldn't read the image."));
+      r.readAsDataURL(file);
+    });
+  try {
+    if (typeof createImageBitmap === "function") {
+      const bmp = await createImageBitmap(file);
+      const side = Math.min(bmp.width, bmp.height);
+      const c = document.createElement("canvas");
+      c.width = c.height = 128;
+      const g = c.getContext("2d");
+      if (g) {
+        // the middle square, a little toward the top (faces sit high in a profile photo)
+        g.drawImage(bmp, (bmp.width - side) / 2, Math.max(0, (bmp.height - side) / 3), side, side, 0, 0, 128, 128);
+        const out = c.toDataURL("image/jpeg", 0.85);
+        if (/^data:image\/jpeg/.test(out)) return out;
+      }
+    }
+  } catch (e) {}
+  const url = await readUrl();
+  if (url.length > 90000) throw new Error("That image is too big to keep as a photo: try a smaller one.");
+  return url;
+}
+// the round avatar: the photo, else the initials
+const CtAv = ({ c, className }) => (
+  <span className={"ct-av t-" + ctTone(c.role) + (c.photo ? " has-ph" : "") + (className ? " " + className : "")}>
+    {c.photo ? <img src={c.photo} alt="" /> : ctInitials(c)}
+  </span>
+);
 // what a link shows: the site without https://, www. or a trailing slash
 const ctHost = (u) => String(u || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
 const ctLinks = (c) => (
@@ -239,6 +287,11 @@ const ctLinks = (c) => (
         <Icon name="users" size={13} /> LinkedIn
       </a>
     )}
+    {c.facebook && (
+      <a href={c.facebook} target="_blank" rel="noopener noreferrer" title={c.facebook}>
+        <Icon name="users" size={13} /> Facebook
+      </a>
+    )}
   </React.Fragment>
 );
 
@@ -251,14 +304,17 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
     if (!ctEmailOk(d.email)) return setErr("That email doesn't look right.");
     if (!ctEmailOk(d.email2)) return setErr("That secondary email doesn't look right.");
     const website = ctUrl(d.website),
-      linkedin = ctLinkedIn(d.linkedin);
+      linkedin = ctLinkedIn(d.linkedin),
+      facebook = ctFacebook(d.facebook);
     if (website === null) return setErr("That website doesn't look right.");
     if (linkedin === null) return setErr("That LinkedIn profile doesn't look right: paste the link to the profile.");
+    if (facebook === null) return setErr("That Facebook profile doesn't look right: paste the link to the profile.");
     setErr("");
     const clean = {};
     Object.keys(CT_BLANK).forEach((k) => (clean[k] = String(d[k] || "").trim()));
     clean.website = website;
     clean.linkedin = linkedin;
+    clean.facebook = facebook;
     onSave(clean);
   };
   const key = (e) => {
@@ -304,6 +360,10 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
         <label>
           LinkedIn
           <input value={d.linkedin} onChange={set("linkedin")} placeholder="linkedin.com/in/name" aria-label="LinkedIn" inputMode="url" />
+        </label>
+        <label>
+          Facebook
+          <input value={d.facebook} onChange={set("facebook")} placeholder="facebook.com/name" aria-label="Facebook" inputMode="url" />
         </label>
         <label className="wide full">
           Notes
@@ -463,7 +523,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                 </div>
               ) : (
                 <div key={c.id} className="ct-row" data-contact={c.id}>
-                  <span className={"ct-av t-" + ctTone(c.role)}>{ctInitials(c)}</span>
+                  <CtAv c={c} />
                   <div className="ct-who">
                     <b>
                       {onOpenContact ? (
@@ -502,7 +562,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                         <Icon name="mail" size={13} /> {c.email2}
                       </a>
                     )}
-                    {(c.website || c.linkedin) && <span className="ct-web">{ctLinks(c)}</span>}
+                    {(c.website || c.linkedin || c.facebook) && <span className="ct-web">{ctLinks(c)}</span>}
                     {c.phone && <PhoneActions phone={c.phone} who={ctLabel(c)} />}
                   </div>
                   {chips(onProjects(c))}
@@ -597,6 +657,86 @@ const cpProjHint = (ps) => {
   ].filter(([k]) => k > 0);
   return parts.map(([k, l]) => `${k} ${l}`).join(", ") || `${ps.length}`;
 };
+// v103: the contact page's avatar: a photo from a file or pasted (copy the picture on their Facebook profile, then
+// paste it here), changed or removed
+function CtPhoto({ c, busy, onSet }) {
+  const [open, setOpen] = useState(false);
+  const [err, setErr] = useState("");
+  const fileRef = useRef(null);
+  const boxRef = useRef(null);
+  const pasteRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    if (pasteRef.current) pasteRef.current.focus();
+    const away = (e) => boxRef.current && !boxRef.current.contains(e.target) && setOpen(false);
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  const take = async (file) => {
+    setErr("");
+    try {
+      const url = await ctPhotoOf(file);
+      if (await onSet(url, "Photo saved")) setOpen(false);
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+  const paste = (e) => {
+    const it = [...((e.clipboardData && e.clipboardData.items) || [])].find((x) => /^image\//.test(x.type));
+    const f = it && it.getAsFile();
+    if (f) {
+      e.preventDefault();
+      take(f);
+    } else setErr("No image to paste: copy the photo first (right-click it, Copy image).");
+  };
+  return (
+    <div className="cp-ph" ref={boxRef}>
+      <button className="cp-ph-btn" onClick={() => setOpen(!open)} title={c.photo ? "Change the photo" : "Add a photo"} aria-label={c.photo ? "Change the photo" : "Add a photo"} aria-expanded={open}>
+        <CtAv c={c} className="cp-av" />
+        <span className="cp-ph-cam" aria-hidden="true">
+          <Icon name="camera" size={12} />
+        </span>
+      </button>
+      {open && (
+        <div className="cp-ph-pop" role="dialog" aria-label="Contact photo" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+          <div className="cp-ph-paste" tabIndex={0} onPaste={paste} ref={pasteRef} aria-label="Paste a photo here">
+            <b>Paste a photo here</b>
+            <span>On their Facebook profile, right-click the profile picture › Copy image, then click here and press Ctrl+V.</span>
+          </div>
+          <div className="cp-ph-row">
+            <button className="ct-btn" onClick={() => fileRef.current && fileRef.current.click()} disabled={busy}>
+              <Icon name="folder" size={13} /> Choose a file
+            </button>
+            {c.facebook && (
+              <a className="ct-btn" href={c.facebook} target="_blank" rel="noopener noreferrer">
+                Open Facebook
+              </a>
+            )}
+            {c.photo && (
+              <button className="ct-btn" onClick={() => onSet("", "Photo removed").then(() => setOpen(false))} disabled={busy}>
+                Remove
+              </button>
+            )}
+          </div>
+          {err && <div className="ct-err">{err}</div>}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            style={{ display: "none" }}
+            aria-label="Choose a photo"
+            onChange={(e) => {
+              const f = e.target.files && e.target.files[0];
+              e.target.value = "";
+              if (f) take(f);
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUpload, driveApi, onOpenProject, onBack, onAddToDir, today }) {
   const t = today || todayISO();
   const dir = (directory && directory.contacts) || [];
@@ -718,7 +858,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
           />
         ) : (
           <div className="cp-id">
-            <span className={"ct-av cp-av t-" + ctTone(c.role)}>{ctInitials(c)}</span>
+            {inDir ? <CtPhoto c={c} busy={saving} onSet={(photo, done) => run(patchMe((x) => ({ ...x, photo })), done)} /> : <CtAv c={c} className="cp-av" />}
             <div className="cp-who">
               <h1>{c.name || c.company}</h1>
               {c.name && c.company && <span className="cp-co">{c.company}</span>}
@@ -990,7 +1130,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
 }
 
 // ---------- v87: what a save of the team's contacts changed, for the activity log ----------
-const CT_FIELD_LABEL = { role: "role", name: "name", company: "company", phone: "phone", email: "email", email2: "secondary email", website: "website", linkedin: "LinkedIn", notes: "notes" };
+const CT_FIELD_LABEL = { role: "role", name: "name", company: "company", phone: "phone", email: "email", email2: "secondary email", website: "website", linkedin: "LinkedIn", facebook: "Facebook", photo: "photo", notes: "notes" };
 function dirChanges(a, b) {
   const out = [];
   const A = new Map((a || []).map((c) => [c.id, c]));
