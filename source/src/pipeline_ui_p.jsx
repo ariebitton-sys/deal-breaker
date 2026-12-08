@@ -202,6 +202,7 @@ const CT_TONE = {
   "Seller's agent": "violet",
   "Listing agent": "violet",
   "Buyer's agent": "violet",
+  "Project manager": "teal",
   Inspector: "teal",
   Insurance: "green",
   Investor: "green",

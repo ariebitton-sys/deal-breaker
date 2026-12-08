@@ -132,6 +132,7 @@ const CONTACT_ROLES = [
   "Seller's agent",
   "Listing agent",
   "Buyer's agent",
+  "Project manager",
   "Contractor",
   "Subcontractor",
   "Supplier",
