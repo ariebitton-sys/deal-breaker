@@ -23,13 +23,15 @@ const ctNorm = (s) =>
     .toLowerCase()
     .replace(/\s+/g, " ");
 const ctDigits = (s) => String(s || "").replace(/\D/g, "");
-// The same contact: the same email when both have one; else the same phone; else the same name and company,
-// where a contact with only one of the two ("Your Choice Remodels LLC") matches a person at that company.
+// The same contact: an email in common when both have one (v102: the main or the secondary email); else the same
+// phone; else the same name and company, where a contact with only one of the two ("Your Choice Remodels LLC")
+// matches a person at that company.
+const ctEmails = (c) => [c.email, c.email2].map(ctNorm).filter(Boolean);
 const ctMatch = (a, b) => {
   if (!a || !b) return false;
-  const ea = ctNorm(a.email),
-    eb = ctNorm(b.email);
-  if (ea && eb) return ea === eb;
+  const ea = ctEmails(a),
+    eb = ctEmails(b);
+  if (ea.length && eb.length) return ea.some((e) => eb.includes(e));
   const pa = ctDigits(a.phone),
     pb = ctDigits(b.phone);
   if (pa.length >= 7 && pb.length >= 7 && pa === pb) return true;
@@ -205,7 +207,7 @@ const CT_TONE = {
   Investor: "green",
 };
 const ctTone = (role) => CT_TONE[role] || "gray";
-const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", website: "", linkedin: "", notes: "" };
+const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", email2: "", website: "", linkedin: "", notes: "" };
 const ctEmailOk = (s) => !String(s || "").trim() || /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(String(s).trim());
 // v86: a website and a LinkedIn profile, typed any common way, kept as full links
 const ctUrl = (s) => {
@@ -247,6 +249,7 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
   const save = () => {
     if (!d.name.trim() && !d.company.trim()) return setErr("Enter a name or a company.");
     if (!ctEmailOk(d.email)) return setErr("That email doesn't look right.");
+    if (!ctEmailOk(d.email2)) return setErr("That secondary email doesn't look right.");
     const website = ctUrl(d.website),
       linkedin = ctLinkedIn(d.linkedin);
     if (website === null) return setErr("That website doesn't look right.");
@@ -291,6 +294,10 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
           <input value={d.email} onChange={set("email")} placeholder="name@company.com" aria-label="Email" inputMode="email" />
         </label>
         <label>
+          Secondary email
+          <input value={d.email2} onChange={set("email2")} placeholder="name@gmail.com" aria-label="Secondary email" inputMode="email" />
+        </label>
+        <label>
           Website
           <input value={d.website} onChange={set("website")} placeholder="company.com" aria-label="Website" inputMode="url" />
         </label>
@@ -298,7 +305,7 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
           LinkedIn
           <input value={d.linkedin} onChange={set("linkedin")} placeholder="linkedin.com/in/name" aria-label="LinkedIn" inputMode="url" />
         </label>
-        <label className="wide">
+        <label className="wide full">
           Notes
           <input value={d.notes} onChange={set("notes")} placeholder="Trade, license, how we work with them…" aria-label="Notes" />
         </label>
@@ -349,7 +356,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   const qq = ctNorm(q);
   const shown = list
     .filter((c) => role === "all" || (c.role || "Other") === role)
-    .filter((c) => !qq || [c.name, c.company, c.email, c.phone, c.role, c.notes, ctHost(c.website)].some((v) => ctNorm(v).includes(qq)) || (ctDigits(q).length >= 3 && ctDigits(c.phone).includes(ctDigits(q))))
+    .filter((c) => !qq || [c.name, c.company, c.email, c.email2, c.phone, c.role, c.notes, ctHost(c.website)].some((v) => ctNorm(v).includes(qq)) || (ctDigits(q).length >= 3 && ctDigits(c.phone).includes(ctDigits(q))))
     .sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
   const run = async (fn, done) => {
     setSaving(true);
@@ -488,6 +495,11 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                     {c.email && (
                       <a href={`mailto:${c.email}`}>
                         <Icon name="mail" size={13} /> {c.email}
+                      </a>
+                    )}
+                    {c.email2 && (
+                      <a href={`mailto:${c.email2}`} className="ct-mail2" title="Secondary email">
+                        <Icon name="mail" size={13} /> {c.email2}
                       </a>
                     )}
                     {(c.website || c.linkedin) && <span className="ct-web">{ctLinks(c)}</span>}
@@ -720,6 +732,11 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
                 {c.email && (
                   <a href={`mailto:${c.email}`}>
                     <Icon name="mail" size={13} /> {c.email}
+                  </a>
+                )}
+                {c.email2 && (
+                  <a href={`mailto:${c.email2}`} className="ct-mail2" title="Secondary email">
+                    <Icon name="mail" size={13} /> {c.email2}
                   </a>
                 )}
                 {ctLinks(c)}
@@ -973,7 +990,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
 }
 
 // ---------- v87: what a save of the team's contacts changed, for the activity log ----------
-const CT_FIELD_LABEL = { role: "role", name: "name", company: "company", phone: "phone", email: "email", website: "website", linkedin: "LinkedIn", notes: "notes" };
+const CT_FIELD_LABEL = { role: "role", name: "name", company: "company", phone: "phone", email: "email", email2: "secondary email", website: "website", linkedin: "LinkedIn", notes: "notes" };
 function dirChanges(a, b) {
   const out = [];
   const A = new Map((a || []).map((c) => [c.id, c]));

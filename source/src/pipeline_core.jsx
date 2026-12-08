@@ -1708,7 +1708,7 @@ const sameContact = (c, who) => {
   const lc = (v) => String(v || "").trim().toLowerCase();
   const co = lc(who.company),
     nm = lc(who.name);
-  return (co && (lc(c.company) === co || lc(c.name) === co)) || (nm && lc(c.name) === nm) || (!!who.email && lc(c.email) === lc(who.email));
+  return (co && (lc(c.company) === co || lc(c.name) === co)) || (nm && lc(c.name) === nm) || (!!who.email && (lc(c.email) === lc(who.email) || lc(c.email2) === lc(who.email)));
 };
 
 // ---------- Saved AI analyses (kept on the deal so they can be reopened for free) ----------

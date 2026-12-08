@@ -1909,6 +1909,7 @@ body.gt-printing .gt-head .page-ico{display:none!important}
 .ct-form-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
 .ct-form-g label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#475569;min-width:0}
 .ct-form-g label.wide{grid-column:span 2}
+.ct-form-g label.full{grid-column:1 / -1}
 .ct-form-g input,.ct-form-g select{border:1px solid #D6DCE4;border-radius:9px;padding:8px 10px;font-size:13.5px;color:var(--ink);background:#fff;min-width:0;font-family:inherit}
 .ct-form-g input:focus,.ct-form-g select:focus{outline:none;border-color:#0E7C86;box-shadow:0 0 0 3px rgba(14,124,134,.14)}
 .ct-form-f{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:12px}

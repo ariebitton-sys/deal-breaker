@@ -69,14 +69,20 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   assert(/doesn't look right/.test(form.textContent) && dir().length === 2, "a bad email is caught before saving");
   await setVal(form.querySelector('[aria-label="Email"]'), "dana@bridgeit.com");
   await setVal(form.querySelector('[aria-label="Phone"]'), "216-555-0300");
+  await setVal(form.querySelector('[aria-label="Secondary email"]'), "dana at gmail");
+  await click(btn("Save contact", form));
+  assert(/secondary email doesn't look right/.test(form.textContent) && dir().length === 2, "a bad secondary email is caught too");
+  await setVal(form.querySelector('[aria-label="Secondary email"]'), "dana.cole@gmail.com");
   await click(btn("Save contact", form));
   await wait();
-  assert(dir().length === 3 && dir().some((c) => c.name === "Dana Cole" && c.role === "Lender" && c.email === "dana@bridgeit.com"), "saved to the file: Dana Cole, lender");
+  assert(dir().length === 3 && dir().some((c) => c.name === "Dana Cole" && c.role === "Lender" && c.email === "dana@bridgeit.com" && c.email2 === "dana.cole@gmail.com"), "saved to the file: Dana Cole, lender, with both emails");
   assert(rows().length === 3 && /Dana Cole added/.test(doc.querySelector(".ct-msg").textContent), "listed, with a confirmation");
 
   console.log("4. Search and role filter");
   await setVal(doc.querySelector('[aria-label="Search contacts"]'), "bridgeit");
   assert(rows().length === 1 && /Dana Cole/.test(rows()[0].textContent), "search by company");
+  await setVal(doc.querySelector('[aria-label="Search contacts"]'), "dana.cole@gmail");
+  assert(rows().length === 1 && rows()[0].querySelector('a[href="mailto:dana.cole@gmail.com"]') && rows()[0].querySelector('a[href="mailto:dana@bridgeit.com"]'), "search by the secondary email; the row has both emails");
   await setVal(doc.querySelector('[aria-label="Search contacts"]'), "5550101");
   assert(rows().length === 1 && /Mauricio/.test(rows()[0].textContent), "search by phone digits");
   await setVal(doc.querySelector('[aria-label="Search contacts"]'), "");
