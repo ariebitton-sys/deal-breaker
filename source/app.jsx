@@ -1080,25 +1080,50 @@ async function driveCreateFolder(token, parentId, name) {
   return r.json();
 }
 // v96: the photos in a folder (the Photo log), with Drive's thumbnail and when each was taken
+// v101: the photos in a project's photos folder and in its subfolders ("Before", "In the process / 20.11.2026", …).
+// Each photo carries the folders it's in below the top one (path) and its top-level subfolder (sec, secId).
 async function driveListImages(token, folderId) {
-  const q = encodeURIComponent(`'${folderId}' in parents and mimeType contains 'image/' and trashed=false`);
   const fields = encodeURIComponent("nextPageToken,files(id,name,mimeType,createdTime,modifiedTime,thumbnailLink,imageMediaMetadata(time),size)");
-  let files = [],
-    pageToken = "";
-  do {
-    const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) {
-      const e = new Error(`Drive photos: ${r.status}`);
-      e.status = r.status;
-      throw e;
+  const listIn = async (id) => {
+    const q = encodeURIComponent(`'${id}' in parents and trashed=false and (mimeType contains 'image/' or mimeType = 'application/vnd.google-apps.folder')`);
+    let files = [],
+      pageToken = "";
+    do {
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) {
+        const e = new Error(`Drive photos: ${r.status}`);
+        e.status = r.status;
+        throw e;
+      }
+      const j = await r.json();
+      files = files.concat(j.files || []);
+      pageToken = j.nextPageToken || "";
+    } while (pageToken);
+    return files;
+  };
+  const out = [];
+  let level = [{ id: folderId, path: [], secId: "" }],
+    seen = 0;
+  // a level at a time, a few folders at once; deep or huge trees stop at 5 levels / 80 folders
+  for (let depth = 0; level.length && depth < 5; depth++) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 4) {
+      const batch = level.slice(i, i + 4);
+      const lists = await Promise.all(batch.map((f) => listIn(f.id)));
+      lists.forEach((files, k) => {
+        const f = batch[k];
+        files.forEach((x) => {
+          if (x.mimeType === "application/vnd.google-apps.folder") {
+            if (++seen <= 80) next.push({ id: x.id, path: [...f.path, x.name], secId: f.secId || x.id });
+          } else out.push({ ...x, path: f.path, sec: f.path[0] || "", secId: f.secId });
+        });
+      });
     }
-    const j = await r.json();
-    files = files.concat(j.files || []);
-    pageToken = j.nextPageToken || "";
-  } while (pageToken);
-  return files;
+    level = next;
+  }
+  return out;
 }
 // a file's bytes, for a photo whose Drive thumbnail the browser can't show
 async function driveBlob(token, fileId) {
@@ -4843,7 +4868,7 @@ function App() {
     }
     return n;
   };
-  const qaUploadPhotos = async (files) => {
+  const qaUploadPhotos = async (files, into) => {
     if (!accessToken || !settings.folderId) {
       setDriveMsg("⚠ Connect Google Drive first");
       clearMsgLater(3000);
@@ -4851,6 +4876,7 @@ function App() {
     }
     let folder = driveFolderId(photosUrl);
     const asDocs = !folder && !!photosUrl;
+    if (folder && into) folder = into; // v101: a subfolder of it, chosen on the Photo log
     const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "");
     let n = 0;
     try {

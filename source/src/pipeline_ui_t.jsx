@@ -322,11 +322,37 @@ function guessKindOf(name) {
 // The project's photos folder in Drive (made the first time photos are added, from the phone or here), by the day
 // each photo was taken. Thumbnails come from Drive; when the browser can't show Drive's thumbnail it reads the
 // photo itself with the signed-in account.
+// when a photo was taken: the camera's date; else a date in its file name ("WhatsApp Image 2026-11-20 at 07.25.40",
+// "IMG_20261120_072540"); else a date in the name of a folder it's in ("20.11.2026": day first with dots, month first
+// with slashes or dashes); else when it was uploaded
+const phOk = (y, mo, d) => +y >= 2000 && +y <= 2099 && +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31;
+const phPad = (x) => String(x).padStart(2, "0");
+const photoNameDate = (name) => {
+  const m = String(name || "").match(/(?:^|[\s_\-.(])(20\d{2})-?(\d{2})-?(\d{2})(?:\D{1,4}(\d{2})[.:\-]?(\d{2}))?/);
+  if (!m || !phOk(m[1], m[2], m[3])) return "";
+  const hm = m[4] != null && +m[4] < 24 && +m[5] < 60 ? `T${m[4]}:${m[5]}` : "T12:00";
+  return `${m[1]}-${m[2]}-${m[3]}${hm}`;
+};
+const photoFolderDate = (names) => {
+  for (let i = (names || []).length - 1; i >= 0; i--) {
+    const n = String(names[i] || "");
+    let m = n.match(/(?:^|\D)(20\d{2})[-_.](\d{1,2})[-_.](\d{1,2})(?!\d)/);
+    if (m && phOk(m[1], m[2], m[3])) return `${m[1]}-${phPad(m[2])}-${phPad(m[3])}T12:00`;
+    m = n.match(/(?:^|\D)(\d{1,2})([./-])(\d{1,2})\2(20\d{2})(?!\d)/);
+    if (m) {
+      let [a, b] = [+m[1], +m[3]];
+      const dayFirst = a > 12 || (b <= 12 && m[2] === ".");
+      const [d, mo] = dayFirst ? [a, b] : [b, a];
+      if (phOk(m[4], mo, d)) return `${m[4]}-${phPad(mo)}-${phPad(d)}T12:00`;
+    }
+  }
+  return "";
+};
 const photoTaken = (p) => {
   const t = p.imageMediaMetadata && p.imageMediaMetadata.time;
   const m = String(t || "").match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2})/);
   if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`;
-  return String(p.createdTime || p.modifiedTime || "").slice(0, 16);
+  return photoNameDate(p.name) || photoFolderDate(p.path) || String(p.createdTime || p.modifiedTime || "").slice(0, 16);
 };
 const photoCache = {}; // folder id → { at, list }
 function DrivePhoto({ p, api, size, className, alt }) {
@@ -371,13 +397,30 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
   const [order, setOrder] = useState("new");
   const [show, setShow] = useState(null); // index in the sorted list
   const [busy, setBusy] = useState(false);
+  const [sec, setSec] = useState("all"); // v101: a subfolder of the photos folder ("Before", "In the process"…)
   const fileRef = useRef(null);
   // photos kept as documents (added before there was a photos folder, or when the link is an album)
   const asDocs = (docs || []).filter((d) => d.type === "drive_file" && /photo/i.test(d.kind || "") && /^image\//.test(d.mimeType || "image/"));
-  const all = [
+  const every = [
     ...ph.list.map((p) => ({ ...p, at: photoTaken(p) })),
-    ...asDocs.filter((d) => !ph.list.some((p) => p.id === d.driveFileId)).map((d) => ({ id: d.driveFileId, name: d.name, mimeType: d.mimeType, at: d.date || "", doc: true })),
-  ].sort((a, b) => (order === "new" ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at)));
+    ...asDocs.filter((d) => !ph.list.some((p) => p.id === d.driveFileId)).map((d) => ({ id: d.driveFileId, name: d.name, mimeType: d.mimeType, at: d.date || "", doc: true, sec: "" })),
+  ];
+  // the subfolders, in the order their photos were taken (Before, In the process, After); photos in the folder
+  // itself are "Other" when there are subfolders
+  const secs = [];
+  every.forEach((p) => {
+    const k = p.sec || "";
+    const g = secs.find((x) => x.k === k);
+    if (g) {
+      g.n++;
+      if (p.at && (!g.first || p.at < g.first)) g.first = p.at;
+    } else secs.push({ k, n: 1, first: p.at || "", id: p.secId || "" });
+  });
+  secs.sort((a, b) => (a.k === "") - (b.k === "") || (a.first || "9").localeCompare(b.first || "9"));
+  const hasSecs = secs.some((x) => x.k);
+  const on = hasSecs && secs.some((x) => x.k === sec) ? sec : "all";
+  const all = every.filter((p) => on === "all" || (p.sec || "") === on).sort((a, b) => (order === "new" ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at)));
+  const into = on !== "all" && on ? (secs.find((x) => x.k === on) || {}).id : "";
   const days = [];
   all.forEach((p, i) => {
     const d = (p.at || "").slice(0, 10) || "Undated";
@@ -397,7 +440,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
   const upload = async (files) => {
     if (!files.length) return;
     setBusy(true);
-    await onUpload(files);
+    await onUpload(files, into || undefined);
     setBusy(false);
     ph.reload();
   };
@@ -428,7 +471,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
               </button>
             )}
             <button style={btnPrimary()} disabled={!connected || busy} onClick={() => fileRef.current && fileRef.current.click()}>
-              <Icon name="camera" size={14} /> {busy ? "Uploading…" : "Add photos"}
+              <Icon name="camera" size={14} /> {busy ? "Uploading…" : into ? `Add photos to ${on}` : "Add photos"}
             </button>
             <input
               ref={fileRef}
@@ -477,6 +520,18 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
               <React.Fragment>No photos folder yet: the first photos you add make one in the deals folder on Drive.</React.Fragment>
             )}
           </div>
+          {hasSecs && (
+            <div className="lg-chips phl-secs" role="group" aria-label="Folder">
+              <button className={"lg-chip" + (on === "all" ? " on" : "")} onClick={() => setSec("all")} aria-pressed={on === "all"}>
+                All <em>{every.length}</em>
+              </button>
+              {secs.map((x) => (
+                <button key={x.k || "-"} className={"lg-chip" + (on === x.k ? " on" : "")} onClick={() => setSec(x.k)} aria-pressed={on === x.k} data-sec={x.k}>
+                  {x.k || "Other"} <em>{x.n}</em>
+                </button>
+              ))}
+            </div>
+          )}
           {ph.err && <div className="tk-err">{ph.err}</div>}
           {ph.busy && !all.length && <section className="dcard pt-empty">Reading the photos folder…</section>}
           {!ph.busy && !all.length && !ph.err && <section className="dcard pt-empty">No photos yet. Add the before photos to start the log.</section>}
@@ -487,7 +542,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
               </div>
               <div className="phl-grid">
                 {g.items.map(({ p, i }) => (
-                  <button key={p.id} className="phl-ph" onClick={() => setShow(i)} title={p.name} data-photo={p.id}>
+                  <button key={p.id} className="phl-ph" onClick={() => setShow(i)} title={(p.path && p.path.length ? p.path.join(" / ") + " / " : "") + p.name} data-photo={p.id}>
                     <DrivePhoto p={p} api={api} size={400} />
                   </button>
                 ))}
@@ -500,7 +555,8 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
         <div className="phl-show no-print" role="dialog" aria-label="Slideshow" onClick={() => setShow(null)}>
           <div className="phl-show-top" onClick={(e) => e.stopPropagation()}>
             <span>
-              {show + 1} of {all.length} · {cur.at ? dayLabel(cur.at.slice(0, 10)) : ""} · {cur.name}
+              {show + 1} of {all.length} · {cur.at ? dayLabel(cur.at.slice(0, 10)) : ""}
+              {cur.path && cur.path.length ? ` · ${cur.path.join(" / ")}` : ""} · {cur.name}
             </span>
             <a href={`https://drive.google.com/file/d/${cur.id}/view`} target="_blank" rel="noopener noreferrer">
               Open in Drive

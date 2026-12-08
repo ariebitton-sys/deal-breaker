@@ -71,6 +71,17 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
     { id: "ph3", name: "Demo.jpg", mimeType: "image/jpeg", createdTime: "2026-10-20T15:00:00Z" },
     { id: "ph4", name: "Rough-in.jpg", mimeType: "image/jpeg", createdTime: "2026-11-09T08:00:00Z", imageMediaMetadata: { time: "2026:11:08 14:30:00" }, thumbnailLink: "https://lh3.googleusercontent.com/ph4=s220" },
   ];
+  // v101: subfolders too, as Arie keeps them: In the process / 20.11.2026 (WhatsApp photos, no camera date) and 03.08.2026
+  const FOLDER = "application/vnd.google-apps.folder";
+  const tree = {
+    PHOTOS98: [...photos, { id: "F1", name: "In the process", mimeType: FOLDER }],
+    F1: [
+      { id: "F2", name: "20.11.2026", mimeType: FOLDER },
+      { id: "F3", name: "03.08.2026", mimeType: FOLDER },
+    ],
+    F2: [{ id: "ph5", name: "WhatsApp Image 2026-11-20 at 07.25.40.jpeg", mimeType: "image/jpeg", createdTime: "2026-11-24T16:26:42Z", thumbnailLink: "https://lh3.googleusercontent.com/ph5=s220" }],
+    F3: [{ id: "ph6", name: "IMG_4410.jpg", mimeType: "image/jpeg", createdTime: "2026-08-04T12:09:00Z", thumbnailLink: "https://lh3.googleusercontent.com/ph6=s220" }],
+  };
   const photoLists = [];
   const blobReads = [];
   const base = drive.handle;
@@ -81,7 +92,8 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
     const q = u.searchParams.get("q") || "";
     if (u.pathname === "/drive/v3/files" && /mimeType contains 'image\/'/.test(q)) {
       photoLists.push(q);
-      return json({ files: /'PHOTOS98' in parents/.test(q) ? photos : [] });
+      const f = (q.match(/'([^']+)' in parents/) || [])[1];
+      return json({ files: tree[f] || [] });
     }
     const pm = u.pathname.match(/^\/drive\/v3\/files\/(ph\d+)$/);
     if (pm && u.searchParams.get("alt") === "media") {
@@ -199,8 +211,9 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await click(nav(/^Photo log$/));
   await wait(12);
   const days = [...doc.querySelectorAll(".phl-day-h")].map((x) => x.textContent);
-  assert(days.length === 3 && /Nov 8, 2026/.test(days[0]) && /Oct 20, 2026/.test(days[1]) && /Oct 3, 2026/.test(days[2]) && /2 photos/.test(days[2]), "by the day each photo was taken (camera date, else upload), newest first");
-  assert(photoLists.length >= 1 && photoLists.every((q) => /'PHOTOS98' in parents/.test(q)), "read from the project's photos folder");
+  assert(days.length === 5 && /Nov 20, 2026/.test(days[0]) && /Nov 8, 2026/.test(days[1]) && /Oct 20, 2026/.test(days[2]) && /Oct 3, 2026/.test(days[3]) && /2 photos/.test(days[3]) && /Aug 3, 2026/.test(days[4]), "by the day each photo was taken, newest first: the camera date, else the file name's, else the folder's, else the upload");
+  const listed = photoLists.map((q) => (q.match(/'([^']+)' in parents/) || [])[1]);
+  assert(["PHOTOS98", "F1", "F2", "F3"].every((f) => listed.includes(f)), "the photos folder and its subfolders, all the way down");
   const img = (id) => doc.querySelector(`[data-photo="${id}"] img`);
   assert(img("ph1").getAttribute("src") === "https://lh3.googleusercontent.com/ph1=s400", "Drive's thumbnail, at the size the screen needs");
   assert(blobReads.includes("ph3") && /^blob:mock\//.test(img("ph3").getAttribute("src")), "no thumbnail: the photo itself, read with the account");
@@ -208,20 +221,35 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await wait(6);
   assert(blobReads.includes("ph2") && /^blob:mock\//.test(img("ph2").getAttribute("src")), "a thumbnail the browser can't show falls back to the photo");
   await click(btn(/^Oldest first$/));
-  assert(/Oct 3, 2026/.test(doc.querySelector(".phl-day-h").textContent), "Oldest first");
+  assert(/Aug 3, 2026/.test(doc.querySelector(".phl-day-h").textContent), "Oldest first");
   await click(doc.querySelector('[data-photo="ph1"]'));
   let show = doc.querySelector(".phl-show");
-  assert(show && /1 of 4/.test(show.textContent) && /Before front\.jpg/.test(show.textContent), "a photo opens the slideshow");
+  assert(show && /2 of 6/.test(show.textContent) && /Before front\.jpg/.test(show.textContent), "a photo opens the slideshow");
   doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
   await settle(4);
-  assert(/2 of 4/.test(doc.querySelector(".phl-show").textContent), "arrow keys move through the photos");
+  assert(/3 of 6/.test(doc.querySelector(".phl-show").textContent), "arrow keys move through the photos");
   doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await settle(4);
   assert(!doc.querySelector(".phl-show"), "Escape closes it");
+  const chips = () => [...doc.querySelectorAll(".phl-secs .lg-chip")].map((x) => x.textContent.trim());
+  assert(chips().join("|") === "All 6|In the process 2|Other 4", "the subfolders as filters, in the order of their photos; the folder's own photos as Other");
+  await click(doc.querySelector('.phl-secs [data-sec="In the process"]'));
+  assert(doc.querySelectorAll(".phl-ph").length === 2 && /Add photos to In the process/.test(doc.querySelector(".phl").textContent), "In the process: its two photos; Add photos goes into it");
+  await click(doc.querySelector('[data-photo="ph5"]'));
+  assert(/In the process \/ 20\.11\.2026/.test(doc.querySelector(".phl-show").textContent), "the slideshow names the folder");
+  doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle(4);
+  const phIn = doc.querySelector('.phl input[type="file"]');
+  Object.defineProperty(phIn, "files", { value: [new t.win.File(["jpeg"], "IMG_9001.jpg", { type: "image/jpeg" })], configurable: true });
+  phIn.dispatchEvent(new t.win.Event("change", { bubbles: true }));
+  await wait(12);
+  const up = Object.values(drive.files).find((f) => /IMG_9001|3417 W 98th St - /.test(f.name) && /image/.test(f.mimeType || ""));
+  assert(up && up.parents && up.parents[0] === "F1", "uploaded into In the process");
+  await click(doc.querySelector(".phl-secs .lg-chip"));
   await click(nav(/^Overview$/));
   await wait();
   const lp = [...doc.querySelectorAll(".dcard")].find((c) => /Latest photos/.test(c.textContent));
-  assert(lp && lp.querySelectorAll(".ov-photos img, .ov-photos .ph-wait").length === 4, "the Overview shows the latest photos");
+  assert(lp && lp.querySelectorAll(".ov-photos img, .ov-photos .ph-wait").length === 6, "the Overview shows the latest photos, from the subfolders too");
 
   console.log("4. Profit statement");
   const ovProfit = [...doc.querySelectorAll(".ov-now .pf-tile")].find((x) => /Forecast profit/.test(x.textContent));
