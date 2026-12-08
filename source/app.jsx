@@ -2943,10 +2943,17 @@ function App() {
     });
   };
   // a contact added on a deal joins the directory too, unless it's already there
+  // v106: someone already in the team's contacts in another role gets this one too (Mike, the agent, is also our contractor)
   const addToDirectory = (c) => {
     if (!c || !(c.name || c.company) || !accessToken || !settingsRef.current.folderId) return;
-    if (((directoryRef.current && directoryRef.current.contacts) || []).some((x) => ctMatch(x, c))) return;
-    saveDirectory((cur) => (cur.some((x) => ctMatch(x, c)) ? cur : [...cur, { role: c.role || "Other", name: c.name || "", company: c.company || "", phone: c.phone || "", email: c.email || "", notes: "", id: uid(), addedAt: new Date().toISOString() }])).catch((e) =>
+    const roles = ctRoles(c);
+    const ex = ((directoryRef.current && directoryRef.current.contacts) || []).find((x) => ctMatch(x, c));
+    if (ex && roles.every((r) => ctHas(ex, r))) return;
+    saveDirectory((cur) => {
+      const i = cur.findIndex((x) => ctMatch(x, c));
+      if (i < 0) return [...cur, ctWithRoles({ name: c.name || "", company: c.company || "", phone: c.phone || "", email: c.email || "", notes: "", id: uid(), addedAt: new Date().toISOString() }, roles)];
+      return cur.map((x, k) => (k === i ? ctWithRoles(x, [...ctRoles(x), ...roles]) : x));
+    }).catch((e) =>
       setDriveMsg("❌ The contact is on the deal, but couldn't be added to the team's contacts (" + e.message + ")"),
     );
   };
@@ -4045,7 +4052,7 @@ function App() {
     driveFiles.map((f) => {
       const live = loadedRef.current && loadedRef.current.id === f.id;
       const ix = ledgerIndex[f.id];
-      const cs = live ? mgmt.contacts || [] : ix && ix.c ? ix.c.map(([role, name, company, phone, email, dirId]) => ({ role, name, company, phone, email, dirId })) : [];
+      const cs = live ? mgmt.contacts || [] : ix && ix.c ? ix.c.map(([role, name, company, phone, email, dirId, roles]) => ({ role, roles: roles || undefined, name, company, phone, email, dirId })) : [];
       return {
         fid: f.id,
         address: (live && address.trim()) || (ix && ix.ad) || f.name.replace(/\.json$/i, ""),

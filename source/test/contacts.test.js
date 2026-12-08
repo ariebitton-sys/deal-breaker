@@ -115,7 +115,7 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   const pick = card().querySelector('[aria-label="From the team\'s contacts"]');
   assert(pick && [...pick.querySelectorAll("option")].map((o) => o.textContent).join("|") === "From the team's contacts…|Dana Cole, Bridgeit LLC", "the picker offers only who isn't on the deal yet: Dana Cole");
   const danaId = dir().find((c) => c.name === "Dana Cole").id;
-  await setVal(pick, danaId);
+  await setVal(pick, `${danaId}|Lender`);
   assert(/Dana Cole/.test(card().textContent) && !card().querySelector('[aria-label="From the team\'s contacts"]'), "Dana Cole is on the deal");
   await click(btn("+ Add", card()));
   const inputs = [...card().querySelectorAll("input")];

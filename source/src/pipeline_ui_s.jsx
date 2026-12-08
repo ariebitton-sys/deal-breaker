@@ -40,7 +40,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
   if (!role) return null;
   const seller = role === "Seller";
   const title = LEAD_TITLE[role];
-  const cur = contacts.find((c) => c.role === role && (c.name || c.company));
+  const cur = contacts.find((c) => ctHas(c, role) && (c.name || c.company));
   const dirList = (directory && directory.contacts) || [];
   const inDir = (c) => dirList.some((x) => (c.dirId && c.dirId === x.id) || ctMatch(c, x));
   const ownerName = records && !records.none && records.owner && records.owner.names && records.owner.names[0];
@@ -52,9 +52,10 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
     if (form.id) {
       upd("contacts", contacts.map((c) => (c.id === form.id ? { ...c, ...f } : c)));
     } else {
-      const c = { role, ...f, id: uid() };
-      upd("contacts", [...contacts, c]);
-      if (onDirAdd && form.toDir) onDirAdd(c);
+      // v106: someone already on the deal in another role gets this one on their row
+      const c = { ...f, id: uid() };
+      upd("contacts", ctOnDeal(contacts, c, role));
+      if (onDirAdd && form.toDir) onDirAdd({ ...c, role, roles: [role] });
       addLog(`${title}: ${label(c)}`);
     }
     setForm(null);
@@ -62,13 +63,15 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
   const pick = (id) => {
     const x = dirList.find((y) => y.id === id);
     if (!x) return;
-    const c = { role, name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", id: uid(), dirId: x.id };
-    upd("contacts", [...contacts, c]);
+    const c = { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id };
+    upd("contacts", ctOnDeal(contacts, c, role));
     addLog(`${title}: ${label(c)}`);
   };
   // the team's contacts to pick from: this role first, then everyone else
-  const others = dirList.filter((x) => !contacts.some((c) => (c.dirId && c.dirId === x.id) || ctMatch(c, x))).sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
-  const groups = [role, ...CONTACT_ROLES.filter((r) => r !== role)].filter((r) => others.some((x) => (x.role || "Other") === r));
+  const others = dirList.filter((x) => !contacts.some((c) => ((c.dirId && c.dirId === x.id) || ctMatch(c, x)) && ctHas(c, role))).sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
+  // v106: everyone under their main role, the ones who also do this job under it first
+  const groupOf = (x) => (ctHas(x, role) ? role : ctRoles(x)[0]);
+  const groups = [role, ...CONTACT_ROLES.filter((r) => r !== role)].filter((r) => others.some((x) => groupOf(x) === r));
   const fromRecords = () => setForm({ ...blank, ...(leadEntity(ownerName) ? { company: ownerName } : { name: ownerName }) });
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   return (
@@ -105,7 +108,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
                 Add to contacts
               </button>
             )}
-            <button onClick={() => upd("contacts", contacts.filter((x) => x.id !== cur.id))} style={iconBtn()} title={`Remove the ${title.toLowerCase()} from this deal`} aria-label="Remove">
+            <button onClick={() => upd("contacts", ctOffDeal(contacts, cur.id, role))} style={iconBtn()} title={`Remove the ${title.toLowerCase()} from this deal`} aria-label="Remove">
               ×
             </button>
           </div>
@@ -142,7 +145,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
               {groups.map((r) => (
                 <optgroup key={r} label={r}>
                   {others
-                    .filter((x) => (x.role || "Other") === r)
+                    .filter((x) => groupOf(x) === r)
                     .map((x) => (
                       <option key={x.id} value={x.id}>
                         {label(x)}

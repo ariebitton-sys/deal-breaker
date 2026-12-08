@@ -208,6 +208,41 @@ const CT_TONE = {
   Investor: "green",
 };
 const ctTone = (role) => CT_TONE[role] || "gray";
+// v106: a contact can have several roles (Mike: buyer's agent, listing agent and contractor). roles[] in order, the
+// first the main one (its color); role = roles[0] stays for everything that reads one role. On a deal, a contact's
+// roles are the ones they have on that deal.
+const ctRoles = (c) => {
+  const r = c && Array.isArray(c.roles) ? c.roles.filter(Boolean) : [];
+  return r.length ? [...new Set(r)] : [(c && c.role) || "Other"];
+};
+const ctHas = (c, role) => ctRoles(c).includes(role);
+const ctWithRoles = (c, roles) => {
+  const r = [...new Set((roles || []).filter(Boolean))];
+  const rr = r.length ? r : ["Other"];
+  return { ...c, roles: rr, role: rr[0] };
+};
+// a person on a deal in one more role: added to their row when they're already on it, else a new row
+const ctOnDeal = (contacts, person, role) => {
+  const i = contacts.findIndex((c) => (person.dirId && c.dirId === person.dirId) || ctMatch(c, person));
+  if (i < 0) return [...contacts, ctWithRoles({ ...person, id: person.id || uid() }, [role])];
+  const c = contacts[i];
+  if (ctHas(c, role)) return contacts;
+  return contacts.map((x, k) => (k === i ? ctWithRoles({ ...x, dirId: x.dirId || person.dirId }, [...ctRoles(x), role]) : x));
+};
+// one role off a deal's contact (they leave the deal when it was their only one)
+const ctOffDeal = (contacts, id, role) =>
+  contacts.flatMap((c) => {
+    if (c.id !== id) return [c];
+    const r = ctRoles(c).filter((x) => x !== role);
+    return r.length ? [ctWithRoles(c, r)] : [];
+  });
+// the role badges
+const CtRoles = ({ c }) =>
+  ctRoles(c).map((r) => (
+    <span key={r} className={"ct-role t-" + ctTone(r)}>
+      {r}
+    </span>
+  ));
 const CT_BLANK = { role: "Contractor", name: "", company: "", phone: "", email: "", email2: "", website: "", linkedin: "", facebook: "", notes: "" };
 const ctEmailOk = (s) => !String(s || "").trim() || /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(String(s).trim());
 // v86: a website and a LinkedIn profile, typed any common way, kept as full links
@@ -297,9 +332,17 @@ const ctLinks = (c) => (
 );
 
 function ContactForm({ value, onSave, onCancel, busy, title }) {
-  const [d, setD] = useState(() => ({ ...CT_BLANK, ...(value || {}) }));
+  const [d, setD] = useState(() => ({ ...CT_BLANK, ...(value || {}), roles: value ? ctRoles(value) : [CT_BLANK.role] }));
   const [err, setErr] = useState("");
   const set = (k) => (e) => setD({ ...d, [k]: e.target.value });
+  // v106: the main role (the select) and the others (chips)
+  // a new main role: one of the others swaps with it (the old main stays as another role); else it replaces the main one
+  const setMain = (r) => {
+    const rest = d.roles.slice(1);
+    setD({ ...d, role: r, roles: rest.includes(r) ? [r, d.roles[0], ...rest.filter((x) => x !== r)] : [r, ...rest] });
+  };
+  const addRole = (r) => r && !d.roles.includes(r) && setD({ ...d, roles: [...d.roles, r] });
+  const dropRole = (r) => setD({ ...d, roles: d.roles.filter((x) => x !== r) });
   const save = () => {
     if (!d.name.trim() && !d.company.trim()) return setErr("Enter a name or a company.");
     if (!ctEmailOk(d.email)) return setErr("That email doesn't look right.");
@@ -316,7 +359,7 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
     clean.website = website;
     clean.linkedin = linkedin;
     clean.facebook = facebook;
-    onSave(clean);
+    onSave(ctWithRoles(clean, d.roles));
   };
   const key = (e) => {
     if (e.key === "Enter") save();
@@ -328,7 +371,7 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
       <div className="ct-form-g">
         <label>
           Role
-          <select value={d.role} onChange={set("role")} aria-label="Role">
+          <select value={d.roles[0]} onChange={(e) => setMain(e.target.value)} aria-label="Role">
             {CONTACT_ROLES.map((r) => (
               <option key={r}>{r}</option>
             ))}
@@ -342,6 +385,23 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
           Company
           <input value={d.company} onChange={set("company")} placeholder="Your Choice Remodels LLC" aria-label="Company" />
         </label>
+        <div className="ct-also full">
+          <span className="ct-also-l">Also</span>
+          {d.roles.slice(1).map((r) => (
+            <span key={r} className={"ct-role t-" + ctTone(r)}>
+              {r}
+              <button onClick={() => dropRole(r)} aria-label={`Remove ${r}`} title={`Remove ${r}`}>
+                ×
+              </button>
+            </span>
+          ))}
+          <select value="" onChange={(e) => addRole(e.target.value)} aria-label="Another role">
+            <option value="">{d.roles.length > 1 ? "+ another role" : "+ another role (e.g. also the listing agent)"}</option>
+            {CONTACT_ROLES.filter((r) => !d.roles.includes(r)).map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </div>
         <label>
           Phone
           <input value={d.phone} onChange={set("phone")} placeholder="317-555-0100" aria-label="Phone" inputMode="tel" />
@@ -402,21 +462,21 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   projects.forEach((p) =>
     p.contacts.forEach((x) => {
       if (!(x.name || x.company)) return;
-      if (x.role === "Seller") return; // v100: an owner who sold to us stays with that deal
+      if (ctRoles(x).every((r) => r === "Seller")) return; // v100: an owner who sold to us stays with that deal
       if (list.some((c) => (x.dirId && x.dirId === c.id) || ctMatch(x, c))) return;
       const o = orphans.find((y) => ctMatch(y.c, x));
       if (o) {
         if (!o.projects.some((pp) => pp.fid === p.fid)) o.projects.push(p);
         CT_FIELDS.forEach((k) => (o.c[k] = o.c[k] || x[k] || ""));
-      } else orphans.push({ c: { ...CT_BLANK, role: x.role || "Other", name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "" }, projects: [p] });
+      } else orphans.push({ c: ctWithRoles({ ...CT_BLANK, name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "" }, ctRoles(x).filter((r) => r !== "Seller")), projects: [p] });
     }),
   );
   const counts = {};
-  list.forEach((c) => (counts[c.role || "Other"] = (counts[c.role || "Other"] || 0) + 1));
+  list.forEach((c) => ctRoles(c).forEach((r) => (counts[r] = (counts[r] || 0) + 1)));
   const roles = CONTACT_ROLES.filter((r) => counts[r]);
   const qq = ctNorm(q);
   const shown = list
-    .filter((c) => role === "all" || (c.role || "Other") === role)
+    .filter((c) => role === "all" || ctHas(c, role))
     .filter((c) => !qq || [c.name, c.company, c.email, c.email2, c.phone, c.role, c.notes, ctHost(c.website)].some((v) => ctNorm(v).includes(qq)) || (ctDigits(q).length >= 3 && ctDigits(c.phone).includes(ctDigits(q))))
     .sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
   const run = async (fn, done) => {
@@ -546,7 +606,9 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                       ) : null;
                     })()}
                   </div>
-                  <span className={"ct-role t-" + ctTone(c.role)}>{c.role || "Other"}</span>
+                  <span className="ct-roles">
+                    <CtRoles c={c} />
+                  </span>
                   <div className="ct-reach">
                     {c.phone && (
                       <a href={telHref(c.phone)}>
@@ -611,7 +673,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                   </b>
                   {o.c.name && o.c.company && <span>{o.c.company}</span>}
                 </div>
-                <span className={"ct-role t-" + ctTone(o.c.role)}>{o.c.role}</span>
+                <CtRoles c={o.c} />
                 <div className="ct-reach">
                   {o.c.phone && <span>{o.c.phone}</span>}
                   {o.c.email && <span>{o.c.email}</span>}
@@ -833,7 +895,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
   };
   const roleOn = (p) => {
     const x = p.contacts.find(isHim);
-    if (x) return x.role || "";
+    if (x) return ctRoles(x).join(", ");
     const l = links.find((y) => y.p.fid === p.fid);
     return l ? { waiver: "Lien waivers", payment: "Lien waivers", sub: "Lien waivers", agreement: "Agreement", bid: "Bid", doc: "Documents", invoice: "Invoices" }[l.t] : "";
   };
@@ -869,7 +931,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
               <h1>{c.name || c.company}</h1>
               {c.name && c.company && <span className="cp-co">{c.company}</span>}
               <div className="cp-line">
-                <span className={"ct-role t-" + ctTone(c.role)}>{c.role || "Other"}</span>
+                <CtRoles c={c} />
                 {c.phone && (
                   <a href={telHref(c.phone)}>
                     <Icon name="phone" size={13} /> {c.phone}
@@ -1136,7 +1198,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
 }
 
 // ---------- v87: what a save of the team's contacts changed, for the activity log ----------
-const CT_FIELD_LABEL = { role: "role", name: "name", company: "company", phone: "phone", email: "email", email2: "secondary email", website: "website", linkedin: "LinkedIn", facebook: "Facebook", photo: "photo", notes: "notes" };
+const CT_FIELD_LABEL = { role: "role", roles: "roles", name: "name", company: "company", phone: "phone", email: "email", email2: "secondary email", website: "website", linkedin: "LinkedIn", facebook: "Facebook", photo: "photo", notes: "notes" };
 function dirChanges(a, b) {
   const out = [];
   const A = new Map((a || []).map((c) => [c.id, c]));

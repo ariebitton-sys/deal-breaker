@@ -676,18 +676,23 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
   const [adding, setAdding] = useState(false);
   const add = () => {
     if (!d.name.trim() && !d.company.trim()) return;
-    const c = { ...d, name: d.name.trim(), company: d.company.trim(), phone: d.phone.trim(), email: d.email.trim(), id: uid() };
-    upd("contacts", [...contacts, c]);
-    if (onDirAdd && c.role !== "Seller") onDirAdd(c); // the team's contacts get it too (v100: not an owner selling to us)
+    const c = { name: d.name.trim(), company: d.company.trim(), phone: d.phone.trim(), email: d.email.trim(), id: uid() };
+    // v106: someone already on the deal (the same email, phone or name) gets the role on their row
+    upd("contacts", ctOnDeal(contacts, c, d.role));
+    if (onDirAdd && d.role !== "Seller") onDirAdd({ ...c, role: d.role, roles: [d.role] }); // the team's contacts get it too (v100: not an owner selling to us)
     setD(blank);
     setAdding(false);
   };
-  // v78: pick someone from the team's contacts
-  const dir = ((directory && directory.contacts) || []).filter((x) => !contacts.some((c) => (c.dirId && c.dirId === x.id) || ctMatch(c, x))).sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
-  const pick = (id) => {
+  // v78: pick someone from the team's contacts; v106: under each of their roles, for the role they have on this deal
+  // (someone already on it in another role gets this one added)
+  const onDealAs = (x, r) => contacts.some((c) => ((c.dirId && c.dirId === x.id) || ctMatch(c, x)) && ctHas(c, r));
+  const dir = ((directory && directory.contacts) || []).slice().sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
+  const pickGroups = CONTACT_ROLES.map((r) => [r, dir.filter((x) => ctHas(x, r) && !onDealAs(x, r))]).filter(([, xs]) => xs.length);
+  const pick = (v) => {
+    const [id, r] = v.split("|");
     const x = dir.find((y) => y.id === id);
     if (!x) return;
-    upd("contacts", [...contacts, { role: x.role || "Other", name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", id: uid(), dirId: x.id }]);
+    upd("contacts", ctOnDeal(contacts, { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id }, r));
     setAdding(false);
   };
   return (
@@ -707,7 +712,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
       {contacts.map((c) => (
         <div key={c.id} style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: `1px solid ${T.border}`, alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 500, color: T.txtMute }}>{c.role}</div>
+            <div style={{ fontSize: 12, fontWeight: 500, color: T.txtMute }}>{ctRoles(c).join(" · ")}</div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>
               {onOpenContact ? (
                 <button className="ct-name" onClick={() => onOpenContact(c)} title={`Open ${ctLabel(c)}: documents, lien waivers, everything on the projects`}>
@@ -742,19 +747,17 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
       ))}
       {adding && (
         <div style={{ marginTop: 8 }}>
-          {dir.length > 0 && (
+          {pickGroups.length > 0 && (
             <div className="ct-pick">
               <select value="" onChange={(e) => e.target.value && pick(e.target.value)} aria-label="From the team's contacts">
                 <option value="">From the team's contacts…</option>
-                {CONTACT_ROLES.filter((r) => dir.some((x) => (x.role || "Other") === r)).map((r) => (
+                {pickGroups.map(([r, xs]) => (
                   <optgroup key={r} label={r}>
-                    {dir
-                      .filter((x) => (x.role || "Other") === r)
-                      .map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.name && x.company ? `${x.name}, ${x.company}` : ctLabel(x)}
-                        </option>
-                      ))}
+                    {xs.map((x) => (
+                      <option key={x.id} value={`${x.id}|${r}`}>
+                        {x.name && x.company ? `${x.name}, ${x.company}` : ctLabel(x)}
+                      </option>
+                    ))}
                   </optgroup>
                 ))}
               </select>

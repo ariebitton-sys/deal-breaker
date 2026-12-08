@@ -1909,7 +1909,7 @@ body.gt-printing .gt-head .page-ico{display:none!important}
 .ct-form-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
 .ct-form-g label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#475569;min-width:0}
 .ct-form-g label.wide{grid-column:span 2}
-.ct-form-g label.full{grid-column:1 / -1}
+.ct-form-g label.full,.ct-form-g .full{grid-column:1 / -1}
 .ct-form-g input,.ct-form-g select{border:1px solid #D6DCE4;border-radius:9px;padding:8px 10px;font-size:13.5px;color:var(--ink);background:#fff;min-width:0;font-family:inherit}
 .ct-form-g input:focus,.ct-form-g select:focus{outline:none;border-color:#0E7C86;box-shadow:0 0 0 3px rgba(14,124,134,.14)}
 .ct-form-f{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:12px}
@@ -1922,7 +1922,7 @@ body.gt-printing .gt-head .page-ico{display:none!important}
 .ct-hint{margin-right:auto;font-size:11.5px;color:var(--soft)}
 .ct-all{display:inline-flex;align-items:center;gap:3px;font-size:12.5px;margin-top:10px}
 @media (max-width:1100px){.ct-row{grid-template-columns:40px minmax(150px,1fr) auto minmax(150px,1fr) auto}.ct-projs{grid-column:2 / -1;grid-row:2}}
-@media (max-width:640px){.ct-row{grid-template-columns:40px minmax(0,1fr) auto;row-gap:6px}.ct-role{grid-column:2;grid-row:2}.ct-reach{grid-column:2 / -1}.ct-projs{grid-column:2 / -1;grid-row:auto}.ct-acts{grid-column:3;grid-row:1}.ct-form-g{grid-template-columns:1fr}.ct-form-g label.wide{grid-column:auto}.ct-search{flex-basis:100%}}
+@media (max-width:640px){.ct-row{grid-template-columns:40px minmax(0,1fr) auto;row-gap:6px}.ct-role{grid-column:2;grid-row:2}.ct-roles{grid-column:2 / -1;grid-row:2}.ct-roles .ct-role{grid-column:auto;grid-row:auto}.ct-reach{grid-column:2 / -1}.ct-projs{grid-column:2 / -1;grid-row:auto}.ct-acts{grid-column:3;grid-row:1}.ct-form-g{grid-template-columns:1fr}.ct-form-g label.wide{grid-column:auto}.ct-search{flex-basis:100%}}
 .ct-bar .lg-chips{flex:1 1 auto;flex-basis:auto}
 /* v83: one contact's screen */
 .cp-top{display:flex;align-items:center;gap:10px;margin:2px 0 12px}
@@ -2620,3 +2620,13 @@ p.sched-from{display:block}
 .cp-ph-paste span{font-size:11.5px;color:var(--soft);line-height:1.45}
 .cp-ph-row{display:flex;gap:8px;flex-wrap:wrap}
 .cp-ph-row a.ct-btn{text-decoration:none;display:inline-flex;align-items:center}
+
+/* v106: several roles */
+.ct-roles{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center}
+.ct-also{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+.ct-also-l{font-size:11.5px;font-weight:600;color:var(--soft);margin-right:2px}
+.ct-also .ct-role{display:inline-flex;align-items:center;gap:4px}
+.ct-also .ct-role button{border:0;background:none;padding:0 0 0 2px;cursor:pointer;font-size:13px;line-height:1;color:inherit;opacity:.7}
+.ct-also .ct-role button:hover{opacity:1}
+.ct-also select{border:1px dashed #CBD5E1;border-radius:8px;padding:4px 8px;font-size:12px;background:#fff;color:var(--soft);max-width:280px}
+.ct-roles{justify-self:start}

@@ -33,7 +33,7 @@ const ledgerIndexEntry = (d, mt, fallbackName) => ({
     (a.files || []).length,
   ]),
   // v78: the people on the deal, for Contacts
-  c: ((d.mgmt && d.mgmt.contacts) || []).filter((x) => x && (x.name || x.company)).map((x) => [x.role || "", x.name || "", x.company || "", x.phone || "", x.email || "", x.dirId || ""]),
+  c: ((d.mgmt && d.mgmt.contacts) || []).filter((x) => x && (x.name || x.company)).map((x) => [x.role || "", x.name || "", x.company || "", x.phone || "", x.email || "", x.dirId || "", Array.isArray(x.roles) && x.roles.length > 1 ? x.roles : null]),
   // v83: what in the deal is with whom (lien waivers, payments, agreements, documents, invoices), for the contact screen
   k: contactLinksOf(d),
   // v87: the deal's activity log (the latest 200), for the Activity screen

@@ -75,7 +75,7 @@ function lwMsChoices(mg, t) {
 }
 // the tab's first state, from the team's lien settings and the deal's contractor contact
 function lwStartFrom(mg, C) {
-  const gcContact = ((mg && mg.contacts) || []).find((c) => c.role === "Contractor" && (c.name || c.company));
+  const gcContact = ((mg && mg.contacts) || []).find((c) => ctHas(c, "Contractor") && (c.name || c.company));
   return {
     ...lwEmpty(),
     owner: C.owner || "",
