@@ -92,10 +92,11 @@ const splitAddress = (name) => {
 const STAGES = [
   // v74: each stage has its own hue, used the same way everywhere (dot, tinted header, step card):
   // color = the dot and the strong accent; ink = text on the tint; tint / soft / line = backgrounds and border
+  // (v99: On market pink, not teal, so it doesn't read as Sold green on the map and the pipeline)
   { key: "analyzing", label: "Analyzing", color: "#6D28D9", ink: "#5B21B6", tint: "#EDE9FE", soft: "#F7F5FF", line: "#DDD6FE", icon: "scan", dateLabel: "Analyzed" },
   { key: "contract", label: "Under contract", color: "#1D4ED8", ink: "#1E40AF", tint: "#DBEAFE", soft: "#F3F8FF", line: "#BFDBFE", icon: "contract", dateLabel: "Contract" },
   { key: "rehab", label: "Rehab", color: "#B45309", ink: "#92400E", tint: "#FEF3C7", soft: "#FFFBEB", line: "#FDE68A", icon: "hammer", dateLabel: "Closed" },
-  { key: "market", label: "On market", color: "#0F766E", ink: "#115E59", tint: "#CCFBF1", soft: "#F0FDFA", line: "#99F6E4", icon: "tag", dateLabel: "Listed" },
+  { key: "market", label: "On market", color: "#DB2777", ink: "#9D174D", tint: "#FCE7F3", soft: "#FDF2F8", line: "#FBCFE8", icon: "tag", dateLabel: "Listed" },
   { key: "sold", label: "Sold", color: "#15803D", ink: "#166534", tint: "#DCFCE7", soft: "#F0FDF4", line: "#BBF7D0", icon: "trophy", dateLabel: "Sold" },
 ];
 const DEAD_STAGE = { key: "dead", label: "Dead", color: "#64748B", ink: "#475569", tint: "#F1F5F9", soft: "#F8FAFC", line: "#E2E8F0", icon: "x", dateLabel: "Dead" };
