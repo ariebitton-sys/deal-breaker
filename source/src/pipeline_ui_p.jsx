@@ -255,6 +255,11 @@ const ctOffDeal = (contacts, id, role) =>
     const r = ctRoles(c).filter((x) => x !== role);
     return r.length ? [ctWithRoles(c, r)] : [];
   });
+// v108: a contact in a picker: the name and the company, short enough that the list doesn't run off the card
+const ctPick = (x, max = 38) => {
+  const t = x && x.name && x.company ? `${x.name} · ${x.company}` : ctLabel(x);
+  return t.length > max ? t.slice(0, max - 1).replace(/[\s·,]+$/, "") + "…" : t;
+};
 // the role badges
 const CtRoles = ({ c }) =>
   ctRoles(c).map((r) => (

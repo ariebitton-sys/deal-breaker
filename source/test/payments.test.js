@@ -51,7 +51,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await wait();
   const who = () => panel().querySelector(".pm-who");
   const sel = () => who().querySelector('[aria-label="The project manager"]');
-  assert(sel() && [...sel().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "Project managers: Mike McCandless + Sarah Levi | Everyone else: Chicago Title", "no project manager yet: choose one, the team's project managers first");
+  assert(sel() && [...sel().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "Project managers: Mike McCandless · McCandless Realty + Sarah Levi · Kappa | Everyone else: Chicago Title", "no project manager yet: choose one, the team's project managers first");
   await setVal(sel(), "pm");
   await wait();
   assert(/Project manager:\s*Sarah Levi/.test(who().textContent) && who().querySelector("button.ct-name"), "Sarah, linked to her page");
@@ -81,7 +81,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await click(entry(/^Title: settlement fee/).querySelector(".ledger-row"));
   const xw = () => doc.querySelector(".xw");
   const pt = () => xw().querySelector('[aria-label="Paid to"]');
-  assert([...pt().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "On this project: Sarah Levi (Project manager) | Team contacts: Chicago Title + Mike McCandless", "the people on the project, then the team's contacts");
+  assert([...pt().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "On this project: Sarah Levi · Kappa (Project manager) | Team contacts: Chicago Title + Mike McCandless · McCandless Realty", "the people on the project, then the team's contacts");
   await setVal(pt(), "x:t1");
   await wait();
   assert(pt().value === "x:t1", "Chicago Title");

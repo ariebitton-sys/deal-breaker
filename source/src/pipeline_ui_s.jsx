@@ -148,7 +148,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
                     .filter((x) => groupOf(x) === r)
                     .map((x) => (
                       <option key={x.id} value={x.id}>
-                        {label(x)}
+                        {ctPick(x)}
                       </option>
                     ))}
                 </optgroup>

@@ -503,7 +503,7 @@ function EntryRow({ a, src, child, itemsOpen, toks, onOpen, onDelete, onToggleIt
 function PayeeSelect({ a, people, onPatch }) {
   const deal = (people && people.deal) || [];
   const dir = ((people && people.dir) || []).filter((x) => !deal.some((c) => (c.dirId && c.dirId === x.id) || ctMatch(c, x)));
-  const opts = [...deal.map((c) => ["d:" + c.id, c, `${ctLabel(c)} (${ctRoles(c).join(", ")})`]), ...dir.map((c) => ["x:" + c.id, { ...c, dirId: c.id }, ctLabel(c)])];
+  const opts = [...deal.map((c) => ["d:" + c.id, c, `${ctPick(c, 30)} (${ctRoles(c)[0]}${ctRoles(c).length > 1 ? " +" : ""})`]), ...dir.map((c) => ["x:" + c.id, { ...c, dirId: c.id }, ctPick(c)])];
   const cur = a.payee && (a.payee.name || a.payee.company || a.payee.email) ? opts.find(([, c]) => ctIs(a.payee, c) || (a.payee.dirId && a.payee.dirId === c.dirId)) : null;
   const v = cur ? cur[0] : a.payee && (a.payee.name || a.payee.company) ? "keep" : "";
   return (

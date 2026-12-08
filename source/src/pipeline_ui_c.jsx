@@ -254,7 +254,7 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
                     <optgroup label="Project managers">
                       {pmPick.map((x) => (
                         <option key={x.id} value={x.id}>
-                          {ctLabel(x)}
+                          {ctPick(x)}
                         </option>
                       ))}
                     </optgroup>
@@ -263,7 +263,7 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
                     <optgroup label="Everyone else">
                       {otherPick.map((x) => (
                         <option key={x.id} value={x.id}>
-                          {ctLabel(x)}
+                          {ctPick(x)}
                         </option>
                       ))}
                     </optgroup>
@@ -759,7 +759,9 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
   // (someone already on it in another role gets this one added)
   const onDealAs = (x, r) => contacts.some((c) => ((c.dirId && c.dirId === x.id) || ctMatch(c, x)) && ctHas(c, r));
   const dir = ((directory && directory.contacts) || []).slice().sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
-  const pickGroups = CONTACT_ROLES.map((r) => [r, dir.filter((x) => ctHas(x, r) && !onDealAs(x, r))]).filter(([, xs]) => xs.length);
+  // v108: someone already on this project in a role shows there, greyed out, so it's clear why they can't be picked again
+  const pickGroups = CONTACT_ROLES.map((r) => [r, dir.filter((x) => ctHas(x, r))]).filter(([, xs]) => xs.length);
+  const canPick = pickGroups.some(([r, xs]) => xs.some((x) => !onDealAs(x, r)));
   const pick = (v) => {
     const [id, r] = v.split("|");
     const x = dir.find((y) => y.id === id);
@@ -819,17 +821,21 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
       ))}
       {adding && (
         <div style={{ marginTop: 8 }}>
-          {pickGroups.length > 0 && (
+          {canPick && (
             <div className="ct-pick">
               <select value="" onChange={(e) => e.target.value && pick(e.target.value)} aria-label="From the team's contacts">
                 <option value="">From the team's contacts…</option>
                 {pickGroups.map(([r, xs]) => (
                   <optgroup key={r} label={r}>
-                    {xs.map((x) => (
-                      <option key={x.id} value={`${x.id}|${r}`}>
-                        {x.name && x.company ? `${x.name}, ${x.company}` : ctLabel(x)}
-                      </option>
-                    ))}
+                    {xs.map((x) => {
+                      const on = onDealAs(x, r);
+                      return (
+                        <option key={x.id} value={`${x.id}|${r}`} disabled={on}>
+                          {ctPick(x, on ? 30 : 38)}
+                          {on ? " · on this project" : ""}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                 ))}
               </select>

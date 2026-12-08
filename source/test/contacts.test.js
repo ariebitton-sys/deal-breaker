@@ -113,7 +113,7 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   console.log("7. On the deal: pick someone from the team's contacts, or add someone new (who joins the directory)");
   await click(btn("+ Add", card()));
   const pick = card().querySelector('[aria-label="From the team\'s contacts"]');
-  assert(pick && [...pick.querySelectorAll("option")].map((o) => o.textContent).join("|") === "From the team's contacts…|Dana Cole, Bridgeit LLC", "the picker offers only who isn't on the deal yet: Dana Cole");
+  assert(pick && [...pick.querySelectorAll("option:not([disabled])")].map((o) => o.textContent).join("|") === "From the team's contacts…|Dana Cole · Bridgeit LLC" && [...pick.querySelectorAll("option[disabled]")].every((o) => / · on this project$/.test(o.textContent)), "the picker offers only who isn't on the deal yet: Dana Cole (who's on it shows greyed out)");
   const danaId = dir().find((c) => c.name === "Dana Cole").id;
   await setVal(pick, `${danaId}|Lender`);
   assert(/Dana Cole/.test(card().textContent) && !card().querySelector('[aria-label="From the team\'s contacts"]'), "Dana Cole is on the deal");

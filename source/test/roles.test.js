@@ -66,7 +66,8 @@ const assert = (c, msg) => {
   await wait();
   const card = () => doc.querySelector(".ov-contacts");
   const pick = () => card().querySelector('[aria-label="From the team\'s contacts"]');
-  const groups = () => [...pick().querySelectorAll("optgroup")].map((g) => `${g.label}: ${[...g.querySelectorAll("option")].map((o) => o.textContent.split(",")[0]).join(" + ")}`);
+  const groups = () => [...pick().querySelectorAll("optgroup")].map((g) => `${g.label}: ${[...g.querySelectorAll("option:not([disabled])")].map((o) => o.textContent.split(" · ")[0]).join(" + ")}`);
+  const taken = () => [...pick().querySelectorAll("optgroup")].map((g) => `${g.label}: ${[...g.querySelectorAll("option[disabled]")].map((o) => o.textContent).join(" + ")}`).filter((x) => !/: $/.test(x));
   await click(btn("+ Add", card()));
   assert(groups().includes("Listing agent: Mike McCandless + Sarah Levi") && groups().includes("Contractor: Mike McCandless") && groups().includes("Project manager: Sarah Levi") && groups().includes("Title company: Chicago Title"), "the picker lists each person under each of their roles");
   await setVal(pick(), "pm|Project manager");
@@ -75,7 +76,8 @@ const assert = (c, msg) => {
   const sr = () => [...card().children].find((x) => /Sarah Levi/.test(x.textContent) && x.querySelector("button.ct-name"));
   assert(card().querySelectorAll("button.ct-name").length === 1 && /Project manager · Listing agent/.test(card().textContent), "Sarah on one row: project manager and listing agent");
   await click(btn("+ Add", card()));
-  assert(!groups().some((g) => /^Project manager:|^Listing agent:.*Sarah/.test(g)) && groups().some((g) => /^Buyer's agent:.*Sarah/.test(g)), "she isn't offered again in a role she has here; she is as buyer's agent");
+  assert(!groups().some((g) => /^Project manager:.*Sarah|^Listing agent:.*Sarah/.test(g)) && groups().some((g) => /^Buyer's agent:.*Sarah/.test(g)), "she isn't offered again in a role she has here; she is as buyer's agent");
+  assert(taken().join(" | ") === "Listing agent: Sarah Levi · Kappa · on this project | Project manager: Sarah Levi · Kappa · on this project", "where she already is, she shows greyed out: on this project (v108)");
   await setVal(pick(), "mk|Contractor");
   assert(card().querySelectorAll("button.ct-name").length === 2 && /Contractor/.test(card().textContent), "Mike, as the contractor here");
 
