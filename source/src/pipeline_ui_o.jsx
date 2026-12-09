@@ -642,7 +642,8 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         toName: p.name || lwName(p),
         claimant: lwName(p),
         deal: address,
-        subject: `Lien waiver to sign: ${short}, ${fmt(r.amount)}`,
+        // v109: the kind and the payment in the subject: two waivers for the same amount can go out together
+        subject: `${LW_KINDS[r.kind].short} lien waiver to sign: ${short}, ${fmt(r.amount)}${LW_KINDS[r.kind].final ? "" : ` (payment ${payNo(r.about)})`}`,
         link: lwSignLink(C.url, token),
         kind: r.kind,
         amount: r.amount,
@@ -780,17 +781,31 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     return who ? `up|${who.id}|${p.id}` : "";
   };
   const upOpen = (p) => !!lwPayee(L, p) && !p.final && !(L.waivers || []).some((w) => w.key === upKey(p) && w.status !== "void");
-  const markPaid = (p, date, toLedger, why, sendUp) => {
+  // v109: the contractor's conditional waiver on the next progress payment, not sent yet: it can go out with the
+  // unconditional one on the payment just made (it only takes effect once that next payment is made). Not the final
+  // payment's: its amount usually moves with the punch list, and it needs the subs' final waivers too.
+  const nextCond = (p) => {
+    if (!esign || p.final) return null;
+    const pays = chainPays(p);
+    const nx = pays[pays.indexOf(p) + 1];
+    if (!nx || nx.paidOn || nx.final) return null;
+    const r = V.find((x) => x.kind === "cp" && x.payment === nx.id && x.about === nx.id);
+    if (!r || r.ok || !(r.st === "none" || r.changed) || !(num(r.amount) > 0) || !partyOf(r.party).email) return null;
+    return { r, n: payNo(nx.id), who: partyOf(r.party) };
+  };
+  const markPaid = async (p, date, toLedger, why, sendUp, sendNext) => {
     const n = payNo(p.id);
     const note = String(p.note || "").trim();
     setL((cur) => ({ payments: cur.payments.map((x) => (x.id === p.id ? { ...x, paidOn: date, ...(why ? { override: why } : {}) } : x)) }));
     if (toLedger) setActuals((prev) => [...prev, { id: Date.now(), cat: "Rehab / Construction", label: ledgerLabel(p), amount: num(p.amount), date, files: [], lwPay: p.id }]);
     addLog(`Contractor payment ${n} paid ${fmtDate(date)}: ${fmt(num(p.amount))}${note ? ` (${note})` : ""}${why ? `, without ${why}` : ""}`);
     const who = lwPayee(L, p);
-    if (sendUp && upOpen(p))
-      sendOne({ key: upKey(p), kind: "up", party: who.id, amount: num(p.amount), through: p.through || date, payment: p.id, about: p.id, when: "paid", w: null, changed: false, ...(p.pk ? { pk: p.pk } : {}) }).then(
-        (ok) => ok && say(`Unconditional waiver on payment ${n} sent to ${lwName(who)}`),
-      );
+    const nx = sendNext ? nextCond(p) : null;
+    const sent = [];
+    if (sendUp && upOpen(p) && (await sendOne({ key: upKey(p), kind: "up", party: who.id, amount: num(p.amount), through: p.through || date, payment: p.id, about: p.id, when: "paid", w: null, changed: false, ...(p.pk ? { pk: p.pk } : {}) })))
+      sent.push(`the unconditional waiver on payment ${n}`);
+    if (nx && (await sendOne(nx.r))) sent.push(`the conditional waiver on payment ${nx.n}`);
+    if (sent.length) say(`Sent to ${lwName(nx ? nx.who : who)} for signature: ${sent.join(" and ")}`);
   };
   // not paid after all: an unconditional waiver still waiting for a signature is withdrawn
   const markUnpaid = (p) => {
@@ -1329,7 +1344,8 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
               partyOf={partyOf}
               actuals={actuals}
               upTo={esign && upOpen(p) && (lwPayee(L, p) || {}).email ? lwPayee(L, p) : null}
-              onPaid={(date, toLedger, why, sendUp) => (markPaid(p, date, toLedger, why, sendUp), setPaying(null))}
+              next={nextCond(p)}
+              onPaid={(date, toLedger, why, sendUp, sendNext) => (markPaid(p, date, toLedger, why, sendUp, sendNext), setPaying(null))}
               onClose={() => setPaying(null)}
             />
           );
@@ -1398,11 +1414,12 @@ function LienPreview({ L, r, address, state, party, onDownload, onClose }) {
   );
 }
 
-function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, onPaid, onClose }) {
+function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, next, onPaid, onClose }) {
   const [date, setDate] = useState(p.planned && p.planned <= todayISO() ? p.planned : todayISO());
   const dup = (actuals || []).some((a) => Math.round(num(a.amount)) === Math.round(num(p.amount)) && a.date && Math.abs(daysBetween(a.date, date) || 0) <= 10);
   const [toLedger, setToLedger] = useState(!dup);
   const [sendUp, setSendUp] = useState(!!upTo);
+  const [sendNext, setSendNext] = useState(!!next);
   const [anyway, setAnyway] = useState(false);
   const ok = !miss.length || anyway;
   return (
@@ -1442,11 +1459,20 @@ function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, onPaid, onClose })
           <p className="lw-hint">The contractor signs it once the money arrives. The next payment needs it too.</p>
         </>
       )}
+      {next && (
+        <>
+          <label className="lw-check">
+            <input type="checkbox" checked={sendNext} onChange={(e) => setSendNext(e.target.checked)} /> {upTo ? "With it, the" : `Email ${lwName(next.who)} the`} conditional waiver for payment {next.n}: {fmt(next.r.amount)}
+            {next.r.through ? `, work through ${fmtDateShort(next.r.through)}` : ""}
+          </label>
+          <p className="lw-hint">It takes effect only once payment {next.n} is made, so it's safe to sign now{upTo ? ", in the same sitting as the unconditional one" : ""}. Payment {next.n} needs it.</p>
+        </>
+      )}
       <div className="lw-win-f">
         <button style={btnGhost()} onClick={onClose}>
           Cancel
         </button>
-        <button style={btnPrimary()} disabled={!ok} onClick={() => onPaid(date, toLedger, miss.length ? `${miss.length} waiver${miss.length === 1 ? "" : "s"}` : "", !!upTo && sendUp)}>
+        <button style={btnPrimary()} disabled={!ok} onClick={() => onPaid(date, toLedger, miss.length ? `${miss.length} waiver${miss.length === 1 ? "" : "s"}` : "", !!upTo && sendUp, !!next && sendNext)}>
           Mark paid
         </button>
       </div>

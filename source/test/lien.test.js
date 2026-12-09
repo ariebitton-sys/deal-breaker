@@ -269,6 +269,10 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   assert(/For: Demo and framing/.test(d.body.textContent), "the Mark paid window says what the payment covers");
   assert(/actually paid/.test(tipOf(d.body.querySelector('[aria-label="Paid on"]'))), "hovering Paid on explains it: the day the money actually went out");
   assert(/Email Mauricio Construction LLC the unconditional waiver on this payment now/.test(d.body.textContent), "it offers to email the contractor's unconditional waiver at once");
+  // v109: and the next payment's conditional waiver with it, ticked
+  const nextBox = [...d.body.querySelectorAll(".lw-check")].find((l) => /With it, the conditional waiver for payment 2: \$24,000/.test(l.textContent));
+  assert(nextBox && nextBox.querySelector("input").checked && /safe to sign now, in the same sitting/.test(d.body.textContent), "it offers the conditional waiver for payment 2 too, ticked");
+  const nCalls = calls.length;
   await click(btn(/^Mark paid$/, d.body));
   await sleep(1700);
   await settle(6);
@@ -281,6 +285,13 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   const upW = () => saved().mgmt.liens.waivers.filter((w) => w.kind === "up" && w.key.endsWith("|" + p1));
   const sentUp = upW().find((w) => w.status === "sent");
   assert(sentUp && calls.some((c) => c.action === "request" && c.token === sentUp.token && c.amount === 18000 && c.to === "m@example.com" && /Unconditional Waiver and Release on Progress Payment/.test(c.doc.title)), "paid: the contractor's unconditional waiver on payment 1 goes out at once");
+  const both = calls.slice(nCalls).filter((c) => c.action === "request");
+  assert(
+    both.length === 2 && /^Unconditional lien waiver to sign: .*, \$18,000 \(payment 1\)$/.test(both[0].subject) && /^Conditional lien waiver to sign: .*, \$24,000 \(payment 2\)$/.test(both[1].subject) && /Progress Payment/.test(both[1].doc.title) && both[1].amount === 24000,
+    "both go out, one after the other, each subject naming the kind and the payment",
+  );
+  assert(/Sent to Mauricio Construction LLC for signature: the unconditional waiver on payment 1 and the conditional waiver on payment 2/.test(LW().textContent), "and it says so");
+  assert(/^Sent /.test(row(keyOf(1, "cp", /Mauricio/)).querySelector(".lw-st").textContent), "payment 2's conditional waiver: sent");
   assert(/After paying it/.test(pay(0).textContent) && !/Not requested/.test(pay(0).querySelector(`.lw-w[data-key="${sentUp.key}"]`).textContent), "it shows under payment 1, after paying it");
   assert(!/Not requested/.test(pay(1).querySelector(`.lw-w[data-key="${sentUp.key}"]`).textContent), "and it's the same waiver payment 2 needs");
   await type(pay(0).querySelector('[aria-label="What this payment covers"]'), "Demo, framing and rough plumbing");
@@ -313,7 +324,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await click(btn("Cancel", d.body));
   await type(pay(1).querySelector('[aria-label="Payment amount"]'), "25000");
   const kCp2 = keyOf(1, "cp", /Mauricio/);
-  assert(/Not requested/.test(row(kCp2).textContent) && /\$25,000/.test(row(kCp2).textContent), "the new amount: payment 2's conditional waiver is for $25,000");
+  assert(/Sent for \$24,000: the amount changed/.test(row(kCp2).textContent) && /\$25,000/.test(row(kCp2).textContent) && btn("Send again", row(kCp2)), "the new amount: payment 2's conditional waiver went out for $24,000, so it's flagged and Send again is offered");
 
   console.log("9. Tasks and team settings");
   await t.dash(/^Tasks/);
