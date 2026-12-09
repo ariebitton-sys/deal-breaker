@@ -216,8 +216,16 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await click(btn(/Sub or supplier paid from payment 1/, pay(0)));
   await setVal(pay(0).querySelector(".lw-subrow select"), pr()[1].dataset.party);
   await type(pay(0).querySelector('[aria-label="Amount paid to them"]'), "6000");
-  assert(pay(0).querySelectorAll(".lw-w").length === 1 && pay(1).querySelectorAll(".lw-w").length === 3, "payment 1 needs 1 waiver; payment 2 needs 3 (with the electrician's on payment 1)");
-  assert(/Payment 1: 1 of 1 waivers missing/.test(LW().querySelector(".lw-head-r").textContent), "the header: payment 1, 1 of 1 missing");
+  // v110: each waiver once, under the payment it covers; what payment 2 needs on payment 1 is listed under it
+  assert(
+    pay(0).querySelectorAll(".lw-w").length === 1 &&
+      pay(1).querySelectorAll(".lw-w").length === 1 &&
+      /Also needed before paying it: Mauricio Construction LLC's unconditional waiver on payment 1, not requested; Bright Electric's unconditional waiver on payment 1, not requested\./.test(pay(1).textContent),
+    "payment 1 needs 1 waiver; payment 2 its own, and the contractor's and the electrician's on payment 1, listed under it",
+  );
+  const now = () => LW().querySelector(".lw-now");
+  assert(now() && /Do now/.test(now().textContent) && /Before payment 1/.test(now().textContent) && /0 of 1 signed/.test(now().textContent) && now().querySelectorAll(".lw-now-w").length === 1, "Do now: payment 1, 0 of 1 signed");
+  assert(pay(0).querySelector(".lw-ps-k.k1").textContent === "Not requested" && /1 of 1 missing/.test(pay(0).querySelector(".lw-pay-st").textContent) && pay(1).querySelector(".lw-ps-k.k1").textContent === "Not yet", "the rows: payment 1 next, its conditional waiver not requested; payment 2's not yet");
   const tipOf = (input) => {
     const l = input && input.closest("label.lw-tip");
     return (l && l.getAttribute("data-tip")) || "";
@@ -292,8 +300,11 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   );
   assert(/Sent to Mauricio Construction LLC for signature: the unconditional waiver on payment 1 and the conditional waiver on payment 2/.test(LW().textContent), "and it says so");
   assert(/^Sent /.test(row(keyOf(1, "cp", /Mauricio/)).querySelector(".lw-st").textContent), "payment 2's conditional waiver: sent");
-  assert(/After paying it/.test(pay(0).textContent) && !/Not requested/.test(pay(0).querySelector(`.lw-w[data-key="${sentUp.key}"]`).textContent), "it shows under payment 1, after paying it");
-  assert(!/Not requested/.test(pay(1).querySelector(`.lw-w[data-key="${sentUp.key}"]`).textContent), "and it's the same waiver payment 2 needs");
+  assert(/Waivers on this payment/.test(pay(0).textContent) && !/Not requested/.test(pay(0).querySelector(`.lw-w[data-key="${sentUp.key}"]`).textContent) && pay(0).querySelector(".lw-ps-k.k2").textContent === "0 of 2 signed" && pay(0).querySelector(".lw-ps-k.k2 .lw-chip.sent"), "it shows under payment 1, once, with the electrician's: 0 of 2 signed, one waiting");
+  assert(
+    /Mauricio Construction LLC's unconditional waiver on payment 1, waiting since/.test(pay(1).textContent) && now().querySelector(`.lw-now-w[data-key="${sentUp.key}"]`) && /Before payment 2/.test(now().textContent),
+    "and it's the same waiver payment 2 needs: listed under it, and on the Do now card",
+  );
   await type(pay(0).querySelector('[aria-label="What this payment covers"]'), "Demo, framing and rough plumbing");
   await sleep(1700);
   await settle(6);
@@ -308,7 +319,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await sleep(1700);
   await settle(6);
   assert(upW().filter((w) => w.status === "sent").length === 1 && saved().actuals.filter((a) => a.amount === 18000).length === 1, "paid again: a new request, and no second Expenses line");
-  const kUp = keyOf(1, "up", /Mauricio/);
+  const kUp = keyOf(0, "up", /Mauricio/);
   const input = LW().querySelector('input[type="file"]');
   await click(btn("Upload signed", row(kUp)));
   Object.defineProperty(input, "files", { configurable: true, value: [{ name: "waiver-scan.pdf", type: "application/pdf", size: 3, arrayBuffer: async () => new Uint8Array([37, 80, 68]).buffer }] });

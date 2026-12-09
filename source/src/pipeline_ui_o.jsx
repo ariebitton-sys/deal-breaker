@@ -552,6 +552,18 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const [signerOpen, setSignerOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState(null);
+  // v110: payment rows open to show their details; the setup folds into a line once there's a contractor and a
+  // payment; with several work packages, one shown at a time
+  const [openPays, setOpenPays] = useState(() => new Set());
+  const [setupOpen, setSetupOpen] = useState(() => !lwGc(L) || !(L.payments || []).length);
+  const [grpSel, setGrpSel] = useState(null);
+  const togglePay = (id) =>
+    setOpenPays((cur) => {
+      const nx = new Set(cur);
+      if (nx.has(id)) nx.delete(id);
+      else nx.add(id);
+      return nx;
+    });
   const fileRef = useRef(null);
   const uploadFor = useRef(null);
   const finalizing = useRef(new Set());
@@ -598,14 +610,19 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     setWeeks(p, near > 0 ? near : prev ? prev.wk + 1 : 1);
   };
   // v92: a payment added under a package goes to the end of that package's payments, to its contractor
-  const addPay = (pk) =>
+  const addPay = (pk) => {
+    const id = uid();
     setL((cur) => {
       const k = pk ? pks.find((x) => x.id === pk) : null;
       const party = k ? lwPartyFor(cur, k.who) : null;
-      const fresh = { id: uid(), amount: 0, planned: "", through: "", final: false, paidOn: "", subs: [], ...(pk ? { pk } : {}), ...(party ? { party: party.id } : {}) };
+      const fresh = { id, amount: 0, planned: "", through: "", final: false, paidOn: "", subs: [], ...(pk ? { pk } : {}), ...(party ? { party: party.id } : {}) };
       const at = pk ? cur.payments.map((x) => x.pk).lastIndexOf(pk) : -1;
       return { payments: at >= 0 ? [...cur.payments.slice(0, at + 1), fresh, ...cur.payments.slice(at + 1)] : [...cur.payments, fresh] };
     });
+    // a new payment opens, to fill in
+    setOpenPays((cur) => new Set(cur).add(id));
+    if (pk !== undefined) setGrpSel(pk || "");
+  };
   // the contractor of a package's payments (the same for all of them that aren't paid or sent yet)
   const setPkPayee = (pk, partyId) => setL((cur) => ({ payments: cur.payments.map((x) => (x.pk === pk && !lwLocked(cur, x) ? { ...x, party: partyId } : x)) }));
   const delPay = (id) => {
@@ -922,167 +939,330 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     );
   };
   const contactsToAdd = (mgmt.contacts || []).filter((c) => (c.name || c.company) && !parties.some((p) => lwSameEmail(p.email, c.email) || (p.company && p.company === c.company)));
+  // ---------- v110: one row per payment; each waiver once, on the payment it covers ----------
+  // the waivers about a payment: conditional ones on it (before paying it), unconditional ones on it (after)
+  const kindsOf = (p) => {
+    const seen = new Set();
+    const uniq = (list) => list.filter((r) => (seen.has(r.key) ? false : (seen.add(r.key), true)));
+    return {
+      c: uniq(V.filter((r) => r.about === p.id && LW_KINDS[r.kind].cond)),
+      u: uniq(V.filter((r) => (r.kind === "up" && r.about === p.id) || (r.kind === "uf" && r.payment === p.id))),
+    };
+  };
+  const dShort = (iso) => fmtDateShort(String(iso || "").slice(0, 10));
+  const chipOf = (r) => {
+    if (r.changed) return <span className="lw-chip bad" title={lwWas(r)}>Changed: send again</span>;
+    if (r.st === "none") return <span className="lw-chip none">Not requested</span>;
+    if (r.st === "sent") return <span className="lw-chip sent">Waiting since {dShort(r.w.sentAt)}</span>;
+    return <span className="lw-chip ok">Signed {dShort(r.w.signedAt)}</span>;
+  };
+  const stText = (r) => (r.changed ? "changed, to send again" : r.st === "none" ? "not requested" : r.st === "sent" ? `waiting since ${dShort(r.w.sentAt)}` : `signed ${dShort(r.w.signedAt)}`);
+  const stCls = (r) => (r.changed ? "bad" : r.st === "none" ? "none" : r.st === "sent" ? "sent" : "done");
+  const chipsOf = (list) => {
+    if (list.length === 1) return chipOf(list[0]);
+    const ok = list.filter((r) => r.ok).length;
+    const cls = ok === list.length ? "ok" : list.some((r) => r.changed) ? "bad" : list.some((r) => r.st === "sent") ? "sent" : "none";
+    return (
+      <span className={"lw-chip " + cls} title={list.map((r) => `${lwName(partyOf(r.party))}: ${stText(r)}`).join("\n")}>
+        {ok} of {list.length} signed
+      </span>
+    );
+  };
   const subsChoices = parties.filter((p) => p.role !== "contractor");
-  const nextPay = L.payments.find((p) => !p.paidOn);
+  const contractors = parties.filter((x) => x.role === "contractor");
+  // the payment to get ready now: its chain's next unpaid one, due within two weeks (or with no date), or its chain
+  // under way (a payment of it paid already). A package that starts later waits its turn.
+  const isDue = (p) => {
+    if (p.paidOn) return false;
+    const pays = chainPays(p);
+    return pays.find((x) => !x.paidOn) === p && (!p.planned || p.planned <= addDaysISO(t0, 14) || pays.some((x) => x.paidOn));
+  };
+  const th = L.threshold == null || L.threshold === "" ? LW_THRESHOLD : num(L.threshold);
 
   const payRow = (p) => {
-          const { before, miss } = lwPayNeeds(V, p);
-          const toSend = miss.filter((r) => esign && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed));
-          const paidRows = V.filter((r) => r.payment === p.id && r.when === "paid");
-          return (
-            <div key={p.id} className={"lw-pay" + (p.paidOn ? " paid" : "")} data-pay={p.id}>
-              <div className="lw-pay-h">
-                <b>
-                  Payment {payNo(p.id)}
-                  {p.final ? " (final)" : ""}
-                </b>
-                <label className="lw-f inline">
-                  <span>Amount</span>
-                  <FinNum value={num(p.amount)} onCommit={(v) => setPay(p.id, { amount: Math.max(0, v) })} prefix="$" label="Payment amount" />
-                </label>
-                <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.planned}>
-                  <span>Planned</span>
-                  <select
-                      className={"lw-when" + (p.wk > 0 ? " wk" : p.ms && !p.msGone ? " on" : "")}
-                      value={p.wk > 0 ? "wk" : p.ms && !p.msGone ? p.ms : ""}
-                      onChange={(e) => (e.target.value === "wk" ? toWeeks(p) : tieMs(p, e.target.value))}
-                      aria-label="Planned for"
-                    >
-                      <option value="">On a date</option>
-                      <option value="wk">Weeks after start</option>
-                      {msList.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          When “{m.label}” is done
-                        </option>
-                      ))}
-                  </select>
-                  {p.wk > 0 ? (
-                    <React.Fragment>
-                      <input type="number" className="lw-wk" min={1} max={104} value={p.wk} onChange={(e) => e.target.value !== "" && setWeeks(p, e.target.value)} aria-label="Weeks after the start" />
-                      <span className="lw-when-d" aria-label="Planned date" title={`${p.wk} week${p.wk === 1 ? "" : "s"} after the start`}>
-                        {fmtDate(p.planned)}
-                      </span>
-                      {p.printed && p.printed !== p.planned && (
-                        <span className="lw-printed" title="The date printed in the contractor's document. It moves with the start, as the planned date does.">
-                          doc: {fmtDateShort(p.printed)}
-                        </span>
-                      )}
-                    </React.Fragment>
-                  ) : p.ms && !p.msGone ? (
-                    <span className={"lw-when-d" + (p.planned ? "" : " none")} aria-label="Planned date" title={p.msDone ? "The day the milestone was marked done" : "The milestone's finish on the Schedule tab"}>
-                      {p.planned ? fmtDate(p.planned) : "Set up the Schedule"}
-                    </span>
-                  ) : (
-                    <input type="date" value={p.planned || ""} onChange={(e) => setPay(p.id, { planned: e.target.value, ...(p.ms ? { ms: "" } : {}) })} aria-label="Planned date" />
-                  )}
-                </label>
-                <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.through}>
-                  <span>Work through</span>
-                  <input type="date" value={p.through || ""} onChange={(e) => setPay(p.id, { through: e.target.value })} aria-label="Work through" />
-                </label>
-                <label className="lw-check">
-                  <input type="checkbox" checked={!!p.final} onChange={(e) => setPay(p.id, { final: e.target.checked })} aria-label="Final payment" /> Final
-                </label>
-                <span className="lw-pay-st">
-                  {p.paidOn ? (
-                    <span className="lw-pill ok">
-                      Paid {fmtDateShort(p.paidOn)}
-                      {p.override ? " · without all waivers" : ""}
-                    </span>
-                  ) : before.length ? (
-                    <span className={"lw-pill " + (miss.length ? "warn" : "ok")}>{miss.length ? `${miss.length} of ${before.length} missing` : "Ready to pay"}</span>
-                  ) : null}
-                </span>
-                <button className="lw-x" onClick={() => delPay(p.id)} title="Delete this payment" aria-label="Delete payment">
-                  <Icon name="trash" size={14} />
-                </button>
-              </div>
-              {p.msGone && <p className="lw-hint lw-ms-gone">The rehab milestone this payment was tied to was removed, so its planned date no longer follows the Schedule. Pick a date or another milestone.</p>}
-              <label className="lw-f inline lw-pay-note">
-                <span>What it covers</span>
-                <FinText value={p.note || ""} onCommit={(v) => setNote(p, v)} placeholder="e.g. Demo, framing and rough plumbing" aria-label="What this payment covers" />
-              </label>
-              {before.length > 0 && (
-                <div className="lw-ws">
-                  <div className="lw-sub-h">Before paying it</div>
-                  {before.map(wRow)}
-                </div>
-              )}
-              {paidRows.length > 0 && (
-                <div className="lw-ws">
-                  <div className="lw-sub-h">After paying it</div>
-                  {paidRows.map(wRow)}
-                </div>
-              )}
-              {subsChoices.length > 0 && (
-                <div className="lw-subs">
-                  <div className="lw-sub-h">The contractor paid from it</div>
-                  {(p.subs || []).map((s) => (
-                    <div key={s.id} className="lw-subrow">
-                      <select value={s.party || ""} onChange={(e) => setSub(p.id, s.id, { party: e.target.value })} aria-label="Paid to">
-                        <option value="">Who…</option>
-                        {subsChoices.map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {lwName(x)}
-                            {x.trade ? ` (${x.trade})` : ""}
-                          </option>
-                        ))}
-                      </select>
-                      <FinNum value={num(s.amount)} onCommit={(v) => setSub(p.id, s.id, { amount: Math.max(0, v) })} prefix="$" label="Amount paid to them" />
-                      {s.party && num(s.amount) > 0 && num(s.amount) < num(L.threshold) && <em className="lw-hint">under {fmt(num(L.threshold))}: no waiver needed</em>}
-                      <button className="lw-x" onClick={() => delSub(p.id, s.id)} aria-label="Remove">
-                        <Icon name="x" size={13} />
-                      </button>
-                    </div>
-                  ))}
-                  <button className="link-btn lw-addsub" onClick={() => addSub(p.id)}>
-                    <Icon name="plus" size={12} /> Sub or supplier paid from payment {payNo(p.id)}
-                  </button>
-                </div>
-              )}
-              <div className="lw-pay-f">
-                {!p.paidOn && toSend.length > 0 && (
-                  <button style={btnGhost()} disabled={!!busy} onClick={() => sendMissing(toSend)}>
-                    Send the {toSend.length} missing for signature
-                  </button>
-                )}
-                {p.paidOn ? (
-                  <button className="link-btn" onClick={() => markUnpaid(p)}>
-                    Mark unpaid
-                  </button>
-                ) : (
-                  <button style={miss.length ? btnGhost() : btnPrimary()} disabled={!(num(p.amount) > 0)} onClick={() => setPaying(p.id)}>
-                    Mark paid…
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-  };
-  // v92: payments grouped by work package (house, garage...), each with its contractor and its own final waivers
-  const finalBlock = (fin) => {
-    const aft = V.filter((r) => r.when === "after" && r.payment === fin.id);
-    if (!aft.length) return null;
-    const open = aft.filter((r) => !r.ok && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed));
+    const n = payNo(p.id);
+    const { before, miss } = lwPayNeeds(V, p);
+    const toSend = miss.filter((r) => esign && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed));
+    const { c, u } = kindsOf(p);
+    const isNext = isDue(p);
+    // an unconditional waiver is signed once the money arrives: before that, only one already sent shows
+    const uShown = p.paidOn ? u : u.filter((r) => r.st !== "none" || r.changed);
+    const prevNeeds = before.filter((r) => r.about !== p.id);
+    const open = openPays.has(p.id);
+    const late = !p.paidOn && !!p.planned && p.planned < t0;
+    const finOpen = p.final && p.paidOn ? u.filter((r) => !r.ok && esign && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed)) : [];
+    const subsHere = (p.subs || []).some((s) => s.party && num(s.amount) >= th && num(s.amount) > 0);
+    const cCell = !c.length ? (
+      <span className="lw-cell-m">—</span>
+    ) : !p.paidOn && !isNext && c.every((r) => r.st === "none" && !r.changed) ? (
+      <span className="lw-cell-m">Not yet</span>
+    ) : (
+      chipsOf(c)
+    );
+    const uCell = uShown.length ? chipsOf(uShown) : <span className="lw-cell-m">{p.paidOn ? "—" : p.final ? "After the final payment" : "After paying"}</span>;
+    const status = p.paidOn ? (
+      <span className="lw-pill ok">
+        Paid
+        {p.override ? " · without all waivers" : ""}
+      </span>
+    ) : before.length && !miss.length ? (
+      <span className="lw-pill ok">Ready to pay</span>
+    ) : isNext && before.length ? (
+      <span className="lw-pill warn">
+        {miss.length} of {before.length} missing
+      </span>
+    ) : null;
     return (
-      <div className="lw-pay lw-close" key={"fin-" + fin.id}>
-        <div className="lw-pay-h">
-          <b>After the final payment{manyPk && pkOf(fin) ? ` · ${pkOf(fin).name}` : ""}</b>
-          <span className="lw-pay-st">
-            <span className={"lw-pill " + (aft.every((r) => r.ok) ? "ok" : "warn")}>
-              {aft.filter((r) => r.ok).length} of {aft.length} signed
-            </span>
+      <div key={p.id} className={"lw-pay" + (p.paidOn ? " paid" : "") + (isNext ? " next" : "") + (open ? " open" : "")} data-pay={p.id}>
+        <button type="button" className="lw-pay-sum" onClick={() => togglePay(p.id)} aria-expanded={open} title={open ? "Hide the details" : "Edit it, see its waivers and who the contractor paid from it"}>
+          <span className={"lw-ps-n" + (p.paidOn ? " paid" : isNext ? " next" : "")} aria-label={`Payment ${n}${p.final ? " (final)" : ""}`}>
+            {n}
           </span>
-        </div>
-        <div className="lw-ws">{aft.map(wRow)}</div>
-        <div className="lw-pay-f">
-          {esign && open.length > 0 && (
-            <button style={btnGhost()} disabled={!!busy} onClick={() => sendMissing(open)}>
-              Send the final waivers for signature
+          <span className={"lw-ps-d" + (late ? " late" : "")} title={p.paidOn ? `Paid ${fmtDate(p.paidOn)}` : p.planned ? `Planned for ${fmtDate(p.planned)}${late ? ": past due" : ""}` : "No date yet"}>
+            {p.paidOn ? dShort(p.paidOn) : p.planned ? dShort(p.planned) : "No date"}
+          </span>
+          <span className="lw-ps-c" title={p.note || ""}>
+            {p.final && <span className="lw-fin">Final</span>}
+            {p.note || (p.final ? "" : "—")}
+          </span>
+          <span className="lw-ps-a">{num(p.amount) > 0 ? fmt(num(p.amount)) : "—"}</span>
+          <span className="lw-ps-k k1" data-l="Conditional">
+            {cCell}
+          </span>
+          <span className="lw-ps-k k2" data-l="Unconditional">
+            {uCell}
+          </span>
+          <span className="lw-pay-st">{status}</span>
+          <Icon name="down" size={15} />
+        </button>
+        <div className="lw-pay-d">
+          <div className="lw-pay-h">
+            <label className="lw-f inline">
+              <span>Amount</span>
+              <FinNum value={num(p.amount)} onCommit={(v) => setPay(p.id, { amount: Math.max(0, v) })} prefix="$" label="Payment amount" />
+            </label>
+            <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.planned}>
+              <span>Planned</span>
+              <select
+                className={"lw-when" + (p.wk > 0 ? " wk" : p.ms && !p.msGone ? " on" : "")}
+                value={p.wk > 0 ? "wk" : p.ms && !p.msGone ? p.ms : ""}
+                onChange={(e) => (e.target.value === "wk" ? toWeeks(p) : tieMs(p, e.target.value))}
+                aria-label="Planned for"
+              >
+                <option value="">On a date</option>
+                <option value="wk">Weeks after start</option>
+                {msList.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    When “{m.label}” is done
+                  </option>
+                ))}
+              </select>
+              {p.wk > 0 ? (
+                <React.Fragment>
+                  <input type="number" className="lw-wk" min={1} max={104} value={p.wk} onChange={(e) => e.target.value !== "" && setWeeks(p, e.target.value)} aria-label="Weeks after the start" />
+                  <span className="lw-when-d" aria-label="Planned date" title={`${p.wk} week${p.wk === 1 ? "" : "s"} after the start`}>
+                    {fmtDate(p.planned)}
+                  </span>
+                  {p.printed && p.printed !== p.planned && (
+                    <span className="lw-printed" title="The date printed in the contractor's document. It moves with the start, as the planned date does.">
+                      doc: {fmtDateShort(p.printed)}
+                    </span>
+                  )}
+                </React.Fragment>
+              ) : p.ms && !p.msGone ? (
+                <span className={"lw-when-d" + (p.planned ? "" : " none")} aria-label="Planned date" title={p.msDone ? "The day the milestone was marked done" : "The milestone's finish on the Schedule tab"}>
+                  {p.planned ? fmtDate(p.planned) : "Set up the Schedule"}
+                </span>
+              ) : (
+                <input type="date" value={p.planned || ""} onChange={(e) => setPay(p.id, { planned: e.target.value, ...(p.ms ? { ms: "" } : {}) })} aria-label="Planned date" />
+              )}
+            </label>
+            <label className="lw-f inline lw-tip" data-tip={LW_DATE_TIPS.through}>
+              <span>Work through</span>
+              <input type="date" value={p.through || ""} onChange={(e) => setPay(p.id, { through: e.target.value })} aria-label="Work through" />
+            </label>
+            <label className="lw-check">
+              <input type="checkbox" checked={!!p.final} onChange={(e) => setPay(p.id, { final: e.target.checked })} aria-label="Final payment" /> Final
+            </label>
+            <button className="lw-x lw-del" onClick={() => delPay(p.id)} title="Delete this payment" aria-label="Delete payment">
+              <Icon name="trash" size={14} />
             </button>
+          </div>
+          {p.msGone && <p className="lw-hint lw-ms-gone">The rehab milestone this payment was tied to was removed, so its planned date no longer follows the Schedule. Pick a date or another milestone.</p>}
+          <label className="lw-f inline lw-pay-note">
+            <span>What it covers</span>
+            <FinText value={p.note || ""} onCommit={(v) => setNote(p, v)} placeholder="e.g. Demo, framing and rough plumbing" aria-label="What this payment covers" />
+          </label>
+          {c.length + uShown.length > 0 && (
+            <div className="lw-ws">
+              <div className="lw-sub-h">{p.final ? "Final waivers" : "Waivers on this payment"}</div>
+              {[...c, ...uShown].map(wRow)}
+            </div>
           )}
+          {!p.paidOn && gc && (
+            <p className="lw-hint">
+              {p.final
+                ? "Once it's paid: final unconditional waivers from the contractor and from every sub and supplier it paid."
+                : `Once it's paid: the contractor's unconditional waiver on it${subsHere ? ", and from the subs and suppliers paid from it" : ""}.`}
+            </p>
+          )}
+          {!p.paidOn && prevNeeds.length > 0 && (
+            <p className="lw-hint lw-prev">
+              Also needed before paying it:{" "}
+              {prevNeeds.map((r, i) => (
+                <React.Fragment key={r.key}>
+                  {i ? "; " : ""}
+                  {lwName(partyOf(r.party))}'s unconditional waiver on payment {payNo(r.about)}, <span className={"lw-st " + stCls(r)}>{stText(r)}</span>
+                </React.Fragment>
+              ))}
+              .
+            </p>
+          )}
+          {subsChoices.length > 0 && (
+            <div className="lw-subs">
+              <div className="lw-sub-h">The contractor paid from it</div>
+              {(p.subs || []).map((s) => (
+                <div key={s.id} className="lw-subrow">
+                  <select value={s.party || ""} onChange={(e) => setSub(p.id, s.id, { party: e.target.value })} aria-label="Paid to">
+                    <option value="">Who…</option>
+                    {subsChoices.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {lwName(x)}
+                        {x.trade ? ` (${x.trade})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <FinNum value={num(s.amount)} onCommit={(v) => setSub(p.id, s.id, { amount: Math.max(0, v) })} prefix="$" label="Amount paid to them" />
+                  {s.party && num(s.amount) > 0 && num(s.amount) < num(L.threshold) && <em className="lw-hint">under {fmt(num(L.threshold))}: no waiver needed</em>}
+                  <button className="lw-x" onClick={() => delSub(p.id, s.id)} aria-label="Remove">
+                    <Icon name="x" size={13} />
+                  </button>
+                </div>
+              ))}
+              <button className="link-btn lw-addsub" onClick={() => addSub(p.id)}>
+                <Icon name="plus" size={12} /> Sub or supplier paid from payment {n}
+              </button>
+            </div>
+          )}
+          <div className="lw-pay-f">
+            {!p.paidOn && toSend.length > 0 && (
+              <button style={btnGhost()} disabled={!!busy} onClick={() => sendMissing(toSend)}>
+                Send the {toSend.length} missing for signature
+              </button>
+            )}
+            {finOpen.length > 0 && (
+              <button style={btnGhost()} disabled={!!busy} onClick={() => sendMissing(finOpen)}>
+                Send the final waivers for signature
+              </button>
+            )}
+            {p.paidOn ? (
+              <button className="link-btn" onClick={() => markUnpaid(p)}>
+                Mark unpaid
+              </button>
+            ) : (
+              <button style={miss.length ? btnGhost() : btnPrimary()} disabled={!(num(p.amount) > 0)} onClick={() => setPaying(p.id)}>
+                Mark paid…
+              </button>
+            )}
+          </div>
         </div>
       </div>
+    );
+  };
+  // ---------- v110: what to do now, per chain: the next payment's waivers (or, after it, the ones still out) ----------
+  const nowCards = (() => {
+    const out = [];
+    const chains = {};
+    L.payments.forEach((p) => (chains[chainOf(p)] = chains[chainOf(p)] || []).push(p));
+    Object.values(chains).forEach((pays) => {
+      const k = pkOf(pays[0]);
+      const what = manyPk && k ? k.name : "";
+      const nx = pays.find((p) => !p.paidOn);
+      if (nx) {
+        const { before, miss } = lwPayNeeds(V, nx);
+        if (before.length && isDue(nx)) out.push({ type: "pay", p: nx, list: before, miss, what });
+      } else {
+        const last = pays[pays.length - 1];
+        const list = last && !last.final ? V.filter((r) => r.payment === last.id && r.when === "paid") : [];
+        if (list.some((r) => !r.ok)) out.push({ type: "paid", p: last, list, miss: list.filter((r) => !r.ok), what });
+      }
+      const fin = pays.find((p) => p.final && p.paidOn);
+      if (fin) {
+        const list = V.filter((r) => r.when === "after" && r.payment === fin.id);
+        if (list.some((r) => !r.ok)) out.push({ type: "final", p: fin, list, miss: list.filter((r) => !r.ok), what });
+      }
+    });
+    return out;
+  })();
+  const nowItem = (r, cd) => {
+    const pt = partyOf(r.party);
+    const payee = lwPayee(L, cd.p);
+    const K = LW_KINDS[r.kind];
+    const canSend = esign && !r.ok && num(r.amount) > 0 && !!pt.email && (r.st === "none" || r.st === "sent" || r.changed);
+    return (
+      <div key={r.key} className={"lw-now-w" + (r.ok ? " ok" : "")} data-key={r.key}>
+        <span className="lw-now-t">
+          {payee && pt.id !== payee.id && <b>{lwName(pt)}: </b>}
+          {K.short} · {r.kind === "uf" ? "the whole contract" : `payment ${payNo(r.about)}`}
+          {!K.final && r.through ? ` · through ${fmtDateShort(r.through)}` : ""}
+        </span>
+        {chipOf(r)}
+        <span className="lw-now-a">
+          {canSend ? (
+            <button className="lw-a strong" disabled={!!busy} title={`Email ${pt.email} a link to sign`} onClick={() => sendOne(r)}>
+              {r.st === "sent" && !r.changed ? "Remind" : r.st === "none" ? "Send" : "Send again"}
+            </button>
+          ) : r.ok ? null : esign && !pt.email ? (
+            <em>no email</em>
+          ) : !(num(r.amount) > 0) ? (
+            <em>no amount yet</em>
+          ) : !esign ? (
+            <button className="lw-a" onClick={() => pickUpload(r)}>
+              Upload signed
+            </button>
+          ) : null}
+        </span>
+      </div>
+    );
+  };
+  const nowCard = (cd) => {
+    const p = cd.p;
+    const n = payNo(p.id);
+    const toSend = cd.miss.filter((r) => esign && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed));
+    const ready = !cd.miss.length;
+    const d = cd.type === "pay" && p.planned ? daysBetween(t0, p.planned) : null;
+    const day = (iso) => `${new Date(iso + "T12:00:00").toLocaleDateString("en-US", { weekday: "short" })} ${fmtDateShort(iso)}`;
+    const when =
+      cd.type !== "pay" ? `paid ${fmtDateShort(p.paidOn)}` : p.planned ? `${day(p.planned)} (${d === 0 ? "today" : d > 0 ? `in ${d} day${d === 1 ? "" : "s"}` : `${-d} day${d === -1 ? "" : "s"} late`})` : "no date yet";
+    const title = cd.type === "pay" ? (ready ? `Payment ${n} is ready to pay` : `Before payment ${n}`) : cd.type === "final" ? "After the final payment" : `After payment ${n}`;
+    return (
+      <section key={cd.type + p.id} className={"dcard lw-now" + (ready ? " ready" : d != null && d < 0 ? " late" : "")} data-now={p.id}>
+        <div className="lw-now-h">
+          <div className="lw-now-hl">
+            <div className="lw-now-k">
+              {ready ? "Ready" : "Do now"}
+              {cd.what ? ` · ${cd.what}` : ""}
+            </div>
+            <div className="lw-now-m">
+              <b>{title}</b> · {when}
+              {cd.type === "pay" ? ` · ${fmt(num(p.amount))}` : ""} · {cd.list.filter((r) => r.ok).length} of {cd.list.length} signed
+            </div>
+          </div>
+          <div className="lw-now-acts">
+            {toSend.length > 0 && (
+              <button style={btnGhost()} disabled={!!busy} onClick={() => sendMissing(toSend)}>
+                {cd.type === "final" ? "Send the final waivers" : `Send the ${toSend.length === 1 ? "missing one" : `${toSend.length} missing`}`}
+              </button>
+            )}
+            {cd.type === "pay" && (
+              <button style={ready ? btnPrimary() : btnGhost()} disabled={!(num(p.amount) > 0)} onClick={() => setPaying(p.id)}>
+                Mark paid…
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="lw-now-l">{cd.list.map((r) => nowItem(r, cd))}</div>
+      </section>
     );
   };
   const payGroups = (() => {
@@ -1096,17 +1276,48 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     if (!out.length) out.push({ key: "", k: null, pays: [] });
     return out;
   })();
-  const contractors = parties.filter((x) => x.role === "contractor");
+  // v110: several packages: one shown at a time, the one with something to do first
+  const tabs = payGroups.length > 1;
+  const grpKey = (() => {
+    if (!tabs) return null;
+    if (grpSel != null && payGroups.some((g) => g.key === grpSel)) return grpSel;
+    const now = nowCards.find((cd) => cd.type === "pay") || nowCards[0];
+    const g = (now && payGroups.find((x) => x.pays.includes(now.p))) || payGroups.find((x) => x.pays.some((p) => !p.paidOn)) || payGroups[0];
+    return g.key;
+  })();
+  const progOf = (pays) => {
+    if (pays.length < 2) return null;
+    const tot = pays.reduce((t, p) => t + num(p.amount), 0);
+    const paid = pays.filter((p) => p.paidOn).reduce((t, p) => t + num(p.amount), 0);
+    const nx = pays.find((p) => !p.paidOn);
+    const base = tot / pays.length / 3 || 1;
+    return (
+      <div className="lw-prog">
+        <div className="lw-prog-bar">
+          {pays.map((p) => (
+            <span
+              key={p.id}
+              className={p.paidOn ? "paid" : p === nx ? (lwPayNeeds(V, p).miss.length ? "next" : "ready") : ""}
+              style={{ flex: `${Math.max(num(p.amount), base)} 1 0` }}
+              title={`Payment ${payNo(p.id)}: ${fmt(num(p.amount))}${p.paidOn ? `, paid ${fmtDateShort(p.paidOn)}` : p.planned ? `, ${fmtDateShort(p.planned)}` : ""}`}
+            />
+          ))}
+        </div>
+        <span>
+          {fmt(paid)} of {fmt(tot)} paid · {pays.filter((p) => p.paidOn).length} of {pays.length} payments
+        </span>
+      </div>
+    );
+  };
   const groupBlock = (g) => {
     const k = g.k;
     const head = !!k && (manyPk || payGroups.length > 1);
-    const fins = g.pays.filter((p) => p.final && p.paidOn);
     const payee = g.pays.length ? lwPayee(L, g.pays[g.pays.length - 1]) : k ? lwPartyFor(L, k.who) : null;
     const startsLater = !!k && !!k.after;
     const ps = k && g.pays.some((p) => p.wk > 0) ? lwPkStart(mgmt, k.id, t0) : null;
     const total = g.pays.reduce((t, p) => t + num(p.amount), 0);
     return (
-      <div key={g.key || "loose"} className={"lw-grp" + (head || (!k && payGroups.length > 1 && g.pays.length > 0) ? " has-h" : "")} data-pk={g.key}>
+      <div key={g.key || "loose"} className={"lw-grp" + (head || (!k && payGroups.length > 1 && g.pays.length > 0) ? " has-h" : "") + (tabs && g.key !== grpKey ? " lw-hide" : "")} data-pk={g.key} role={tabs ? "tabpanel" : undefined}>
         {head && (
           <div className="lw-grp-h">
             <div className="lw-grp-t">
@@ -1152,8 +1363,22 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         {head && pkStatus(k) !== "signed" && g.pays.length > 0 && (
           <p className="lw-hint">{PK_STATUS_LABEL[pkStatus(k)]}: not signed with the contractor yet. These payments are the bid's schedule.</p>
         )}
-        {g.pays.map(payRow)}
-        {fins.map(finalBlock)}
+        {progOf(g.pays)}
+        {g.pays.length > 0 && (
+          <div className="lw-rows">
+            <div className="lw-th" aria-hidden="true">
+              <span>#</span>
+              <span>Date</span>
+              <span>Covers</span>
+              <span>Amount</span>
+              <span>Conditional</span>
+              <span>Unconditional</span>
+              <span />
+              <span />
+            </div>
+            {g.pays.map(payRow)}
+          </div>
+        )}
       </div>
     );
   };
@@ -1165,22 +1390,9 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         </span>
         <div className="page-head-t">
           <h2>Lien waivers</h2>
-          <p>
-            Each payment to the contractor needs its waivers signed first: the contractor's conditional waiver on this payment, and unconditional ones on the payment before it from the contractor and from every sub and supplier it paid. Once a payment
-            is made, the contractor signs its unconditional waiver on it.
-          </p>
+          <p>Before each payment to the contractor: its conditional waiver on that payment, and unconditional ones on the payment before it, from the contractor and every sub and supplier it paid.</p>
         </div>
         <div className="lw-head-r">
-          {nextPay &&
-            (() => {
-              const { before, miss } = lwPayNeeds(V, nextPay);
-              return (
-                <span className={"lw-pill " + (miss.length ? "warn" : "ok")}>
-                  Payment {payNo(nextPay.id)}
-                  {manyPk && pkOf(nextPay) ? ` (${pkOf(nextPay).name})` : ""}: {miss.length ? `${miss.length} of ${before.length} waivers missing` : "ready to pay"}
-                </span>
-              );
-            })()}
           {esign && pending.length > 0 && (
             <button style={btnGhost()} onClick={() => poll(true)}>
               Check for signatures
@@ -1197,7 +1409,61 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         </div>
       )}
 
-      <section className="dcard lw-setup">
+      {(() => {
+        const owner = String(L.owner || "").trim();
+        const noEmail = esign ? parties.filter((x) => (x.company || x.name) && !String(x.email || "").trim()) : [];
+        const warns = [
+          ...(owner ? [] : [["owner", "Owner of record missing: the waivers say “the Owner”"]]),
+          ...noEmail.map((x) => ["mail" + x.id, `${lwName(x)}: no email`]),
+          ...(esign && !signer ? [["signer", "Sent by: not set"]] : []),
+        ];
+        return (
+          <section className="dcard lw-sum">
+            <div className="lw-sum-l">
+              <span>
+                <em>Contractor</em>
+                {contractors.length ? contractors.map(lwName).join(", ") : "none yet"}
+              </span>
+              <span>
+                <em>Subs and suppliers</em>
+                {subsChoices.length}
+              </span>
+              <span>
+                <em>Owner</em>
+                {owner || "—"}
+              </span>
+              <span>
+                <em>Waivers from subs paid</em>
+                {fmt(th)}+
+              </span>
+              <span>
+                <em>E-signature</em>
+                {esign ? "on" : "off: print and upload"}
+              </span>
+              {signer && (
+                <span>
+                  <em>Sent by</em>
+                  {signer.name}
+                </span>
+              )}
+            </div>
+            {warns.length > 0 && (
+              <div className="lw-sum-w">
+                {warns.map(([k, t]) => (
+                  <span key={k} className="lw-chip warn">
+                    {t}
+                  </span>
+                ))}
+              </div>
+            )}
+            <button className="link-btn lw-sum-b" onClick={() => setSetupOpen(!setupOpen)} aria-expanded={setupOpen}>
+              <Icon name="settings" size={13} /> {setupOpen ? "Hide setup" : "Edit setup"}
+            </button>
+          </section>
+        );
+      })()}
+
+      <section className={"dcard lw-setup" + (setupOpen ? "" : " lw-hide")}>
         <label className="lw-f wide">
           <span>Owner of record (LLC)</span>
           <FinText className="lw-in" value={L.owner || ""} onCommit={(v) => setL(() => ({ owner: v.trim() }))} placeholder="The LLC on the deed" aria-label="Owner of record" />
@@ -1224,7 +1490,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         </div>
       </section>
 
-      <section className="dcard lw-card">
+      <section className={"dcard lw-card" + (setupOpen ? "" : " lw-hide")}>
         <div className="lw-card-h">
           <span className="dp-ico t-teal">
             <Icon name="users" size={18} stroke={2} />
@@ -1291,14 +1557,30 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         )}
       </section>
 
-      <section className="dcard lw-card">
+      {nowCards.map(nowCard)}
+      {!nowCards.length &&
+        gc &&
+        (() => {
+          const up = L.payments.filter((p) => !p.paidOn).sort((a, b) => String(a.planned || "9999").localeCompare(String(b.planned || "9999")))[0];
+          if (!up) return null;
+          const k = manyPk ? pkOf(up) : null;
+          return (
+            <p className="lw-now-calm">
+              <Icon name="check" size={14} stroke={2.2} /> Nothing due now. Next: payment {payNo(up.id)}
+              {k ? ` (${k.name})` : ""}
+              {up.planned ? ` on ${fmtDate(up.planned)}` : ""}.
+            </p>
+          );
+        })()}
+
+      <section className="dcard lw-card lw-pays">
         <div className="lw-card-h">
           <span className="dp-ico t-green">
             <Icon name="dollar" size={18} stroke={2} />
           </span>
           <div className="lw-card-t">
             <h3>Payments to the contractor</h3>
-            <p>In order{manyPk ? ", per work package" : ""}. For each payment, list who the contractor paid from it: they waive before the next one.</p>
+            <p>In order{manyPk ? ", per work package" : ""}. Click a payment to edit it, see its waivers, and list who the contractor paid from it: they waive before the next one.</p>
           </div>
           <div className="lw-card-acts">
             {onReadContract && (
@@ -1325,6 +1607,19 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
             </React.Fragment>
           );
         })()}
+        {tabs && (
+          <div className="lw-tabs" role="tablist" aria-label="Work packages">
+            {payGroups.map((g) => {
+              const paidN = g.pays.filter((p) => p.paidOn).length;
+              return (
+                <button key={g.key || "loose"} role="tab" aria-selected={g.key === grpKey} className={"lw-tab" + (g.key === grpKey ? " on" : "")} onClick={() => setGrpSel(g.key)}>
+                  <b>{g.k ? g.k.name : "Other payments"}</b>
+                  <span>{g.pays.length ? `${paidN} of ${g.pays.length} paid` : "no payments yet"}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {payGroups.map(groupBlock)}
         {!L.payments.length && gc && <p className="lw-empty">Add the payments from the contractor's contract: the amount and the planned date of each.</p>}
       </section>

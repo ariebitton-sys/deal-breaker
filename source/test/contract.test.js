@@ -188,7 +188,7 @@ const deal = {
   assert(/Paid/.test(pay(0).querySelector(".lw-pay-st").textContent) && /Other payments/.test(LW().querySelector(".lw-grp").textContent), "the paid payment is untouched, first (not in a package)");
   assert(pay(1).querySelector('[aria-label="Planned date"]').value === "2026-11-20" && pay(1).querySelector('[aria-label="Planned for"]').value === "", "payment 1 of the agreement: on a date");
   assert(pay(2).querySelector('[aria-label="Planned for"]').value === "m2" && pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m2")), "then: when Plumbing rough-in is done, the date from the Schedule");
-  assert(/final/.test(pay(4).querySelector("b").textContent) && pay(4).querySelector('[aria-label="Planned for"]').value === "m4", "the final one, when the punch list is done");
+  assert(/\(final\)/.test(pay(4).querySelector(".lw-ps-n").getAttribute("aria-label")) && pay(4).querySelector(".lw-fin") && pay(4).querySelector('[aria-label="Planned for"]').value === "m4", "the final one, when the punch list is done");
   assert(/Mauricio Construction LLC/.test(LW().textContent) && [...LW().querySelectorAll("select")].some((s) => s.value === "contractor"), "the contractor is in Who can file a lien");
   await click(btn("Save deal"));
   await sleep(40);
