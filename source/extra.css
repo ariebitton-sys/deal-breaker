@@ -2749,3 +2749,7 @@ p.sched-from{display:block}
 .pd-lead .offer-add{grid-template-columns:repeat(3,minmax(0,1fr))!important}
 .pd-lead .offer-add>:nth-child(4){grid-column:span 2}
 @media (max-width:640px){.pd-lead .offer-add{grid-template-columns:1fr 1fr!important}.pd-lead .offer-add>:nth-child(4),.pd-lead .offer-add>button{grid-column:1 / -1}}
+/* v112: Project manager fee: "Fee set as" and the fee field side by side, tops and controls lined up */
+.pm-row{align-items:flex-start}
+.pm-row > div.pm-how{flex:0 0 auto}
+.pm-how .seg{height:37px;box-sizing:border-box}

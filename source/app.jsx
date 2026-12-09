@@ -5979,13 +5979,17 @@ function App() {
                   total={fmt(m.pmFee || 0)}
                 >
                   <div className="pm-row">
-                    <div className="seg" role="group" aria-label="How the fee is set">
-                      <button className={pm.type !== "flat" ? "on" : ""} onClick={() => setPm({ type: "pct", val: pm.type === "flat" ? 0 : pm.val })}>
-                        % of rehab
-                      </button>
-                      <button className={pm.type === "flat" ? "on" : ""} onClick={() => setPm({ type: "flat", val: pm.type === "flat" ? pm.val : 0 })}>
-                        Fixed amount
-                      </button>
+                    {/* v112: Fixed amount first; labelled like the fee field beside it, so the two line up */}
+                    <div className="pm-how">
+                      <span style={{ display: "block", fontSize: 12.5, color: T.txtDim, marginBottom: 5, fontWeight: 500, fontFamily: LFONT }}>Fee set as</span>
+                      <div className="seg" role="group" aria-label="How the fee is set">
+                        <button className={pm.type === "flat" ? "on" : ""} onClick={() => setPm({ type: "flat", val: pm.type === "flat" ? pm.val : 0 })}>
+                          Fixed amount
+                        </button>
+                        <button className={pm.type !== "flat" ? "on" : ""} onClick={() => setPm({ type: "pct", val: pm.type === "flat" ? 0 : pm.val })}>
+                          % of rehab
+                        </button>
+                      </div>
                     </div>
                     {pm.type === "flat" ? (
                       <Field label="Fee for this project" value={pm.val || 0} onChange={(v) => setPm({ type: "flat", val: v })} prefix="$" step={500} />
