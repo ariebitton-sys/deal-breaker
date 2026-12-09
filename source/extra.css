@@ -2736,3 +2736,16 @@ p.sched-from{display:block}
 .lw-w .lw-w-who,.lw-w .lw-st,.lw-w .lw-w-acts{grid-column:1/-1}
 .lw-w .lw-w-acts{justify-content:flex-start}
 }
+/* v111: the add rows (offers made, offers received, price changes, lender draws): every field and the button the same
+   height, side by side; a hint under a field hangs below without lifting it */
+.offer-add,.offer-in-add,.price-add{align-items:start!important;margin-bottom:12px}
+.draw-add{align-items:end!important;margin-bottom:12px}
+.offer-add>*,.offer-in-add>*,.price-add>*,.draw-add>*{margin-bottom:0!important;min-width:0}
+.offer-add input,.offer-add select,.offer-in-add input,.offer-in-add select,.price-add input,.price-add select,.draw-add input,.draw-add select{height:38px;box-sizing:border-box}
+.offer-add label>div,.offer-in-add label>div,.price-add label>div,.draw-add label>div{height:38px;box-sizing:border-box}
+.offer-add label>div>input,.offer-in-add label>div>input,.price-add label>div>input,.draw-add label>div>input{height:100%}
+.offer-add>button,.offer-in-add>button,.price-add>button,.draw-add>button{height:38px!important;box-sizing:border-box}
+/* in the Lead card (half the page wide): date, amount, status; then the note and the button */
+.pd-lead .offer-add{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+.pd-lead .offer-add>:nth-child(4){grid-column:span 2}
+@media (max-width:640px){.pd-lead .offer-add{grid-template-columns:1fr 1fr!important}.pd-lead .offer-add>:nth-child(4),.pd-lead .offer-add>button{grid-column:1 / -1}}
