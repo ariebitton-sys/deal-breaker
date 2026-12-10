@@ -355,12 +355,30 @@ const photoTaken = (p) => {
   return photoNameDate(p.name) || photoFolderDate(p.path) || String(p.createdTime || p.modifiedTime || "").slice(0, 16);
 };
 const photoCache = {}; // folder id → { at, list }
+// v113: videos sit with the photos (the project manager's video updates)
+const isVideo = (p) => /^video\//.test((p && p.mimeType) || "");
+const fmtDur = (ms) => {
+  const t = Math.round(num(ms) / 1000);
+  if (!(t > 0)) return "";
+  const h = Math.floor(t / 3600),
+    m = Math.floor((t % 3600) / 60),
+    sec = t % 60;
+  return h ? `${h}:${phPad(m)}:${phPad(sec)}` : `${m}:${phPad(sec)}`;
+};
+const mediaCount = (list) => {
+  const v = list.filter(isVideo).length,
+    ph = list.length - v;
+  return [ph ? `${ph} photo${ph === 1 ? "" : "s"}` : "", v ? `${v} video${v === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ") || "0 photos";
+};
 function DrivePhoto({ p, api, size, className, alt }) {
+  const vid = isVideo(p);
   const [src, setSrc] = useState(() => (p.thumbnailLink ? p.thumbnailLink.replace(/=s\d+$/, `=s${size || 400}`) : ""));
   const [tried, setTried] = useState(false);
   const fallback = async () => {
     if (tried) return;
     setTried(true);
+    // a video's picture comes only from Drive (reading the video itself would download all of it)
+    if (vid) return setSrc("");
     try {
       const url = await api.blobUrl(p.id);
       if (url) setSrc(url);
@@ -369,7 +387,80 @@ function DrivePhoto({ p, api, size, className, alt }) {
   useEffect(() => {
     if (!src) fallback();
   }, []);
-  return src ? <img className={className} src={src} alt={alt || p.name} loading="lazy" onError={fallback} referrerPolicy="no-referrer" /> : <span className={(className || "") + " ph-wait"} />;
+  return src ? (
+    <img className={className} src={src} alt={alt || p.name} loading="lazy" onError={fallback} referrerPolicy="no-referrer" />
+  ) : (
+    <span className={(className || "") + (vid ? " ph-novid" : " ph-wait")} />
+  );
+}
+// a tile's picture, with a play mark and the length for a video
+function MediaThumb({ p, api, size }) {
+  return (
+    <React.Fragment>
+      <DrivePhoto p={p} api={api} size={size} />
+      {isVideo(p) && (
+        <React.Fragment>
+          <span className="ph-play" aria-hidden="true">
+            <Icon name="play" size={size > 300 ? 22 : 16} stroke={2.2} />
+          </span>
+          {fmtDur(p.videoMediaMetadata && p.videoMediaMetadata.durationMillis) && <span className="ph-dur">{fmtDur(p.videoMediaMetadata.durationMillis)}</span>}
+        </React.Fragment>
+      )}
+    </React.Fragment>
+  );
+}
+// v113: a video in the slideshow: streamed through the app's worker (plays at once, seeks), else read whole first
+function DriveVideo({ p, api }) {
+  const [src, setSrc] = useState("");
+  const [st, setSt] = useState("start"); // start | play | loading | error
+  const [pct, setPct] = useState(0);
+  const whole = useRef(false);
+  const alive = useRef(true);
+  const readWhole = async () => {
+    if (whole.current) return setSt("error");
+    whole.current = true;
+    setSrc("");
+    setSt("loading");
+    try {
+      const url = await api.videoUrl(p, (x) => alive.current && setPct(x));
+      if (!alive.current) return;
+      setSrc(url);
+      setSt("play");
+    } catch (e) {
+      if (alive.current) setSt("error");
+    }
+  };
+  useEffect(() => {
+    alive.current = true;
+    (async () => {
+      const s = api.streamUrl ? await api.streamUrl(p).catch(() => "") : "";
+      if (!alive.current) return;
+      if (s) {
+        setSrc(s);
+        setSt("play");
+      } else readWhole();
+    })();
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const drive = `https://drive.google.com/file/d/${p.id}/view`;
+  if (st === "error")
+    return (
+      <div className="phl-vmsg">
+        This video can't play here (its format, or the connection).{" "}
+        <a href={drive} target="_blank" rel="noopener noreferrer">
+          Play it in Drive
+        </a>
+      </div>
+    );
+  if (st !== "play" || !src)
+    return (
+      <div className="phl-vmsg">
+        <Icon name="video" size={22} /> {st === "loading" ? `Loading the video… ${Math.round(pct * 100)}%` : "Opening the video…"}
+      </div>
+    );
+  return <video className="phl-video" src={src} controls autoPlay playsInline preload="metadata" onError={readWhole} aria-label={p.name} />;
 }
 function usePhotos(folderId, api) {
   const [state, setState] = useState(() => (folderId && photoCache[folderId] ? { list: photoCache[folderId].list, busy: false, err: "" } : { list: [], busy: !!folderId, err: "" }));
@@ -398,6 +489,8 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
   const [show, setShow] = useState(null); // index in the sorted list
   const [busy, setBusy] = useState(false);
   const [sec, setSec] = useState("all"); // v101: a subfolder of the photos folder ("Before", "In the process"…)
+  const [kind, setKind] = useState("all"); // v113: all | photos | videos
+  const [prog, setProg] = useState(null); // v113: { i, n, x } while uploading
   const fileRef = useRef(null);
   // photos kept as documents (added before there was a photos folder, or when the link is an album)
   const asDocs = (docs || []).filter((d) => d.type === "drive_file" && /photo/i.test(d.kind || "") && /^image\//.test(d.mimeType || "image/"));
@@ -419,7 +512,11 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
   secs.sort((a, b) => (a.k === "") - (b.k === "") || (a.first || "9").localeCompare(b.first || "9"));
   const hasSecs = secs.some((x) => x.k);
   const on = hasSecs && secs.some((x) => x.k === sec) ? sec : "all";
-  const all = every.filter((p) => on === "all" || (p.sec || "") === on).sort((a, b) => (order === "new" ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at)));
+  const hasVid = every.some(isVideo);
+  const kd = hasVid ? kind : "all";
+  const all = every
+    .filter((p) => (on === "all" || (p.sec || "") === on) && (kd === "all" || (kd === "videos") === isVideo(p)))
+    .sort((a, b) => (order === "new" ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at)));
   const into = on !== "all" && on ? (secs.find((x) => x.k === on) || {}).id : "";
   const days = [];
   all.forEach((p, i) => {
@@ -431,6 +528,8 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
     if (show == null) return;
     const k = (e) => {
       if (e.key === "Escape") setShow(null);
+      // the arrows seek in a video that has the focus
+      if (e.target && e.target.tagName === "VIDEO") return;
       if (e.key === "ArrowRight") setShow((i) => Math.min(all.length - 1, i + 1));
       if (e.key === "ArrowLeft") setShow((i) => Math.max(0, i - 1));
     };
@@ -440,8 +539,10 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
   const upload = async (files) => {
     if (!files.length) return;
     setBusy(true);
-    await onUpload(files, into || undefined);
+    setProg({ i: 0, n: files.length, x: 0 });
+    await onUpload(files, into || undefined, (i, x) => setProg({ i, n: files.length, x }));
     setBusy(false);
+    setProg(null);
     ph.reload();
   };
   const dayLabel = (d) => (d === "Undated" ? d : new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }));
@@ -452,9 +553,22 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
         icon="camera"
         tone="teal"
         title="Photo log"
-        sub="The project's photos, by the day they were taken: the house before, during and after the work."
+        sub="The project's photos and videos, by the day they were taken: the house before, during and after the work."
         right={
           <div className="dsc-acts">
+            {hasVid && (
+              <div className="seg" role="group" aria-label="Show">
+                {[
+                  ["all", "All"],
+                  ["photos", "Photos"],
+                  ["videos", "Videos"],
+                ].map(([k, l]) => (
+                  <button key={k} className={kd === k ? "on" : ""} onClick={() => setKind(k)} aria-pressed={kd === k}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+            )}
             {all.length > 1 && (
               <div className="seg" role="group" aria-label="Order">
                 <button className={order === "new" ? "on" : ""} onClick={() => setOrder("new")} aria-pressed={order === "new"}>
@@ -471,15 +585,22 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
               </button>
             )}
             <button style={btnPrimary()} disabled={!connected || busy} onClick={() => fileRef.current && fileRef.current.click()}>
-              <Icon name="camera" size={14} /> {busy ? "Uploading…" : into ? `Add photos to ${on}` : "Add photos"}
+              <Icon name="camera" size={14} />{" "}
+              {busy
+                ? prog && prog.n > 1
+                  ? `Uploading ${prog.i + 1} of ${prog.n}${prog.x > 0 ? ` · ${Math.round(prog.x * 100)}%` : ""}…`
+                  : `Uploading${prog && prog.x > 0 ? ` · ${Math.round(prog.x * 100)}%` : ""}…`
+                : into
+                  ? `Add photos and videos to ${on}`
+                  : "Add photos and videos"}
             </button>
             <input
               ref={fileRef}
               type="file"
-              accept="image/*"
+              accept={folderId || !photosUrl ? "image/*,video/*" : "image/*"}
               multiple
               style={{ display: "none" }}
-              aria-label="Choose photos"
+              aria-label="Choose photos and videos"
               onChange={(e) => {
                 const list = Array.from(e.target.files || []);
                 e.target.value = "";
@@ -534,16 +655,23 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
           )}
           {ph.err && <div className="tk-err">{ph.err}</div>}
           {ph.busy && !all.length && <section className="dcard pt-empty">Reading the photos folder…</section>}
-          {!ph.busy && !all.length && !ph.err && <section className="dcard pt-empty">No photos yet. Add the before photos to start the log.</section>}
+          {!ph.busy && !all.length && !ph.err && <section className="dcard pt-empty">{kd === "videos" ? "No videos here." : kd === "photos" ? "No photos here." : "No photos yet. Add the before photos to start the log."}</section>}
           {days.map((g) => (
             <section key={g.d} className="dcard phl-day">
               <div className="phl-day-h">
-                {dayLabel(g.d)} <em>{g.items.length === 1 ? "1 photo" : `${g.items.length} photos`}</em>
+                {dayLabel(g.d)} <em>{mediaCount(g.items.map((x) => x.p))}</em>
               </div>
               <div className="phl-grid">
                 {g.items.map(({ p, i }) => (
-                  <button key={p.id} className="phl-ph" onClick={() => setShow(i)} title={(p.path && p.path.length ? p.path.join(" / ") + " / " : "") + p.name} data-photo={p.id}>
-                    <DrivePhoto p={p} api={api} size={400} />
+                  <button
+                    key={p.id}
+                    className={"phl-ph" + (isVideo(p) ? " vid" : "")}
+                    onClick={() => setShow(i)}
+                    title={(p.path && p.path.length ? p.path.join(" / ") + " / " : "") + p.name}
+                    data-photo={p.id}
+                    aria-label={isVideo(p) ? `Play the video ${p.name}` : undefined}
+                  >
+                    <MediaThumb p={p} api={api} size={400} />
                   </button>
                 ))}
               </div>
@@ -569,7 +697,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
             <Icon name="back" size={22} />
           </button>
           <div className="phl-big" onClick={(e) => e.stopPropagation()}>
-            <DrivePhoto key={cur.id} p={cur} api={api} size={1600} className="phl-img" />
+            {isVideo(cur) ? <DriveVideo key={cur.id} p={cur} api={api} /> : <DrivePhoto key={cur.id} p={cur} api={api} size={1600} className="phl-img" />}
           </div>
           <button className="phl-nav next" disabled={show === all.length - 1} onClick={(e) => (e.stopPropagation(), setShow(show + 1))} aria-label="Next photo">
             <Icon name="chevron" size={22} />
@@ -592,13 +720,13 @@ function LatestPhotos({ photosUrl, api, connected, onGo }) {
       ) : (
         <div className="ov-photos">
           {list.slice(0, 6).map((p) => (
-            <button key={p.id} onClick={() => onGo("photos")} title={p.name}>
-              <DrivePhoto p={p} api={api} size={240} />
+            <button key={p.id} className={isVideo(p) ? "vid" : ""} onClick={() => onGo("photos")} title={p.name}>
+              <MediaThumb p={p} api={api} size={240} />
             </button>
           ))}
         </div>
       )}
-      {list.length > 6 && <div className="ov-photos-n">{list.length} photos</div>}
+      {list.length > 6 && <div className="ov-photos-n">{mediaCount(list)}</div>}
     </OvCard>
   );
 }

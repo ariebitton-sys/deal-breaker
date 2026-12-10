@@ -84,6 +84,8 @@ const ICONS = {
   menu: "M4 6h16M4 12h16M4 18h16",
   chat: "M4 5h16v11H9l-5 4zM8 9.5h8M8 12.5h5",
   install: "M12 3v11M7.5 9.5L12 14l4.5-4.5M5 17v3h14v-3",
+  play: "M8 5.5v13l10.5-6.5z",
+  video: "M3 7h12v10H3zM15 10.5l6-3.5v10l-6-3.5",
 };
 function Icon({ name, size = 16, stroke = 1.8, style }) {
   return (

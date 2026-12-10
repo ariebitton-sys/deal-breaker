@@ -1083,9 +1083,10 @@ async function driveCreateFolder(token, parentId, name) {
 // v101: the photos in a project's photos folder and in its subfolders ("Before", "In the process / 20.11.2026", …).
 // Each photo carries the folders it's in below the top one (path) and its top-level subfolder (sec, secId).
 async function driveListImages(token, folderId) {
-  const fields = encodeURIComponent("nextPageToken,files(id,name,mimeType,createdTime,modifiedTime,thumbnailLink,imageMediaMetadata(time),size)");
+  // v113: videos too (the project manager's video updates), with their length
+  const fields = encodeURIComponent("nextPageToken,files(id,name,mimeType,createdTime,modifiedTime,thumbnailLink,imageMediaMetadata(time),videoMediaMetadata(durationMillis),size)");
   const listIn = async (id) => {
-    const q = encodeURIComponent(`'${id}' in parents and trashed=false and (mimeType contains 'image/' or mimeType = 'application/vnd.google-apps.folder')`);
+    const q = encodeURIComponent(`'${id}' in parents and trashed=false and (mimeType contains 'image/' or mimeType contains 'video/' or mimeType = 'application/vnd.google-apps.folder')`);
     let files = [],
       pageToken = "";
     do {
@@ -1167,6 +1168,81 @@ async function driveUploadFile(token, folderId, file) {
     throw e;
   }
   return r.json();
+}
+// v113: a big file (a video) in one resumable session: Drive takes only small files in one request, and this one
+// reports its progress (0–1) as it goes
+async function driveUploadResumable(token, folderId, file, onProgress) {
+  const type = file.type || "application/octet-stream";
+  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": type, "X-Upload-Content-Length": String(file.size) },
+    body: JSON.stringify({ name: file.name, mimeType: type, parents: [folderId] }),
+  });
+  const at = r.ok && r.headers.get("Location");
+  if (!at) {
+    const e = new Error(`File upload: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", at);
+    x.setRequestHeader("Content-Type", type);
+    x.upload.onprogress = (ev) => ev.lengthComputable && onProgress && onProgress(ev.loaded / ev.total);
+    x.onload = () => {
+      if (x.status >= 200 && x.status < 300) {
+        try {
+          res(JSON.parse(x.responseText || "{}"));
+        } catch (e) {
+          res({});
+        }
+      } else {
+        const e = new Error(`File upload: ${x.status}`);
+        e.status = x.status;
+        rej(e);
+      }
+    };
+    x.onerror = () => rej(new Error("File upload: the connection dropped"));
+    x.send(file);
+  });
+}
+// v113: a video read whole with the sign-in (when the app's worker can't stream it), with its progress (0–1)
+async function driveVideoBlob(token, fileId, onProgress) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) {
+    const e = new Error(`Drive read: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  const total = +r.headers.get("Content-Length") || 0;
+  if (!r.body || !r.body.getReader || !total) return r.blob();
+  const rd = r.body.getReader();
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    if (onProgress) onProgress(Math.min(1, got / total));
+  }
+  return new Blob(parts, { type: r.headers.get("Content-Type") || "video/mp4" });
+}
+// v113: is the app's worker here, and able to stream a video? It also takes the current sign-in with the question
+function dvReady(token) {
+  return new Promise((res) => {
+    const c = typeof navigator !== "undefined" && navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (!c || typeof MessageChannel === "undefined") return res(false);
+    const ch = new MessageChannel();
+    const t = setTimeout(() => res(false), 800);
+    ch.port1.onmessage = (e) => (clearTimeout(t), res(!!(e.data && e.data.dv)));
+    try {
+      c.postMessage({ type: "dv-ping", token: token || "" }, [ch.port2]);
+    } catch (e) {
+      clearTimeout(t);
+      res(false);
+    }
+  });
 }
 function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSignOut, onStayNow, team, onSave, onClose }) {
   const [cid, setCid] = useState(settings.clientId || "");
@@ -4875,7 +4951,8 @@ function App() {
     }
     return n;
   };
-  const qaUploadPhotos = async (files, into) => {
+  // v113: videos too (resumable, with progress: onProgress(index, share of it sent)); photos are shrunk, videos go as they are
+  const qaUploadPhotos = async (files, into, onProgress) => {
     if (!accessToken || !settings.folderId) {
       setDriveMsg("⚠ Connect Google Drive first");
       clearMsgLater(3000);
@@ -4892,18 +4969,27 @@ function App() {
         folder = r.id;
         setPhotosUrl(`https://drive.google.com/drive/folders/${r.id}`);
       }
+      let nv = 0;
       for (let i = 0; i < files.length; i++) {
-        const f = await shrinkImage(files[i]);
-        const named = cameraNamed(f) ? renamed(f, `${qaStreet} - ${stamp}${files.length > 1 ? `-${i + 1}` : ""}`) : f;
+        const vid = /^video\//.test(files[i].type || "");
+        if (vid && asDocs) continue; // an album link: videos can't be kept as documents
+        const f = vid ? files[i] : await shrinkImage(files[i]);
+        const camVid = vid && /^(img|vid|video|pxl|mov|\d{6,}|\d{8}_)/i.test(f.name || "video");
+        const named = cameraNamed(f) || camVid ? renamed(f, `${qaStreet} - ${stamp}${files.length > 1 ? `-${i + 1}` : ""}`) : f;
+        if (onProgress) onProgress(i, 0);
         if (asDocs) {
           if (await uploadDealDoc(named, "Site photo")) n++;
         } else {
-          await withAuthRetry((tok) => driveUploadFile(tok, folder, named));
+          await withAuthRetry((tok) => (vid && named.size > 4000000 ? driveUploadResumable(tok, folder, named, (x) => onProgress && onProgress(i, x)) : driveUploadFile(tok, folder, named)));
           n++;
+          if (vid) nv++;
         }
       }
-      if (n) addLogEntry(`${n} site photo${n === 1 ? "" : "s"} added`);
-      setDriveMsg(`✓ ${n} photo${n === 1 ? "" : "s"} uploaded`);
+      const np = n - nv;
+      const what = [np ? `${np} photo${np === 1 ? "" : "s"}` : "", nv ? `${nv} video${nv === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ") || "0 photos";
+      if (np) addLogEntry(`${np} site photo${np === 1 ? "" : "s"} added`);
+      if (nv) addLogEntry(`${nv} site video${nv === 1 ? "" : "s"} added`);
+      setDriveMsg(`✓ ${what} uploaded`);
       clearMsgLater(2500);
     } catch (e) {
       setDriveMsg("❌ " + e.message);
@@ -4919,9 +5005,43 @@ function App() {
         const b = await withAuthRetry((tok) => driveBlob(tok, id));
         return (blobUrls[id] = URL.createObjectURL(b));
       },
+      // v113: a video: streamed through the app's worker when it's there, else read whole (with its progress)
+      streamUrl: async (p) => ((await dvReady(accessTokenRef.current)) ? `./__dv/${encodeURIComponent(p.id)}?s=${num(p.size) || 0}&m=${encodeURIComponent(p.mimeType || "video/mp4")}` : ""),
+      videoUrl: async (p, onProgress) => {
+        if (blobUrls[p.id]) return blobUrls[p.id];
+        const b = await withAuthRetry((tok) => driveVideoBlob(tok, p.id, onProgress));
+        return (blobUrls[p.id] = URL.createObjectURL(b));
+      },
     }),
     [accessToken],
   );
+  // v113: the app's worker asks for the sign-in when it has none (it restarted) or Drive said it expired (fresh)
+  const authRetryRef = useRef(null);
+  authRetryRef.current = withAuthRetry;
+  useEffect(() => {
+    const sw = typeof navigator !== "undefined" && navigator.serviceWorker;
+    if (!sw || !sw.addEventListener) return;
+    const onMsg = (e) => {
+      const d = e.data || {};
+      const port = e.ports && e.ports[0];
+      if (d.type !== "dv-token" || !port) return;
+      const check = (tok) =>
+        fetch("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)", { headers: { Authorization: `Bearer ${tok}` } }).then((r) => {
+          if (r.status === 401) {
+            const er = new Error("expired");
+            er.status = 401;
+            throw er;
+          }
+          return tok;
+        });
+      (d.fresh ? authRetryRef.current(check) : Promise.resolve(accessTokenRef.current)).then(
+        (tok) => port.postMessage({ token: tok || "" }),
+        () => port.postMessage({ token: "" }),
+      );
+    };
+    sw.addEventListener("message", onMsg);
+    return () => sw.removeEventListener("message", onMsg);
+  }, []);
   // v96: the Forecast tab's numbers (its main scenario) and the plan, for the Overview and the Profit statement
   const forecastNow = () => {
     const today = todayISO();

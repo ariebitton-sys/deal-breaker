@@ -234,7 +234,7 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   const chips = () => [...doc.querySelectorAll(".phl-secs .lg-chip")].map((x) => x.textContent.trim());
   assert(chips().join("|") === "All 6|In the process 2|Other 4", "the subfolders as filters, in the order of their photos; the folder's own photos as Other");
   await click(doc.querySelector('.phl-secs [data-sec="In the process"]'));
-  assert(doc.querySelectorAll(".phl-ph").length === 2 && /Add photos to In the process/.test(doc.querySelector(".phl").textContent), "In the process: its two photos; Add photos goes into it");
+  assert(doc.querySelectorAll(".phl-ph").length === 2 && /Add photos and videos to In the process/.test(doc.querySelector(".phl").textContent), "In the process: its two photos; Add photos goes into it");
   await click(doc.querySelector('[data-photo="ph5"]'));
   assert(/In the process \/ 20\.11\.2026/.test(doc.querySelector(".phl-show").textContent), "the slideshow names the folder");
   doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
