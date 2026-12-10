@@ -2765,3 +2765,14 @@ p.sched-from{display:block}
 .phl-vmsg{display:flex;align-items:center;gap:10px;color:#E5E7EB;font-size:14px;padding:40px 24px;background:rgba(255,255,255,.06);border-radius:10px;min-width:280px;justify-content:center;flex-wrap:wrap;text-align:center}
 .phl-vmsg a{color:#93C5FD}
 @media (max-width:640px){.ph-play{width:34px;height:34px}.ph-dur{font-size:10.5px;right:4px;bottom:4px}}
+/* v114: a new version is out: refresh */
+.upd-bar{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);z-index:9000;display:flex;align-items:center;gap:10px;background:#0B1F3A;color:#fff;border-radius:999px;padding:7px 8px 7px 16px;font-size:13.5px;box-shadow:0 8px 24px rgba(15,23,42,.25);max-width:calc(100vw - 20px);white-space:nowrap}
+.upd-bar>svg{color:#5EEAD4;flex-shrink:0}
+.upd-bar span{overflow:hidden;text-overflow:ellipsis}
+.upd-bar em{font-style:normal;color:#94A3B8}
+.upd-bar button{border:none;background:#14B8A6;color:#062A2A;font-weight:700;font-size:13px;border-radius:999px;padding:6px 14px;cursor:pointer;font-family:inherit;flex-shrink:0}
+.upd-bar button:disabled{opacity:.7;cursor:default}
+.upd-bar .upd-x{background:transparent;color:#94A3B8;padding:4px 6px}
+.upd-short{display:none}
+@media (max-width:640px){.upd-bar{font-size:13px;gap:8px;padding-left:12px}.upd-long{display:none}.upd-short{display:inline}}
+@media print{.upd-bar{display:none}}

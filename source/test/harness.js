@@ -139,7 +139,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -210,6 +210,12 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
           if (rows instanceof Error || rows === undefined) throw rows || new Error("offline");
           if (geoHit === "nrel") return { ok: true, status: 200, json: async () => ({ outputs: { utility_name: rows } }) };
           return { ok: true, status: 200, json: async () => (geoHit === "other" ? [] : { features: rows.map((a) => ({ attributes: a })) }) };
+        }
+        // v114: the deployed version (the app checks for a newer one); none unless a test gives it
+        if (/(^|\/)version\.json(\?|$)/.test(su)) {
+          const v = typeof version === "function" ? version() : version;
+          if (!v) return { ok: false, status: 404, json: async () => ({}) };
+          return { ok: true, status: 200, json: async () => ({ version: v }) };
         }
         // v94: Kappa's stay-signed-in service on n8n (not set up unless a test gives it)
         if (String(url).startsWith("https://ariebitton.app.n8n.cloud/webhook/kappa-google-token")) {

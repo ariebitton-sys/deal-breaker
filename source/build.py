@@ -53,6 +53,9 @@ for _f in os.listdir(_pwa):
     else:
         shutil.copyfile(_src, _dst)
 
+# v114: the deployed version, read by an open app to offer a refresh when a newer one is out
+open(os.path.join(HERE, '..', 'version.json'), 'w', encoding='utf-8').write('{"version": "%s"}\n' % version)
+
 r = subprocess.run(['node', '--check', js_path], capture_output=True, text=True)
 print('node --check:', 'OK' if r.returncode == 0 else r.stderr[:500])
 print(f'{version}: index.html {len(html):,} bytes')

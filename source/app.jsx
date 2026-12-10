@@ -3560,6 +3560,56 @@ function App() {
     }
   };
   // before switching to another deal: save what's pending; false when it can't be saved
+  // v114: a new version deployed while the app stays open (a phone keeps it open for days): offer to refresh. The site
+  // has version.json next to the app; it's read when the app comes back to the screen (at most every 5 minutes) and
+  // every 15 minutes while it's in front.
+  const [newVer, setNewVer] = useState("");
+  useEffect(() => {
+    if (typeof APP_VERSION === "undefined" || !/^https?:$/.test(window.location.protocol)) return;
+    const vn = (v) => parseInt(String(v || "").replace(/\D/g, ""), 10) || 0;
+    let last = 0;
+    const check = async () => {
+      if (document.visibilityState === "hidden" || Date.now() - last < 5 * 60000) return;
+      last = Date.now();
+      try {
+        const r = await fetch(`./version.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const v = String((await r.json()).version || "");
+        if (vn(v) <= vn(APP_VERSION)) return;
+        // refreshed for it a moment ago and still served the old one (the site's cache): don't ask again for a while
+        let tried = null;
+        try {
+          tried = JSON.parse(sessionStorage.getItem("kappa_reload_for") || "null");
+        } catch (e) {}
+        if (tried && tried.v === v && Date.now() - tried.at < 10 * 60000) return;
+        setNewVer(v);
+      } catch (e) {}
+    };
+    check();
+    const id = setInterval(check, 15 * 60000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+  const [reloading, setReloading] = useState(false);
+  const refreshApp = async () => {
+    setReloading(true);
+    // unsaved changes go to Drive first
+    if (dirtyRef.current && !(await flushSave())) {
+      setReloading(false);
+      setDriveMsg("⚠ Couldn't save your changes first: save the deal, then refresh");
+      clearMsgLater(5000);
+      return;
+    }
+    try {
+      sessionStorage.setItem("kappa_reload_for", JSON.stringify({ v: newVer, at: Date.now() }));
+    } catch (e) {}
+    window.location.reload();
+  };
   const flushSave = async () => {
     if (!dirtyRef.current) return true;
     if (!accessTokenRef.current || !settings.folderId || !addressReady || conflictRef.current || autoHeld) return false;
@@ -5511,6 +5561,21 @@ function App() {
             setShowSettings(true);
           }}
         />
+      )}
+      {newVer && (
+        <div className="upd-bar no-print" role="status">
+          <Icon name="refresh" size={15} />
+          <span className="upd-long">
+            A new version of Deal Breaker is ready <em>({newVer})</em>
+          </span>
+          <span className="upd-short">New version ready</span>
+          <button onClick={refreshApp} disabled={reloading}>
+            {reloading ? "Refreshing…" : "Refresh"}
+          </button>
+          <button className="upd-x" onClick={() => setNewVer("")} aria-label="Later" title="Later">
+            <Icon name="x" size={14} />
+          </button>
+        </div>
       )}
       {driveMsg && (
         <div className="toast no-print" role="status">
