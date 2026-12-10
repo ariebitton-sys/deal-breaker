@@ -14,6 +14,7 @@
 //   waivers  [{ id, key, kind, party, payment, about, amount, through, status, via, token, sentAt, signedAt, signer, kappa, file, hash }]
 //            kind cp / up: conditional / unconditional on a progress payment; cf / uf: on the final payment.
 //            status sent → complete once signed ("signed" in deals from v72: the same); void when replaced or cancelled
+// v115: paid straight to a supplier for the contractor: a ledger expense with onBehalf = { pay, party } (see lwDirects)
 // The team's defaults and the signing service (settings.lienCfg, kept in the team settings file):
 //   { url, key, owner, threshold, signer {name,email} }
 const LW_STAGES = ["contract", "rehab", "market", "sold"];
@@ -195,6 +196,95 @@ function sha256(str) {
   return H.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
+// ---------- v115: paid straight to a supplier for the contractor ----------
+// Kappa sometimes pays a supplier (or a sub) directly for something the contractor ordered (the contractor's order,
+// Kappa's check). It's an expense in the ledger with onBehalf = { pay: <the contractor payment it's credited to>,
+// party: <the supplier, in "Who can file a lien"> }. The contractor gets that much less in that payment (what goes
+// past the payment's amount comes off the next one); its waivers on the payment say so; and the supplier gives an
+// unconditional waiver for what it was paid, needed before that payment.
+function lwDirects(actuals) {
+  return (actuals || [])
+    .filter((a) => a && a.onBehalf && a.onBehalf.pay && num(a.amount) > 0)
+    .map((a) => {
+      const who = (a.payee && (a.payee.company || a.payee.name)) || a.vendor || "";
+      // what it paid for: as typed with it ("Windows, order 16004"), else the ledger line without the supplier's name
+      let what = a.onBehalf.for != null ? String(a.onBehalf.for) : String(a.label || "").replace(/\s*\(paid directly for [^)]*\)\s*$/, "");
+      if (a.onBehalf.for == null && who && what.toLowerCase().startsWith(who.toLowerCase() + ":")) what = what.slice(who.length + 1);
+      return { id: String(a.id), pay: a.onBehalf.pay, party: a.onBehalf.party || "", amount: Math.round(num(a.amount) * 100) / 100, date: a.date || "", label: what.trim(), paid: !a.unpaid, who };
+    });
+}
+// the payments, each with what's credited to it: dl (which direct payments, and how much of each), direct (their
+// sum) and net (what the contractor itself gets)
+function lwWithDirects(L, actuals) {
+  const directs = lwDirects(actuals);
+  if (!directs.length) return { ...L, directs };
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const credit = {};
+  const chains = {};
+  (L.payments || []).forEach((p) => (chains[lwChainOf(L, p)] = chains[lwChainOf(L, p)] || []).push(p));
+  Object.values(chains).forEach((pays) => {
+    let carry = [];
+    pays.forEach((p, i) => {
+      const mine = [...carry, ...directs.filter((d) => d.pay === p.id).map((d) => ({ d, left: d.amount }))];
+      let room = Math.max(0, num(p.amount));
+      const dl = [];
+      carry = [];
+      mine.forEach((x) => {
+        const take = r2(Math.min(room, x.left));
+        if (take > 0) {
+          dl.push({ ...x.d, part: take });
+          room = r2(room - take);
+        }
+        if (r2(x.left - take) > 0) carry.push({ d: x.d, left: r2(x.left - take) });
+      });
+      // more than the last payment: it all stays on that one (nothing left to the contractor)
+      if (i === pays.length - 1) carry.forEach((x) => dl.push({ ...x.d, part: x.left, over: true }));
+      if (dl.length) credit[p.id] = dl;
+    });
+  });
+  return {
+    ...L,
+    directs,
+    payments: (L.payments || []).map((p) => {
+      const dl = credit[p.id];
+      if (!dl) return p;
+      const direct = r2(dl.reduce((t, x) => t + x.part, 0));
+      return { ...p, dl, direct, net: Math.max(0, r2(num(p.amount) - direct)) };
+    }),
+  };
+}
+// what the contractor itself gets for a payment
+const lwNet = (p) => (p && p.net != null ? p.net : num(p && p.amount));
+// the supplier a direct payment went to, as a party in "Who can file a lien": found by email or name, else added
+function lwPartyForPayee(L, who) {
+  if (!who || !(who.company || who.name || who.email)) return { id: "", add: null };
+  const same = (a, b) => !!a && !!b && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  const hit = (L.parties || []).find((x) => (who.email && lwSameEmail(x.email, who.email)) || (who.company && same(x.company, who.company)) || (!who.company && who.name && same(x.name, who.name) && !x.company));
+  if (hit) return { id: hit.id, add: null };
+  const add = { id: uid(), role: "supplier", company: who.company || "", name: who.name || "", email: who.email || "", phone: who.phone || "", trade: "" };
+  return { id: add.id, add };
+}
+
+// the contractor payments an expense paid directly to a supplier can be credited to: those not paid yet (and the one
+// it's on), "Your Choice Remodels LLC · payment 2 (12/14): $11,000"
+function lwCreditChoices(mg, cur) {
+  if (!(mg && mg.liens)) return [];
+  const L = lwResolve(lwOf(mg), mg, todayISO());
+  const chains = {};
+  (L.payments || []).forEach((p) => (chains[lwChainOf(L, p)] = chains[lwChainOf(L, p)] || []).push(p));
+  const many = Object.keys(chains).length > 1;
+  const out = [];
+  Object.values(chains).forEach((pays) => {
+    const k = pays[0].pk ? pkById(mg, pays[0].pk) : null;
+    const gc = lwPayee(L, pays[0]);
+    pays.forEach((p, i) => {
+      if (p.paidOn && p.id !== cur) return;
+      out.push({ id: p.id, label: `${gc ? lwName(gc) + " · " : ""}${many && k ? k.name + " · " : ""}payment ${i + 1}${p.planned ? ` (${fmtDateShort(p.planned)})` : ""}: ${fmt(num(p.amount))}` });
+    });
+  });
+  return out;
+}
+
 // ---------- what each payment needs ----------
 function lwTotals(L, pays) {
   const t = {};
@@ -229,20 +319,30 @@ function lwRequired(L) {
     const fin = pk ? `final:${pk}` : "final";
     const totals = lwTotals(L, pays);
     const others = (L.parties || []).filter((x) => (!gc || x.id !== gc.id) && x.role !== "contractor" && (totals[x.id] || 0) >= th && (totals[x.id] || 0) > 0);
-    const gcTotal = pays.reduce((t, p) => t + num(p.amount), 0);
+    // v115: the contractor's waivers are for what it gets itself; what was paid directly for it is listed in them
+    const gcTotal = pays.reduce((t, p) => t + lwNet(p), 0);
+    const dTotal = pays.reduce((t, p) => t + (p.direct || 0), 0);
+    const dl = (p) => (p.dl ? { gross: num(p.amount), dl: p.dl } : {});
+    // all of a progress payment paid directly to suppliers: nothing for the contractor to waive on it
+    const none = (p) => !!p.dl && !p.final && !(lwNet(p) > 0);
     pays.forEach((p, i) => {
       const prev = pays[i - 1];
-      if (gc) add({ kind: p.final ? "cf" : "cp", party: gc.id, amount: num(p.amount), through: thru(p), payment: p.id, about: p.id, when: "before", pk });
+      if (gc && !none(p)) add({ kind: p.final ? "cf" : "cp", party: gc.id, amount: lwNet(p), through: thru(p), payment: p.id, about: p.id, when: "before", pk, ...dl(p) });
+      // v115: a supplier paid directly for the contractor (at or above the threshold): its unconditional waiver for
+      // what it got, before the payment it's credited to
+      (L.directs || [])
+        .filter((d) => d.pay === p.id && d.party && d.paid && d.amount >= th && (!gc || d.party !== gc.id))
+        .forEach((d) => add({ kind: "up", party: d.party, amount: d.amount, through: d.date || thru(p), payment: p.id, about: "d:" + d.id, when: "before", pk, sup: d }));
       if (prev) {
-        if (gc) add({ kind: "up", party: gc.id, amount: num(prev.amount), through: thru(prev), payment: p.id, about: prev.id, when: "before", pk });
+        if (gc && !none(prev)) add({ kind: "up", party: gc.id, amount: lwNet(prev), through: thru(prev), payment: p.id, about: prev.id, when: "before", pk, ...dl(prev) });
         (prev.subs || [])
           .filter((s) => s.party && s.party !== (gc && gc.id) && num(s.amount) >= th && num(s.amount) > 0)
           .forEach((s) => add({ kind: "up", party: s.party, amount: num(s.amount), through: thru(prev), payment: p.id, about: prev.id, when: "before", pk }));
       }
-      if (gc && p.paidOn && !p.final) add({ kind: "up", party: gc.id, amount: num(p.amount), through: thru(p), payment: p.id, about: p.id, when: "paid", pk });
+      if (gc && p.paidOn && !p.final && !none(p)) add({ kind: "up", party: gc.id, amount: lwNet(p), through: thru(p), payment: p.id, about: p.id, when: "paid", pk, ...dl(p) });
       if (p.final) {
         others.forEach((x) => add({ kind: "cf", party: x.id, amount: totals[x.id], through: thru(p), payment: p.id, about: p.id, when: "before", pk }));
-        if (gc) add({ kind: "uf", party: gc.id, amount: gcTotal, through: thru(p), payment: p.id, about: fin, when: "after", pk });
+        if (gc) add({ kind: "uf", party: gc.id, amount: Math.round(gcTotal * 100) / 100, through: thru(p), payment: p.id, about: fin, when: "after", pk, ...(dTotal ? { dTotal: Math.round(dTotal * 100) / 100 } : {}) });
         others.forEach((x) => add({ kind: "uf", party: x.id, amount: totals[x.id], through: thru(p), payment: p.id, about: fin, when: "after", pk }));
       }
     });
@@ -280,6 +380,8 @@ const lwPayNeeds = (V, p) => {
 };
 
 // ---------- the document ----------
+// v115: "$2,919.17 to Replace Smart Pro (Windows: order 16004)"
+const dTxt = (dl) => dl.map((d) => `${fmt2(d.part)} to ${d.who || "a supplier"}${d.label ? ` (${d.label})` : ""}`).join(", ");
 // Kappa's own wording (Indiana and Ohio have no statutory form): have an attorney or the title company review it.
 function lwDoc(L, r, ctx) {
   const K = LW_KINDS[r.kind];
@@ -289,7 +391,8 @@ function lwDoc(L, r, ctx) {
   const gc = lwPayee(L, (L.payments || []).find((p) => p.id === r.payment)) || parties.find((p) => p.role === "contractor");
   const owner = String(L.owner || "").trim() || "the Owner";
   const claimant = lwName(party);
-  const payer = party.id === (gc && gc.id) || party.role === "contractor" || !gc ? owner : lwName(gc);
+  // v115: a supplier paid directly for the contractor was paid by the owner
+  const payer = r.sup || party.id === (gc && gc.id) || party.role === "contractor" || !gc ? owner : lwName(gc);
   // v92: a waiver on a package's payments names that package's contract; its final waivers cover that contract only
   const pkName = String((ctx && ctx.pkName) || "").trim();
   const amount = fmt(num(r.amount));
@@ -304,12 +407,21 @@ function lwDoc(L, r, ctx) {
     ...(pkName ? [["Contract", pkName]] : []),
     ["Paid by", payer],
     [r.kind === "uf" ? "Total paid" : r.kind === "cf" ? "Final payment" : "Payment", amount],
+    // v115: what the owner paid directly for the Claimant, toward this payment (or the contract)
+    ...(r.dl ? [["Also paid for the Claimant", dTxt(r.dl)]] : r.dTotal ? [["Also paid for the Claimant", fmt2(r.dTotal) + " directly to suppliers"]] : []),
+    ...(r.sup ? [["Paid for", `${gc ? lwName(gc) + ", " : ""}${r.sup.label || "materials and services"}`]] : []),
     K.final ? ["Disputed claims", "None"] : ["Covers work through", r.through ? fmtDate(r.through) : "The date this waiver is signed"],
   ];
   const notice = K.cond
     ? "NOTICE: This document waives the Claimant's lien rights only once the payment described in it has been received. If the payment is not received, it has no effect."
     : "NOTICE: This document waives and releases lien rights unconditionally and states that the Claimant has been paid. It binds the Claimant once signed, even if the Claimant has not in fact been paid. A Claimant that has not been paid should not sign it.";
   const lien = "any mechanic's lien and any other lien, claim or right to a lien the Claimant has on the Property";
+  // v115: the direct payments, acknowledged as paid to the Claimant toward this payment
+  const ack = r.dl
+    ? `The Claimant agrees that ${owner}'s payment${r.dl.length === 1 ? "" : "s"} of ${dTxt(r.dl)}, made directly on the Claimant's account, count${r.dl.length === 1 ? "s" : ""} as paid to the Claimant toward this progress payment of ${fmt2(r.gross)} in total.`
+    : r.dTotal
+      ? `The Claimant agrees that ${owner}'s payments of ${fmt2(r.dTotal)} in total, made directly to suppliers on the Claimant's account, count as paid to the Claimant under this contract.`
+      : "";
   const paras = {
     cp: [
       `Upon receipt by the Claimant of a payment from ${payer} in the sum of ${amount}, and once that payment has cleared the bank it is drawn on or the funds transfer has been received, this document becomes effective to waive and release ${lien} for labor, services, equipment and materials furnished through ${t}.`,
@@ -331,6 +443,10 @@ function lwDoc(L, r, ctx) {
       `The Claimant warrants that every laborer, subcontractor and supplier it engaged for work on the Property${pkName ? ` under the ${pkName} contract` : ""} has been paid in full.`,
     ],
   }[r.kind];
+  if (ack) paras.splice(1, 0, ack);
+  // v115: a supplier paid directly by the owner for the contractor's order
+  if (r.sup)
+    paras[0] = `The Claimant has received a payment from ${owner} in the sum of ${amount}, made on the account of ${gc ? lwName(gc) : "the contractor"} for ${r.sup.label || "materials and services furnished for the Property"}, and hereby waives and releases ${lien} for labor, services, equipment and materials furnished through ${t}.`;
   const body = { title: K.title, notice, fields, paras };
   return { ...body, hash: sha256(JSON.stringify(body)) };
 }
@@ -478,9 +594,9 @@ async function lwApi(cfg, action, body) {
 
 // ---------- tasks for the Tasks board ----------
 // v92: per chain (a contractor's payments for one package): its next payment, its last paid one, its final one
-function lwTasks(mg, st, t) {
+function lwTasks(mg, st, t, actuals) {
   if (!(mg && mg.liens)) return [];
-  const L = lwResolve(lwOf(mg), mg, t);
+  const L = lwWithDirects(lwResolve(lwOf(mg), mg, t), actuals);
   if (!LW_STAGES.includes(st) || !(L.payments || []).length) return [];
   const V = lwView(L);
   const out = [];
@@ -522,7 +638,8 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const C = cfg || {};
   const esign = !!(C.url && C.key);
   const started = !!mgmt.liens;
-  const L = lwResolve(lwOf(mgmt), mgmt, t0);
+  // v115: with what was paid directly to suppliers for the contractor, from the ledger
+  const L = lwWithDirects(lwResolve(lwOf(mgmt), mgmt, t0), actuals);
   const msList = lwMsChoices(mgmt, t0);
   const st = lwState(address);
   const V = lwView(L);
@@ -548,6 +665,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const signer = L.signer || C.signer || null;
   const [preview, setPreview] = useState(null);
   const [paying, setPaying] = useState(null);
+  const [direct, setDirect] = useState(null); // v115: { pay, party, name, email, amount, date, label } while adding one
   const [cfgOpen, setCfgOpen] = useState(false);
   const [signerOpen, setSignerOpen] = useState(false);
   const [busy, setBusy] = useState("");
@@ -814,15 +932,52 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     const n = payNo(p.id);
     const note = String(p.note || "").trim();
     setL((cur) => ({ payments: cur.payments.map((x) => (x.id === p.id ? { ...x, paidOn: date, ...(why ? { override: why } : {}) } : x)) }));
-    if (toLedger) setActuals((prev) => [...prev, { id: Date.now(), cat: "Rehab / Construction", label: ledgerLabel(p), amount: num(p.amount), date, files: [], lwPay: p.id }]);
-    addLog(`Contractor payment ${n} paid ${fmtDate(date)}: ${fmt(num(p.amount))}${note ? ` (${note})` : ""}${why ? `, without ${why}` : ""}`);
+    // v115: the contractor gets what's left after what was paid directly to suppliers for it
+    const net = lwNet(p);
+    if (toLedger) setActuals((prev) => [...prev, { id: Date.now(), cat: "Rehab / Construction", label: ledgerLabel(p), amount: net, date, files: [], lwPay: p.id }]);
+    addLog(`Contractor payment ${n} paid ${fmtDate(date)}: ${fmt2(net)}${p.direct ? ` (${fmt2(num(p.amount))} less ${fmt2(p.direct)} paid directly to suppliers)` : ""}${note ? ` (${note})` : ""}${why ? `, without ${why}` : ""}`);
     const who = lwPayee(L, p);
     const nx = sendNext ? nextCond(p) : null;
     const sent = [];
-    if (sendUp && upOpen(p) && (await sendOne({ key: upKey(p), kind: "up", party: who.id, amount: num(p.amount), through: p.through || date, payment: p.id, about: p.id, when: "paid", w: null, changed: false, ...(p.pk ? { pk: p.pk } : {}) })))
+    if (
+      sendUp &&
+      upOpen(p) &&
+      (await sendOne({ key: upKey(p), kind: "up", party: who.id, amount: net, through: p.through || date, payment: p.id, about: p.id, when: "paid", w: null, changed: false, ...(p.pk ? { pk: p.pk } : {}), ...(p.dl ? { gross: num(p.amount), dl: p.dl } : {}) }))
+    )
       sent.push(`the unconditional waiver on payment ${n}`);
     if (nx && (await sendOne(nx.r))) sent.push(`the conditional waiver on payment ${nx.n}`);
     if (sent.length) say(`Sent to ${lwName(nx ? nx.who : who)} for signature: ${sent.join(" and ")}`);
+  };
+  // v115: paid straight to a supplier for the contractor: an expense in the ledger, credited to payment p
+  const addDirect = (p) => {
+    const f = direct;
+    if (!f) return;
+    let party = f.party ? partyOf(f.party) : null;
+    if (!party) {
+      const hit = lwPartyForPayee(L, { company: f.name.trim(), email: f.email.trim() });
+      party = hit.add || partyOf(hit.id);
+      if (hit.add) setL((cur) => ({ parties: [...cur.parties, hit.add] }));
+      else if (f.email.trim() && !party.email) setParty(party.id, { email: f.email.trim() });
+    }
+    const amount = Math.round(num(f.amount) * 100) / 100;
+    const gcName = lwName(lwPayee(L, p));
+    const label = f.label.trim();
+    setActuals((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        cat: "Rehab / Construction",
+        label: `${lwName(party)}${label ? `: ${label}` : ""} (paid directly for ${gcName})`,
+        amount,
+        date: f.date || t0,
+        files: [],
+        payee: { company: party.company || "", name: party.name || "", email: party.email || f.email.trim() || "", phone: party.phone || "" },
+        onBehalf: { pay: p.id, party: party.id, for: label },
+      },
+    ]);
+    addLog(`Paid ${fmt2(amount)} directly to ${lwName(party)}${label ? ` (${label})` : ""} for ${gcName}, credited to payment ${payNo(p.id)}`);
+    say(`Added to Expenses. ${gcName} gets ${fmt2(Math.max(0, lwNet(p) - amount))} in payment ${payNo(p.id)}`);
+    setDirect(null);
   };
   // not paid after all: an unconditional waiver still waiting for a signature is withdrawn
   const markUnpaid = (p) => {
@@ -881,7 +1036,15 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const wRow = (r) => {
     const p = partyOf(r.party);
     const w = r.w;
-    const what = r.kind === "uf" ? "the whole project" : r.kind === "cf" ? "final payment" : r.about === r.payment ? "this payment" : `payment ${payNo(r.about)}`;
+    const what = r.sup
+      ? `paid directly ${r.sup.date ? fmtDateShort(r.sup.date) : ""}${r.sup.label ? ` · ${r.sup.label}` : ""}`
+      : r.kind === "uf"
+        ? "the whole project"
+        : r.kind === "cf"
+          ? "final payment"
+          : r.about === r.payment
+            ? "this payment"
+            : `payment ${payNo(r.about)}`;
     const canSend = esign && num(r.amount) > 0 && (r.st === "none" || r.st === "sent" || r.changed);
     return (
       <div key={r.key} className={"lw-w" + (r.ok ? " ok" : "") + (busy === r.key ? " busy" : "")} data-key={r.key}>
@@ -898,7 +1061,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
           </b>
           <em>
             {what}
-            {!LW_KINDS[r.kind].final && r.through ? ` · through ${fmtDateShort(r.through)}` : ""}
+            {!LW_KINDS[r.kind].final && r.through && !r.sup ? ` · through ${fmtDateShort(r.through)}` : ""}
             {!p.email && esign && !r.ok ? " · no email" : ""}
             {!(num(r.amount) > 0) && !r.ok ? " · no amount yet" : ""}
           </em>
@@ -987,7 +1150,9 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     const isNext = isDue(p);
     // an unconditional waiver is signed once the money arrives: before that, only one already sent shows
     const uShown = p.paidOn ? u : u.filter((r) => r.st !== "none" || r.changed);
-    const prevNeeds = before.filter((r) => r.about !== p.id);
+    const prevNeeds = before.filter((r) => r.about !== p.id && !r.sup);
+    // v115: the waivers of suppliers paid directly for the contractor, credited to this payment
+    const sups = V.filter((r) => r.sup && r.payment === p.id);
     const open = openPays.has(p.id);
     const late = !p.paidOn && !!p.planned && p.planned < t0;
     const finOpen = p.final && p.paidOn ? u.filter((r) => !r.ok && esign && partyOf(r.party).email && num(r.amount) > 0 && (r.st === "none" || r.changed)) : [];
@@ -999,7 +1164,8 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     ) : (
       chipsOf(c)
     );
-    const uCell = uShown.length ? chipsOf(uShown) : <span className="lw-cell-m">{p.paidOn ? "—" : p.final ? "After the final payment" : "After paying"}</span>;
+    const uAll = [...uShown, ...sups];
+    const uCell = uAll.length ? chipsOf(uAll) : <span className="lw-cell-m">{p.paidOn ? "—" : p.final ? "After the final payment" : "After paying"}</span>;
     const status = p.paidOn ? (
       <span className="lw-pill ok">
         Paid
@@ -1025,7 +1191,10 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
             {p.final && <span className="lw-fin">Final</span>}
             {p.note || (p.final ? "" : "—")}
           </span>
-          <span className="lw-ps-a">{num(p.amount) > 0 ? fmt(num(p.amount)) : "—"}</span>
+          <span className="lw-ps-a" title={p.dl ? `${fmt2(num(p.amount))} less ${fmt2(p.direct)} paid directly to ${p.dl.map((d) => d.who || "a supplier").join(", ")}` : undefined}>
+            {num(p.amount) > 0 ? fmt(lwNet(p)) : "—"}
+            {p.dl && <em className="lw-ps-g">of {fmt(num(p.amount))}</em>}
+          </span>
           <span className="lw-ps-k k1" data-l="Conditional">
             {cCell}
           </span>
@@ -1118,6 +1287,86 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
               .
             </p>
           )}
+          {(p.dl || (direct && direct.pay === p.id) || !p.paidOn) && gc && (
+            <div className="lw-direct">
+              {(p.dl || (direct && direct.pay === p.id)) && <div className="lw-sub-h">Paid directly for the contractor</div>}
+              {(p.dl || []).map((d) => (
+                <div key={d.id} className="lw-dl" data-direct={d.id}>
+                  <span className="lw-dl-w">
+                    <b>{d.who || "A supplier"}</b>
+                    {d.label ? ` · ${d.label}` : ""}
+                    {d.date ? <em> · {d.paid ? "paid" : "to pay"} {fmtDateShort(d.date)}</em> : null}
+                  </span>
+                  <span className="lw-dl-a">
+                    {d.over ? "+" : "−"}
+                    {fmt2(d.part)}
+                    {Math.abs(d.part - d.amount) > 0.004 && <em> of {fmt2(d.amount)}</em>}
+                  </span>
+                </div>
+              ))}
+              {p.dl && (
+                <p className="lw-hint lw-dl-sum">
+                  The contractor gets <b>{fmt2(lwNet(p))}</b> of the {fmt2(num(p.amount))}
+                  {p.dl.some((d) => d.over) ? ": what's paid directly is more than this payment" : ""}. Its waivers on this payment list what was paid for it.
+                  {p.dl.some((d) => !d.party) ? " Choose who was paid (Paid to) on the expense, to ask for their lien waiver." : ""}
+                </p>
+              )}
+              {sups.map(wRow)}
+              {direct && direct.pay === p.id ? (
+                <div className="lw-dl-add">
+                  <label className="lw-f inline">
+                    <span>Paid to</span>
+                    <select value={direct.party} onChange={(e) => setDirect({ ...direct, party: e.target.value })} aria-label="Paid directly to">
+                      <option value="">New supplier…</option>
+                      {subsChoices.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {lwName(x)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!direct.party && (
+                    <React.Fragment>
+                      <label className="lw-f inline">
+                        <span>Company</span>
+                        <input value={direct.name} onChange={(e) => setDirect({ ...direct, name: e.target.value })} placeholder="e.g. Replace Smart Pro" aria-label="Supplier name" />
+                      </label>
+                      <label className="lw-f inline">
+                        <span>Email</span>
+                        <input type="email" value={direct.email} onChange={(e) => setDirect({ ...direct, email: e.target.value })} placeholder="for its lien waiver" aria-label="Supplier email" />
+                      </label>
+                    </React.Fragment>
+                  )}
+                  <label className="lw-f inline">
+                    <span>Amount</span>
+                    <input type="number" step="0.01" min="0" value={direct.amount} onChange={(e) => setDirect({ ...direct, amount: e.target.value })} aria-label="Amount paid directly" />
+                  </label>
+                  <label className="lw-f inline">
+                    <span>Paid on</span>
+                    <input type="date" value={direct.date} onChange={(e) => setDirect({ ...direct, date: e.target.value })} aria-label="Paid directly on" />
+                  </label>
+                  <label className="lw-f inline lw-dl-for">
+                    <span>For</span>
+                    <input value={direct.label} onChange={(e) => setDirect({ ...direct, label: e.target.value })} placeholder="e.g. Windows, order 16004" aria-label="What it paid for" />
+                  </label>
+                  <div className="lw-dl-btns">
+                    <button style={btnGhost()} onClick={() => setDirect(null)}>
+                      Cancel
+                    </button>
+                    <button style={btnPrimary()} disabled={!(num(direct.amount) > 0) || !(direct.party || direct.name.trim())} onClick={() => addDirect(p)}>
+                      Add
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                !p.paidOn && (
+                  <button className="link-btn lw-addsub" onClick={() => setDirect({ pay: p.id, party: "", name: "", email: "", amount: "", date: t0, label: "" })}>
+                    <Icon name="plus" size={12} /> Paid directly to a supplier for the contractor
+                  </button>
+                )
+              )}
+            </div>
+          )}
           {subsChoices.length > 0 && (
             <div className="lw-subs">
               <div className="lw-sub-h">The contractor paid from it</div>
@@ -1203,8 +1452,8 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
       <div key={r.key} className={"lw-now-w" + (r.ok ? " ok" : "")} data-key={r.key}>
         <span className="lw-now-t">
           {payee && pt.id !== payee.id && <b>{lwName(pt)}: </b>}
-          {K.short} · {r.kind === "uf" ? "the whole contract" : `payment ${payNo(r.about)}`}
-          {!K.final && r.through ? ` · through ${fmtDateShort(r.through)}` : ""}
+          {K.short} · {r.sup ? `paid directly${r.sup.label ? ` (${r.sup.label})` : ""}` : r.kind === "uf" ? "the whole contract" : `payment ${payNo(r.about)}`}
+          {!K.final && r.through && !r.sup ? ` · through ${fmtDateShort(r.through)}` : ""}
         </span>
         {chipOf(r)}
         <span className="lw-now-a">
@@ -1245,7 +1494,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
             </div>
             <div className="lw-now-m">
               <b>{title}</b> · {when}
-              {cd.type === "pay" ? ` · ${fmt(num(p.amount))}` : ""} · {cd.list.filter((r) => r.ok).length} of {cd.list.length} signed
+              {cd.type === "pay" ? ` · ${fmt(lwNet(p))}${p.direct ? ` to the contractor (+ ${fmt(p.direct)} paid directly)` : ""}` : ""} · {cd.list.filter((r) => r.ok).length} of {cd.list.length} signed
             </div>
           </div>
           <div className="lw-now-acts">
@@ -1288,7 +1537,9 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const progOf = (pays) => {
     if (pays.length < 2) return null;
     const tot = pays.reduce((t, p) => t + num(p.amount), 0);
-    const paid = pays.filter((p) => p.paidOn).reduce((t, p) => t + num(p.amount), 0);
+    // v115: what was paid directly to suppliers toward a payment not made yet is paid already
+    const ahead = pays.filter((p) => !p.paidOn && p.dl).reduce((t, p) => t + p.dl.filter((d) => d.paid).reduce((u, d) => u + d.part, 0), 0);
+    const paid = pays.filter((p) => p.paidOn).reduce((t, p) => t + num(p.amount), 0) + ahead;
     const nx = pays.find((p) => !p.paidOn);
     const base = tot / pays.length / 3 || 1;
     return (
@@ -1304,7 +1555,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
           ))}
         </div>
         <span>
-          {fmt(paid)} of {fmt(tot)} paid · {pays.filter((p) => p.paidOn).length} of {pays.length} payments
+          {fmt(paid)} of {fmt(tot)} paid{ahead ? ` (${fmt(ahead)} of it directly to suppliers)` : ""} · {pays.filter((p) => p.paidOn).length} of {pays.length} payments
         </span>
       </div>
     );
@@ -1711,14 +1962,21 @@ function LienPreview({ L, r, address, state, party, onDownload, onClose }) {
 
 function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, next, onPaid, onClose }) {
   const [date, setDate] = useState(p.planned && p.planned <= todayISO() ? p.planned : todayISO());
-  const dup = (actuals || []).some((a) => Math.round(num(a.amount)) === Math.round(num(p.amount)) && a.date && Math.abs(daysBetween(a.date, date) || 0) <= 10);
+  // v115: what the contractor itself gets (less what was paid directly to suppliers for it)
+  const net = lwNet(p);
+  const dup = (actuals || []).some((a) => !a.onBehalf && Math.round(num(a.amount)) === Math.round(net) && a.date && Math.abs(daysBetween(a.date, date) || 0) <= 10);
   const [toLedger, setToLedger] = useState(!dup);
   const [sendUp, setSendUp] = useState(!!upTo);
   const [sendNext, setSendNext] = useState(!!next);
   const [anyway, setAnyway] = useState(false);
   const ok = !miss.length || anyway;
   return (
-    <Modal kicker={`${fmt(num(p.amount))}`} title={`Mark payment ${n} paid`} width={520} onClose={onClose}>
+    <Modal kicker={p.dl ? `${fmt2(net)} to the contractor` : `${fmt(num(p.amount))}`} title={`Mark payment ${n} paid`} width={520} onClose={onClose}>
+      {p.dl && (
+        <p className="lw-hint lw-dl-pay">
+          {fmt2(num(p.amount))} less {fmt2(p.direct)} paid directly to {p.dl.map((d) => d.who || "a supplier").join(", ")}: the contractor gets <b>{fmt2(net)}</b>.
+        </p>
+      )}
       {miss.length > 0 && (
         <div className="lw-warn" role="alert">
           <b>
@@ -1743,9 +2001,9 @@ function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, next, onPaid, onCl
         <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Paid on" />
       </label>
       <label className="lw-check">
-        <input type="checkbox" checked={toLedger} onChange={(e) => setToLedger(e.target.checked)} /> Add it to Expenses (Rehab / Construction)
+        <input type="checkbox" checked={toLedger} onChange={(e) => setToLedger(e.target.checked)} /> Add it to Expenses (Rehab / Construction){p.dl ? `: ${fmt2(net)}` : ""}
       </label>
-      {dup && <p className="lw-hint">Expenses already has {fmt(num(p.amount))} within 10 days of that date, so it's left unticked.</p>}
+      {dup && <p className="lw-hint">Expenses already has {fmt(net)} within 10 days of that date, so it's left unticked.</p>}
       {upTo && (
         <>
           <label className="lw-check">

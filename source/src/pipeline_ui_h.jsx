@@ -545,7 +545,7 @@ function PayeeSelect({ a, people, onPatch }) {
     </label>
   );
 }
-function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools, people }) {
+function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools, people, credit }) {
   const [d, setD] = useState(() => (a ? { label: a.label || "", amount: String(amtOf(a)) } : null));
   const [fi, setFi] = useState(0);
   const [link, setLink] = useState(null);
@@ -739,6 +739,20 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
                 <input className="xw-label" data-xw="text" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} onBlur={commit} onKeyDown={fieldKeys("label")} />
               </label>
               {people && (people.deal.length > 0 || people.dir.length > 0) && !a.lwPay && <PayeeSelect a={a} people={people} onPatch={onPatch} />}
+              {/* v115: paid straight to a supplier for the contractor: credited to one of its payments */}
+              {credit && !a.lwPay && (credit.choices.length > 0 || (a.onBehalf && a.onBehalf.pay)) && (
+                <label className="span2">
+                  <span>Paid for the contractor</span>
+                  <select value={(a.onBehalf && a.onBehalf.pay) || ""} onChange={(e) => onPatch(a.id, { onBehalf: credit.of(a, e.target.value) })} aria-label="Paid for the contractor">
+                    <option value="">No: our own expense</option>
+                    {credit.choices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Credit it to {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {showLines && (
                 <label className="wide">
                   <span>Rehab budget line</span>
@@ -753,6 +767,15 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
                 </label>
               )}
             </div>
+            {credit && a.onBehalf && a.onBehalf.pay && (
+              <div className="xw-ob">
+                <Icon name="link" size={14} />
+                <span>
+                  Paid directly for the contractor: that payment pays the contractor {fmt2(amtOf(a))} less, and its lien waivers list this.{" "}
+                  {a.onBehalf.party ? "The supplier's own lien waiver is asked for on the Lien waivers tab." : "Choose who it was paid to (Paid to), so the supplier's lien waiver can be asked for."}
+                </span>
+              </div>
+            )}
             <div className="xw-hint">Changes save as you go. Tab moves between fields, Enter saves, Esc undoes a field.</div>
           </section>
           {items && (
@@ -1349,7 +1372,21 @@ function ExpensesDocs(p) {
   const rows = ledgerRows(list);
   const listTotal = list.reduce((t, a) => t + amtOf(a), 0);
   const plan = P.netProfit != null ? P.netProfit : 0;
-  const patchEntry = (id, patch) => setActuals((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  // v115: paid directly to a supplier for the contractor: credited to a contractor payment; the supplier (its "Paid
+  // to") goes into the lien waivers' parties, for its waiver
+  const creditFor = (a, pay, payee) => {
+    if (!pay) return undefined;
+    const who = payee !== undefined ? payee : a.payee || (a.vendor ? { company: a.vendor } : null);
+    const hit = who ? lwPartyForPayee(lwOf(mgmt), who) : { id: "", add: null };
+    if (hit.add && p.setMgmt) p.setMgmt((mm) => (mm.liens ? { ...mm, liens: { ...lwOf(mm), parties: [...(lwOf(mm).parties || []), hit.add] } } : mm));
+    return { ...(a.onBehalf && a.onBehalf.for != null ? { for: a.onBehalf.for } : {}), pay, party: hit.id };
+  };
+  const credit = { choices: [], of: (a, pay) => creditFor(a, pay) };
+  const patchEntry = (id, patch) => {
+    const cur = actuals.find((x) => x.id === id);
+    const pt = cur && cur.onBehalf && cur.onBehalf.pay && "payee" in patch ? { ...patch, onBehalf: creditFor(cur, cur.onBehalf.pay, patch.payee || null) } : patch;
+    setActuals((prev) => prev.map((a) => (a.id === id ? { ...a, ...pt } : a)));
+  };
   const del = (a) => setActuals((prev) => prev.filter((x) => x.id !== a.id));
   const budgetLines = rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs: p.repairs, useRepairBuilder: p.useRepairBuilder, repairTotal: p.repairTotal }).lines;
   // opened from somewhere else (a cross-project search result): show that expense
@@ -1603,6 +1640,7 @@ function ExpensesDocs(p) {
           }}
           entryTools={p.entryTools}
           people={{ deal: (p.contacts || []).filter((c) => c && (c.name || c.company)), dir: ((p.directory && p.directory.contacts) || []).slice().sort((x, y) => ctLabel(x).localeCompare(ctLabel(y))) }}
+          credit={{ ...credit, choices: lwCreditChoices(mgmt, winEntry.onBehalf && winEntry.onBehalf.pay) }}
         />
       )}
     </div>

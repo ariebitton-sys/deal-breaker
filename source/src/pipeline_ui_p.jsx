@@ -82,7 +82,7 @@ function contactLinksOf(d) {
     const party = {};
     (L.parties || []).forEach((p) => (party[p.id] = p));
     // v89: planned dates as the Lien waivers tab shows them (tied to a milestone or so many weeks after the start)
-    const pays = lwResolve(lwOf(mg), mg).payments || [];
+    const pays = lwWithDirects(lwResolve(lwOf(mg), mg), d.actuals).payments || [];
     // v92: numbered within each contractor's payments for a package, as on the tab
     const payNo = {},
       seen = {};
@@ -98,7 +98,8 @@ function contactLinksOf(d) {
     // v92: each payment's own contractor (several when the garage went to another one)
     pays.forEach((p) => {
       const gc = lwPayee(L, p);
-      if (gc && num(p.amount) > 0) out.push({ t: "payment", who: ctWho(gc), n: payNo[p.id], amount: num(p.amount), paidOn: p.paidOn || "", planned: p.planned || "", note: p.note || "", final: !!p.final });
+      // v115: what the contractor itself gets (less what was paid directly to suppliers for it)
+      if (gc && num(p.amount) > 0) out.push({ t: "payment", who: ctWho(gc), n: payNo[p.id], amount: lwNet(p), paidOn: p.paidOn || "", planned: p.planned || "", note: p.note || "", final: !!p.final });
     });
     pays.forEach((p) =>
       (p.subs || []).forEach((s) => {

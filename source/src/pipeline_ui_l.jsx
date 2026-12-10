@@ -150,7 +150,7 @@ function dealTasks(d, today) {
       open.push({ ...base, due, dueSet: !!i.due, at });
     });
   });
-  return { st, open: [...open, ...pmTasks, ...sched.open, ...lwTasks(mg, st, t)], done: [...done, ...sched.done] };
+  return { st, open: [...open, ...pmTasks, ...sched.open, ...lwTasks(mg, st, t, d.actuals)], done: [...done, ...sched.done] };
 }
 const taskIndexEntry = (d, mt, name) => {
   const x = dealTasks(d);

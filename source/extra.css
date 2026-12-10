@@ -2776,3 +2776,23 @@ p.sched-from{display:block}
 .upd-short{display:none}
 @media (max-width:640px){.upd-bar{font-size:13px;gap:8px;padding-left:12px}.upd-long{display:none}.upd-short{display:inline}}
 @media print{.upd-bar{display:none}}
+/* v115: paid directly to a supplier for the contractor */
+.lw-ps-a{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}
+.lw-ps-g{font-style:normal;font-weight:500;font-size:11px;color:var(--soft)}
+.lw-direct{display:flex;flex-direction:column;gap:6px}
+.lw-dl{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px;padding:6px 10px;border-radius:8px;background:#F5F3FF;color:var(--ink2)}
+.lw-dl-w{min-width:0}
+.lw-dl-w b{color:var(--ink);font-weight:600}
+.lw-dl-w em,.lw-dl-a em{font-style:normal;color:var(--soft);font-size:12px}
+.lw-dl-a{font-weight:700;color:#6D28D9;white-space:nowrap;font-variant-numeric:tabular-nums}
+.lw-dl-sum b{color:var(--ink)}
+.lw-dl-add{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;padding:10px;border:1px dashed var(--line2);border-radius:10px}
+.lw-dl-add .lw-f.inline{flex-wrap:wrap}
+.lw-dl-add input{height:34px;box-sizing:border-box}
+.lw-dl-add select{height:34px}
+.lw-dl-for{flex:1 1 220px}
+.lw-dl-for input{width:100%}
+.lw-dl-btns{display:flex;gap:8px;margin-left:auto}
+.lw-dl-pay{background:#F5F3FF;border-radius:8px;padding:8px 10px;color:var(--ink2)}
+.xw-ob{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:12.5px;color:#5B21B6;background:#F5F3FF;border-radius:8px;padding:8px 10px}
+.xw-ob svg{flex-shrink:0;margin-top:2px}
