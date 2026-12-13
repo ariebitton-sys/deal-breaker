@@ -270,7 +270,8 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
     var n = d.n || {};
     var street = str(d.a, 160);
     var city = str(d.c, 160);
-    var title = str(d.t, 200) || "הזדמנות השקעה";
+    var town = city.split(",")[0].trim();
+    var title = str(d.t, 200) || (town ? "בית לשיפוץ ב-" + town : "בית לשיפוץ");
     document.title = title + " · Kappa";
     $("title").textContent = title;
     $("street").textContent = street;
@@ -278,10 +279,12 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
     $("date").textContent = heDate(d.d) ? "נכון ל-" + heDate(d.d) : "";
     // the house
     var chips = $("chips");
-    if (str(f.bd)) chips.appendChild(chip("bed", str(f.bd, 8) + " חדרי שינה"));
-    if (str(f.ba)) chips.appendChild(chip("bath", str(f.ba, 8) + " חדרי רחצה"));
+    var bd = str(f.bd, 8);
+    var ba = str(f.ba, 8);
+    if (bd) chips.appendChild(chip("bed", bd === "1" ? "חדר שינה 1" : bd + " חדרי שינה"));
+    if (ba) chips.appendChild(chip("bath", ba === "1" ? "חדר רחצה 1" : ba + " חדרי רחצה"));
     var sf = Number(f.sf);
-    if (isFinite(sf) && sf > 0) chips.appendChild(chip("size", thousands(sf) + " sq ft · " + Math.round(sf * 0.092903) + " מ״ר"));
+    if (isFinite(sf) && sf > 0) chips.appendChild(chip("size", thousands(sf) + " sq ft"));
     if (str(f.yr)) chips.appendChild(chip("cal", "נבנה ב-" + str(f.yr, 6)));
     var bs = str(f.bs, 80);
     if (bs) chips.appendChild(chip("base", /מרתף|basement/i.test(bs) ? bs : "מרתף: " + bs));

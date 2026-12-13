@@ -435,6 +435,11 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
           <span className={"dh-save" + msgCls} role="status">
             {msg}
           </span>
+          {onBrief && (
+            <button onClick={onBrief} className="band-btn ib-band" title="A one-page brief in Hebrew for investors: link and PDF">
+              <Icon name="briefcase" /> Investor brief
+            </button>
+          )}
           <button onClick={onSave} disabled={saving} title="Changes save themselves; this saves right now (Ctrl+S)" className={"band-btn" + (dirty && autoBlocked ? " primary" : "")}>
             <Icon name="save" /> {saving ? "Saving…" : "Save deal"}
           </button>
@@ -450,11 +455,6 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
                 <button onClick={() => (setMenu(false), onPrint())}>
                   <Icon name="print" /> Print or save as PDF
                 </button>
-                {onBrief && (
-                  <button onClick={() => (setMenu(false), onBrief())}>
-                    <Icon name="briefcase" /> Investor brief (Hebrew)
-                  </button>
-                )}
               </div>
             )}
           </div>

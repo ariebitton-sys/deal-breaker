@@ -330,7 +330,10 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
 // location works (written by Claude from the web research, editable), the area's market and a map. It's a public
 // page (brief.html) whose content travels in the link itself, after the #: nothing is stored on a server, the
 // browser doesn't send it anywhere, and a link keeps the numbers as they were when it was made. Open it to save a PDF.
-const BRIEF_CONTACT_KEY = "kappa_brief_contact";
+// v117: the brief's contact is Ofer by default (Arie); a contact typed in a brief is kept with that deal and
+// remembered in this browser for the next one
+const BRIEF_CONTACT_KEY = "kappa_brief_contact_v2";
+const BRIEF_CONTACT_DEFAULT = "Kappa Real Estate Investments · ofer@kappainv.com";
 function briefFactsOf(rs, rec, sqft, yearBuilt) {
   const f = (rs && rs.facts) || {};
   const r = rec && !rec.none ? rec : {};
@@ -464,7 +467,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     } catch (e) {
       return "";
     }
-  })() || (userEmail ? `Kappa Real Estate Investments · ${userEmail}` : "Kappa Real Estate Investments");
+  })() || BRIEF_CONTACT_DEFAULT;
   const set = (k, v) => setBrief({ ...b, [k]: v });
   const setFact = (k, v) => setBrief({ ...b, facts: { ...auto, ...(b.facts || {}), [k]: v } });
   const showSell = b.showSell !== false;
@@ -529,7 +532,14 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     }
     setBusy(false);
   };
-  const ready = !!(link && (b.title || b.intro));
+  // opened with no text yet: Claude writes it right away (no extra click)
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (autoTried.current) return;
+    autoTried.current = true;
+    if (apiKey && !b.title && !b.intro && !(b.points || []).filter(Boolean).length) write();
+  }, []);
+  const ready = !!link && !busy;
   const logged = useRef(false);
   const shared = (how) => {
     if (logged.current) return;
@@ -562,9 +572,36 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   ];
   return (
     <Modal kicker="Flip analysis" title="Investor brief" width={1060} onClose={onClose}>
+      <div className="ib-bar">
+        <span className="ib-bar-st">
+          {busy ? (
+            <React.Fragment>
+              <span className="ib-spin" /> Claude is writing the text in Hebrew…
+            </React.Fragment>
+          ) : b.title || b.intro ? (
+            "Ready: open it to save a PDF, or send the link."
+          ) : apiKey ? (
+            "No text yet."
+          ) : (
+            "Write the headline and the text below, then send it."
+          )}
+        </span>
+        <a className={"ib-btn ib-main" + (ready ? "" : " dis")} href={ready ? link : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("opened")}>
+          <Icon name="print" size={14} /> Open · save PDF
+        </a>
+        <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? `https://wa.me/?text=${encodeURIComponent(waText)}` : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("sent on WhatsApp")}>
+          <Icon name="chat" size={14} /> WhatsApp
+        </a>
+        <button className="ib-btn" onClick={copy} disabled={!ready}>
+          <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy link"}
+        </button>
+        <button className="ib-btn ib-x" onClick={onClose} aria-label="Close" title="Close">
+          <Icon name="x" size={15} />
+        </button>
+      </div>
       <div className="ib">
         <div className="ib-form">
-          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF from the same page. The numbers are the Flip analysis's as they are now; a link keeps them as of the day it was made.</p>
+          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF from the same page. The numbers are the Flip analysis's as they are now; a link keeps them as of the day it was made. Everything below can be changed before sending.</p>
           {!rs && (
             <div className="rs-warn">
               <Icon name="alert" size={14} /> No web research for this address yet, so there's no neighborhood overview to write from.{" "}
@@ -669,21 +706,6 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
           <div className="ib-prev-h">Preview</div>
           {link ? <iframe title="Investor brief preview" src={link} className="ib-frame" /> : <div className="ib-frame ib-frame-ph">Preparing…</div>}
         </div>
-      </div>
-      <div className="ib-actions">
-        {!ready && <span className="ib-mut">Write the headline or the text first.</span>}
-        <button style={btnGhost()} onClick={copy} disabled={!ready}>
-          <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy link"}
-        </button>
-        <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? `https://wa.me/?text=${encodeURIComponent(waText)}` : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("sent on WhatsApp")}>
-          <Icon name="chat" size={14} /> WhatsApp
-        </a>
-        <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? link : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("opened")}>
-          <Icon name="print" size={14} /> Open · save PDF
-        </a>
-        <button style={btnGhost()} onClick={onClose}>
-          Close
-        </button>
       </div>
     </Modal>
   );
