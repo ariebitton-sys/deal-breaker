@@ -401,7 +401,7 @@ function CopyAddress({ text }) {
     </button>
   );
 }
-function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, actions }) {
+function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, actions }) {
   const [menu, setMenu] = useState(false);
   const st = autoSave || {};
   const auto =
@@ -450,6 +450,11 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
                 <button onClick={() => (setMenu(false), onPrint())}>
                   <Icon name="print" /> Print or save as PDF
                 </button>
+                {onBrief && (
+                  <button onClick={() => (setMenu(false), onBrief())}>
+                    <Icon name="briefcase" /> Investor brief (Hebrew)
+                  </button>
+                )}
               </div>
             )}
           </div>

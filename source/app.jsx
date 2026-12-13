@@ -4814,6 +4814,7 @@ function App() {
     setStagePanel(null);
     setTaskList("all");
     setDocFolderSel("all");
+    setBriefOpen(false);
   }, [loadedId, view]);
   // v98: public records from the county as soon as the deal has a full address (free, no key). One lookup per
   // address, kept with the deal (mgmt.records); the size and year built fill in when the deal has none yet.
@@ -4846,6 +4847,44 @@ function App() {
     const id = setTimeout(() => lookupRecords(a), 2500);
     return () => clearTimeout(id);
   }, [address, view, recFor]);
+  // v116: web research (Perplexity, through Kappa's n8n, with the user's Google sign-in): beds, baths, basement,
+  // parking… with their sources, and a neighborhood overview. Once per address, after the county's records (they tell
+  // it which parcel to look for), kept with the deal (mgmt.research). Not by itself for sold or dead deals.
+  const [rsStatus, setRsStatus] = useState({ busy: false, err: "", for: "" });
+  const rsTried = useRef({});
+  const lookupResearch = async (a) => {
+    if (!a) return;
+    rsTried.current[a.toLowerCase()] = true;
+    setRsStatus({ busy: true, err: "", for: a });
+    try {
+      const rec = mgmt.records && mgmt.records.for && mgmt.records.for.toLowerCase() === a.toLowerCase() ? mgmt.records : null;
+      const j = await withAuthRetry((tok) => fetchResearch(tok, a, rec));
+      if (recAddr.current !== a) return; // another deal (or address) by now
+      const r = rsNormalize(j, a);
+      setMgmt((mm) => ({ ...mm, research: r }));
+      const lv = r.facts.living_sqft ? rsNum(r.facts.living_sqft.v) : 0;
+      const yb = r.facts.year_built ? rsNum(r.facts.year_built.v) : 0;
+      if (lv > 100) setSqft((v) => (num(v) ? v : lv));
+      if (yb > 1700) setYearBuilt((v) => (num(v) ? v : yb));
+      setRsStatus({ busy: false, err: "", for: a });
+    } catch (e) {
+      if (recAddr.current === a) setRsStatus({ busy: false, err: e.message || "The web research didn't come back.", for: a });
+    }
+  };
+  const rsFor = mgmt.research && mgmt.research.for ? String(mgmt.research.for).toLowerCase() : "";
+  useEffect(() => {
+    const a = address.trim();
+    if (typeof window !== "undefined" && window.__researchAuto === false) return;
+    if (view !== "deal" || !accessToken || !prReady(a) || rsFor === a.toLowerCase() || rsTried.current[a.toLowerCase()]) return;
+    if (stage === "sold" || stage === "dead") return;
+    const recAuto = !(typeof window !== "undefined" && window.__recordsAuto === false);
+    const recDone = recFor === a.toLowerCase() || (recStatus.for === a && !recStatus.busy && !!recStatus.err) || !recAuto;
+    if (!recDone) return;
+    const id = setTimeout(() => lookupResearch(a), 1500);
+    return () => clearTimeout(id);
+  }, [address, view, rsFor, recFor, recStatus.busy, recStatus.err, accessToken, stage]);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const sameAddr = (x) => (x && x.for && x.for.toLowerCase() === address.trim().toLowerCase() ? x : null);
   const gradeCardRef = useRef(null);
   const [showStickyGrade, setShowStickyGrade] = useState(false);
   useEffect(() => {
@@ -5319,6 +5358,28 @@ function App() {
     >
       {view === "deal" && mode === "underwrite" && (
         <GradeExplainer deal={deal} repair={m.repair} holdMonths={holdMonths} netProfit={m.netProfit} visible={gradeHover && !deal.incomplete} anchorRef={gradeCardRef} />
+      )}
+      {view === "deal" && briefOpen && (
+        <InvestorBrief
+          address={address}
+          m={m}
+          arv={arv}
+          holdMonths={holdMonths}
+          rs={sameAddr(mgmt.research)}
+          rec={sameAddr(mgmt.records)}
+          sqft={sqft}
+          yearBuilt={yearBuilt}
+          brief={mgmt.brief}
+          setBrief={(bb) => setMgmt((mm) => ({ ...mm, brief: bb }))}
+          apiKey={settings.anthropicKey}
+          userEmail={userEmail}
+          onLog={(text) => addLogEntry(text)}
+          onClose={() => setBriefOpen(false)}
+          onGoResearch={() => {
+            setBriefOpen(false);
+            goProject("property");
+          }}
+        />
       )}
       {pendingAction && (
         <div
@@ -5832,6 +5893,7 @@ function App() {
           onSave={saveDeal}
           onExportCsv={exportCSV}
           onPrint={() => window.print()}
+          onBrief={address.trim() ? () => setBriefOpen(true) : null}
           actions={<StageActions stage={stage} mgmt={mgmt} onAction={(k) => setTransition(k)} />}
         />
         {mode === "overview" ? (
@@ -5891,6 +5953,9 @@ function App() {
             mapsKey={settings.mapsApiKey}
             recStatus={recStatus.for === address.trim() ? recStatus : null}
             onRecords={() => lookupRecords(address.trim())}
+            rsStatus={rsStatus.for === address.trim() ? rsStatus : null}
+            onResearch={() => lookupResearch(address.trim())}
+            googleOn={!!accessToken}
             sqft={sqft}
             setSqft={setSqft}
             yearBuilt={yearBuilt}
@@ -5974,6 +6039,9 @@ function App() {
                     </span>
                     <h2>The deal</h2>
                     <span>{arv > 0 && sqft > 0 ? `${fmt(arv / sqft)} per sq ft after repair` : ""}</span>
+                    <button className="no-print grp-btn ib-open" onClick={() => setBriefOpen(true)} disabled={!address.trim()} title={address.trim() ? "A one-page brief in Hebrew for investors: link and PDF" : "Add the address first"}>
+                      <Icon name="briefcase" size={14} /> Investor brief
+                    </button>
                   </div>
                   <div className="uw-basics-grid">
                     <Field label="After repair value (ARV)" value={arv} onChange={setArv} prefix="$" step={1000} />

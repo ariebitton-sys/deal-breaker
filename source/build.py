@@ -10,7 +10,7 @@ DIST = os.path.join(HERE, 'dist')
 os.makedirs(DIST, exist_ok=True)
 
 PARTS = ['pipeline_core.jsx', 'pipeline_ui_a.jsx', 'pipeline_ui_b.jsx', 'pipeline_ui_c.jsx',
-         'pipeline_ui_d.jsx', 'pipeline_ui_e.jsx', 'pipeline_ui_f.jsx', 'pipeline_ui_g.jsx', 'pipeline_ui_h.jsx', 'pipeline_ui_i.jsx', 'pipeline_ui_j.jsx', 'pipeline_ui_k.jsx', 'pipeline_ui_l.jsx', 'pipeline_ui_m.jsx', 'pipeline_ui_n.jsx', 'pipeline_ui_o.jsx', 'pipeline_ui_p.jsx', 'pipeline_ui_q.jsx', 'pipeline_ui_r.jsx', 'pipeline_ui_s.jsx', 'pipeline_ui_t.jsx']
+         'pipeline_ui_d.jsx', 'pipeline_ui_e.jsx', 'pipeline_ui_f.jsx', 'pipeline_ui_g.jsx', 'pipeline_ui_h.jsx', 'pipeline_ui_i.jsx', 'pipeline_ui_j.jsx', 'pipeline_ui_k.jsx', 'pipeline_ui_l.jsx', 'pipeline_ui_m.jsx', 'pipeline_ui_n.jsx', 'pipeline_ui_o.jsx', 'pipeline_ui_p.jsx', 'pipeline_ui_q.jsx', 'pipeline_ui_r.jsx', 'pipeline_ui_s.jsx', 'pipeline_ui_t.jsx', 'pipeline_ui_u.jsx']
 read = lambda *p: open(os.path.join(HERE, *p), encoding='utf-8').read()
 version = read('VERSION').strip()
 
@@ -39,6 +39,8 @@ open(OUT, 'w', encoding='utf-8').write(html)
 open(os.path.join(HERE, '..', 'sign.html'), 'w', encoding='utf-8').write(read('sign.html'))
 # v94: where Google's sign-in page returns (stay signed in); it hands the code to the app window
 open(os.path.join(HERE, '..', 'oauth.html'), 'w', encoding='utf-8').write(read('oauth.html'))
+# v116: the Investor brief, a public page whose content comes in the link (after the #)
+open(os.path.join(HERE, '..', 'brief.html'), 'w', encoding='utf-8').write(read('brief.html'))
 # Kappa's logo for the signing page: the same image the app embeds
 import base64, re as _re
 _logo = _re.search(r'base64,([A-Za-z0-9+/=]+)', read('logo.html')).group(1)

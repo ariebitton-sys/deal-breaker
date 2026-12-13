@@ -139,7 +139,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -185,6 +185,8 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
       };
       // v98: the county records lookup runs by itself in the app; only the tests that ask for it get it
       if (!records) win.__recordsAuto = false;
+      // v116: the web research (Perplexity through n8n) runs by itself too; only the tests that give it get it
+      if (!research) win.__researchAuto = false;
       win.__jsonpMock = async (url) => {
         geoCalls.push(url);
         if (/geocoding\.geo\.census\.gov/.test(url)) {
@@ -223,6 +225,12 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
           const body = JSON.parse(opts.body);
           const r = await stay(body);
           return { ok: true, status: 200, json: async () => r };
+        }
+        // v116: Kappa's property research service on n8n (Perplexity)
+        if (String(url).startsWith("https://ariebitton.app.n8n.cloud/webhook/kappa-property-research")) {
+          if (!research) throw new Error("offline");
+          const r = await research(JSON.parse(opts.body));
+          return { ok: r.status ? r.status < 300 : true, status: r.status || 200, json: async () => r.body || r };
         }
         if (String(url).startsWith("https://api.anthropic.com")) {
           anthropicCalls.push({ url, opts, body: JSON.parse(opts.body) });

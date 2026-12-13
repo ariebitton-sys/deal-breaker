@@ -170,7 +170,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
   );
 }
 
-function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder, directory, onDirAdd, onOpenContact }) {
+function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onResearch, googleOn, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder, directory, onDirAdd, onOpenContact }) {
   const [mapType, setMapType] = useState("roadmap");
   const [photoEdit, setPhotoEdit] = useState(null);
   const a = (address || "").trim();
@@ -190,7 +190,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, y
   ].filter(Boolean);
   return (
     <div className="pd">
-      <ProjHead icon="building" tone="blue" title="Property data" sub="The property itself: where it is, its size and age, its public records, the lead it came from and its utility providers." />
+      <ProjHead icon="building" tone="blue" title="Property data" sub="The property itself: where it is, its size and age, its public records, what the web says about the house and its neighborhood, the lead it came from and its utility providers." />
       <div className="pd-grid">
         <section className="dcard pd-map">
           <div className="pd-map-box">
@@ -304,6 +304,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, sqft, setSqft, y
           </div>
         </section>
         <PublicRecords address={address} rec={mgmt.records || null} status={recStatus} onRun={onRecords} sqft={sqft} yearBuilt={yearBuilt} />
+        <WebResearch address={address} rs={mgmt.research || null} status={rsStatus} onRun={onResearch} connected={!!googleOn} sqft={sqft} yearBuilt={yearBuilt} />
         {stage !== "dead" && (
           <div className="pd-util">
             <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />

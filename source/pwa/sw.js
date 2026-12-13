@@ -99,14 +99,14 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          // only the app page itself is kept for offline use (not the signing page, not the sign-in return page)
-          if (res.ok && !/\/(sign|oauth)\.html$/.test(url.pathname)) {
+          // only the app page itself is kept for offline use (not the signing page, the sign-in return page or an investor brief)
+          if (res.ok && !/\/(sign|oauth|brief)\.html$/.test(url.pathname)) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put("./", copy));
           }
           return res;
         })
-        .catch(() => caches.match(/\/(sign|oauth)\.html$/.test(url.pathname) ? req : "./").then((r) => r || caches.match(req))),
+        .catch(() => caches.match(/\/(sign|oauth|brief)\.html$/.test(url.pathname) ? req : "./").then((r) => r || caches.match(req))),
     );
     return;
   }

@@ -1,0 +1,690 @@
+// ---------- v116: Web research (Perplexity) and the Investor brief ----------
+// The county's records have the parcel, owner and value, but mostly not the beds, baths, basement or parking (Marion
+// County's not even the size or age). Perplexity searches listing and record pages for the exact address and answers
+// each fact with the pages it came from, plus a short neighborhood overview. Perplexity doesn't take calls from a web
+// page, so the call goes through Kappa's n8n ("Kappa · Deal Breaker property research"), which holds the key and
+// answers only a kappainv.com Google sign-in. One lookup per address, kept with the deal (mgmt.research).
+const RESEARCH_URL = "https://ariebitton.app.n8n.cloud/webhook/kappa-property-research";
+const RS_HOUSE = [
+  ["beds", "Bedrooms"],
+  ["baths", "Bathrooms"],
+  ["living_sqft", "Living area"],
+  ["year_built", "Year built"],
+  ["stories", "Stories"],
+  ["basement", "Basement"],
+  ["garage", "Garage"],
+  ["parking", "Parking"],
+  ["lot_sqft", "Lot"],
+  ["property_type", "Type"],
+  ["construction", "Construction"],
+  ["foundation", "Foundation"],
+  ["heating", "Heating"],
+  ["cooling", "Cooling"],
+  ["roof", "Roof"],
+  ["hoa_monthly", "HOA"],
+];
+const RS_SALE = [
+  ["listing_status", "Listing status"],
+  ["list_price", "List price"],
+  ["list_date", "Listed"],
+  ["last_sale_date", "Last sale"],
+  ["last_sale_price", "Last sale price"],
+];
+const RS_ERR = {
+  not_kappa: "Only kappainv.com Google accounts can run the web research.",
+  wrong_app: "The Google sign-in isn't Deal Breaker's. Sign out and connect Google again.",
+  bad_address: "The address needs a house number and a street.",
+  perplexity_key: "Perplexity didn't accept the API key in n8n (the Perplexity credential of “Kappa · Deal Breaker property research”).",
+  perplexity_credit: "Perplexity is out of credit. Top it up at perplexity.ai › API, then Try again.",
+  perplexity_busy: "Perplexity is busy right now. Try again in a minute.",
+  perplexity_unreadable: "Perplexity's answer couldn't be read. Try again.",
+};
+// the first number in a value: "1,240 sq ft" → 1240, "1.5" → 1.5
+const rsNum = (v) => {
+  const m = String(v == null ? "" : v).replace(/,(?=\d{3}\b)/g, "").match(/-?\d+(\.\d+)?/);
+  return m ? parseFloat(m[0]) : 0;
+};
+const rsSite = (url) => {
+  let h = "";
+  try {
+    h = new URL(url).hostname.replace(/^www\./, "");
+  } catch (e) {
+    return "";
+  }
+  const known = { "zillow.com": "Zillow", "redfin.com": "Redfin", "realtor.com": "Realtor.com", "homes.com": "Homes.com", "trulia.com": "Trulia", "propertyshark.com": "PropertyShark", "movoto.com": "Movoto", "estately.com": "Estately", "rocket.com": "Rocket Homes", "compass.com": "Compass" };
+  return known[h] || h;
+};
+const rsClean = (s) => String(s == null ? "" : s).replace(/\s*\[\d+(?:\s*[,–-]\s*\d+)*\]/g, "").replace(/\s+/g, " ").trim();
+// a value the model wrote for "nothing found" ("Not stated in the result…", "N/A", "Unknown") counts as empty
+const rsNone = (v) => /^(n\/?a|unknown|none|no data|not (found|available|stated|listed|reported|provided|given)\b)/i.test(String(v || "").trim());
+const rsVal = (s) => (rsNone(rsClean(s)) ? "" : rsClean(s));
+// the n8n answer → what the deal keeps
+function rsNormalize(j, a) {
+  const d = (j && j.data) || {};
+  const facts = {};
+  (Array.isArray(d.facts) ? d.facts : []).forEach((f) => {
+    if (!f || !f.field) return;
+    const v = rsVal(f.value);
+    if (!v) return;
+    if (!facts[f.field]) facts[f.field] = { v, src: (Array.isArray(f.source_ids) ? f.source_ids : []).filter((x) => Number.isFinite(x)) };
+  });
+  // one Bathrooms line: the listing's figure, else full + half
+  if (!facts.baths) {
+    const full = facts.baths_full ? rsNum(facts.baths_full.v) : 0;
+    const half = facts.baths_half ? rsNum(facts.baths_half.v) : 0;
+    const src = [...((facts.baths_total || {}).src || []), ...((facts.baths_full || {}).src || [])];
+    if (facts.baths_total) facts.baths = { v: facts.baths_total.v + (facts.baths_full || facts.baths_half ? ` (${full} full${half ? `, ${half} half` : ""})` : ""), src };
+    else if (full || half) facts.baths = { v: `${full + half / 2}${half ? ` (${full} full, ${half} half)` : ""}`, src };
+  }
+  const h = d.neighborhood || {};
+  const mk = h.market || {};
+  const ids = (x) => (Array.isArray(x) ? x.filter((y) => Number.isFinite(y)) : []);
+  return {
+    for: a,
+    at: (j && j.at) || new Date().toISOString(),
+    model: (j && j.model) || "",
+    cost: Number(j && j.cost) || 0,
+    matched: rsClean(d.matched_address),
+    facts,
+    conflicts: (Array.isArray(d.conflicts) ? d.conflicts : []).map(rsClean).filter(Boolean).slice(0, 6),
+    hood: {
+      name: rsClean(h.name),
+      summary: rsClean(h.summary),
+      highlights: (Array.isArray(h.highlights) ? h.highlights : []).map(rsClean).filter(Boolean).slice(0, 6),
+      src: ids(h.source_ids),
+      market: { area: rsVal(mk.area), price: rsVal(mk.median_sale_price), dom: rsVal(mk.median_days_on_market), yoy: rsVal(mk.yoy_change), asOf: rsVal(mk.as_of), src: ids(mk.source_ids) },
+    },
+    sources: (Array.isArray(j && j.sources) ? j.sources : [])
+      .filter((s) => s && /^https?:\/\//i.test(s.url || ""))
+      .slice(0, 40)
+      .map((s) => ({ id: s.id, url: s.url, title: String(s.title || ""), date: s.date || null })),
+  };
+}
+// what the county's records already say, so the web sources are checked against the same parcel
+function rsKnown(rec) {
+  if (!rec || rec.none) return {};
+  const k = {};
+  if (rec.parcel) k.parcel = rec.parcel;
+  if (rec.type) k.type = rec.type;
+  if (rec.lot) k.lot = `${rec.lot.toLocaleString("en-US")} sq ft`;
+  if (rec.sqft) k.living_area = `${rec.sqft.toLocaleString("en-US")} sq ft`;
+  if (rec.year) k.year_built = String(rec.year);
+  if (rec.legal) k.legal = rec.legal;
+  return { county: String(rec.county || "").replace(/\s+County$/i, ""), state: (rec.geo && rec.geo.state) || (/,\s*(OH|IN)\b/i.exec(rec.address || "") || [])[1] || "", known: k };
+}
+async function fetchResearch(token, address, rec) {
+  let r;
+  try {
+    r = await fetch(RESEARCH_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address, googleToken: token || "", ...rsKnown(rec) }) });
+  } catch (e) {
+    throw new Error("Couldn't reach the research service on n8n. Try again in a minute.");
+  }
+  let j = null;
+  try {
+    j = await r.json();
+  } catch (e) {}
+  if (r.ok && j && j.ok) return j;
+  const code = String((j && j.error) || "");
+  if (r.status === 401 || code === "signin_required") {
+    const e = new Error("Google sign-in expired. Connect Google and try again.");
+    e.status = 401;
+    throw e;
+  }
+  if (r.status === 404) throw new Error("The research service isn't switched on in n8n yet (“Kappa · Deal Breaker property research”).");
+  throw new Error(RS_ERR[code.split(" ")[0]] || `The research didn't come back (${r.status || "no answer"}${code ? `: ${code.slice(0, 120)}` : ""}).`);
+}
+
+function RsSrc({ ids, sources }) {
+  const list = [];
+  (ids || []).forEach((id) =>
+    (sources || []).forEach((s) => {
+      if (s.id === id && !list.some((x) => rsSite(x.url) === rsSite(s.url))) list.push(s);
+    }),
+  );
+  if (!list.length) return null;
+  return (
+    <span className="rs-src">
+      {list.slice(0, 3).map((s) => (
+        <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || s.url}>
+          {rsSite(s.url)}
+        </a>
+      ))}
+    </span>
+  );
+}
+
+function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt }) {
+  const a = (address || "").trim();
+  const busy = !!(status && status.busy);
+  const err = status && status.err;
+  const stale = rs && rs.for && a && rs.for.toLowerCase() !== a.toLowerCase();
+  const [allSrc, setAllSrc] = useState(false);
+  const f = (rs && rs.facts) || {};
+  const src = (rs && rs.sources) || [];
+  const dealDiff = (k, v) => {
+    if (k === "living_sqft" && num(sqft) && rsNum(v) && Math.abs(rsNum(v) - num(sqft)) > 1) return ` (deal: ${num(sqft).toLocaleString("en-US")})`;
+    if (k === "year_built" && num(yearBuilt) && rsNum(v) && rsNum(v) !== num(yearBuilt)) return ` (deal: ${num(yearBuilt)})`;
+    return "";
+  };
+  const row = ([k, l]) =>
+    f[k] ? (
+      <div className="pr-row rs-row" key={k}>
+        <span>{l}</span>
+        <b>
+          {f[k].v}
+          {dealDiff(k, f[k].v)}
+          <RsSrc ids={f[k].src} sources={src} />
+        </b>
+      </div>
+    ) : null;
+  const hood = (rs && rs.hood) || {};
+  const mk = hood.market || {};
+  const houseRows = RS_HOUSE.map(row).filter(Boolean);
+  const saleRows = RS_SALE.map(row).filter(Boolean);
+  // the sources describe another house number than the deal's
+  const numOf = (s) => (String(s || "").match(/^\s*(\d+)/) || [])[1] || "";
+  const otherHouse = rs && rs.matched && numOf(rs.matched) && numOf(a) && numOf(rs.matched) !== numOf(a);
+  const when = rs && rs.at ? fmtDate(String(rs.at).slice(0, 10)) : "";
+  return (
+    <section className="dcard pd-rec rs-card">
+      <div className="dcard-h">
+        <span className="dp-ico t-teal">
+          <Icon name="search" size={18} stroke={2} />
+        </span>
+        Web research
+        {rs && !stale && (
+          <span className="dcard-r" title={rs.model ? `Perplexity (${rs.model})` : "Perplexity"}>
+            Perplexity, {when}
+            {rs.cost ? ` · $${rs.cost.toFixed(rs.cost < 0.1 ? 3 : 2)}` : ""}
+          </span>
+        )}
+        {a && rs && !stale && (
+          <button className="dcard-link" onClick={onRun} disabled={busy || !connected} title={connected ? "Search the web again (a few cents)" : "Connect Google first"}>
+            <Icon name="refresh" size={14} /> {busy ? "Searching…" : "Refresh"}
+          </button>
+        )}
+      </div>
+      <div className="dcard-b">
+        {!a ? (
+          <div className="pr-empty">Add the property's full address: beds, baths, basement, parking and a neighborhood overview then come from listing and record sites on the web.</div>
+        ) : busy && (!rs || stale) ? (
+          <div className="pr-empty">Searching listing and record sites for this address… (about half a minute)</div>
+        ) : !rs || stale ? (
+          <div className="pr-empty">
+            <p>
+              {stale ? "The address changed since the web was searched. " : ""}Beds, baths, basement, parking and the rest of the house's details from listing and record sites (Zillow, Redfin, the county…), each with its source, and a short neighborhood overview. Perplexity, a few cents per address.
+            </p>
+            <button style={btnPrimary()} onClick={onRun} disabled={busy || !connected || !prReady(a)} title={!connected ? "Connect Google first" : prReady(a) ? "" : "A house number and a zip or state first"}>
+              Search the web
+            </button>
+          </div>
+        ) : (
+          <React.Fragment>
+            {otherHouse && (
+              <div className="rs-warn">
+                <Icon name="alert" size={14} /> The sources describe {rs.matched}. Check they're about this house before using these details.
+              </div>
+            )}
+            <div className="rs-grid">
+              <div>
+                <div className="pr-h">The house</div>
+                {houseRows.length ? houseRows : <div className="pr-none">No source online states this house's details.</div>}
+              </div>
+              <div>
+                {saleRows.length > 0 && (
+                  <React.Fragment>
+                    <div className="pr-h">Listing and sales</div>
+                    {saleRows}
+                  </React.Fragment>
+                )}
+                {rs.conflicts.length > 0 && (
+                  <React.Fragment>
+                    <div className="pr-h">Where the sources disagree</div>
+                    <ul className="rs-list">
+                      {rs.conflicts.map((c, i) => (
+                        <li key={i}>{c}</li>
+                      ))}
+                    </ul>
+                  </React.Fragment>
+                )}
+                {!saleRows.length && !rs.conflicts.length && (
+                  <React.Fragment>
+                    <div className="pr-h">Listing and sales</div>
+                    <div className="pr-none">No listing or sale found online.</div>
+                  </React.Fragment>
+                )}
+              </div>
+            </div>
+            {(hood.summary || hood.highlights.length > 0) && (
+              <div className="rs-hood">
+                <div className="pr-h">
+                  Neighborhood{hood.name ? `: ${hood.name}` : ""}
+                  <RsSrc ids={hood.src} sources={src} />
+                </div>
+                <div className="rs-hood-b">
+                  <div>
+                    {hood.summary && <p className="rs-sum">{hood.summary}</p>}
+                    {hood.highlights.length > 0 && (
+                      <ul className="rs-list">
+                        {hood.highlights.map((x, i) => (
+                          <li key={i}>{x}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  {(mk.price || mk.dom || mk.yoy) && (
+                    <div className="rs-mk">
+                      {[
+                        ["Median sale price", mk.price],
+                        ["Median days on market", mk.dom],
+                        ["Year over year", mk.yoy],
+                      ]
+                        .filter(([, v]) => v)
+                        .map(([l, v]) => (
+                          <div key={l}>
+                            <span>{l}</span>
+                            <b>{v}</b>
+                          </div>
+                        ))}
+                      <em>
+                        {[mk.area, mk.asOf].filter(Boolean).join(", ")}
+                        <RsSrc ids={mk.src} sources={src} />
+                      </em>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="pr-foot">
+              From listing and record sites Perplexity found, not the county's records: check anything you rely on against the source.{" "}
+              {src.length > 0 && (
+                <button className="link-btn" onClick={() => setAllSrc((x) => !x)} aria-expanded={allSrc}>
+                  {allSrc ? "Hide the sources" : `All ${src.length} sources`}
+                </button>
+              )}
+              {allSrc && (
+                <ol className="rs-all">
+                  {src.map((s) => (
+                    <li key={s.id + s.url}>
+                      <a href={s.url} target="_blank" rel="noopener noreferrer">
+                        {s.title || s.url}
+                      </a>{" "}
+                      <span>{rsSite(s.url)}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </React.Fragment>
+        )}
+        {!connected && a && !rs && <div className="pr-none">Connect Google to search: the research runs with your Kappa sign-in.</div>}
+        {err && <div className="tk-err">{err}</div>}
+      </div>
+    </section>
+  );
+}
+
+// ---------- the Investor brief ----------
+// One page in Hebrew for investors: the house, five simple numbers from the Flip analysis (purchase with closing
+// costs, rehab, holding and financing, selling costs, expected sale price) and how long the deal takes, why the
+// location works (written by Claude from the web research, editable), the area's market and a map. It's a public
+// page (brief.html) whose content travels in the link itself, after the #: nothing is stored on a server, the
+// browser doesn't send it anywhere, and a link keeps the numbers as they were when it was made. Open it to save a PDF.
+const BRIEF_CONTACT_KEY = "kappa_brief_contact";
+function briefFactsOf(rs, rec, sqft, yearBuilt) {
+  const f = (rs && rs.facts) || {};
+  const r = rec && !rec.none ? rec : {};
+  const v = (k) => (f[k] ? f[k].v : "");
+  const baths = f.baths ? rsNum(f.baths.v) : r.baths || 0;
+  return {
+    beds: rsNum(v("beds")) || r.beds || "",
+    baths: baths || "",
+    sqft: num(sqft) || rsNum(v("living_sqft")) || r.sqft || "",
+    year: num(yearBuilt) || rsNum(v("year_built")) || r.year || "",
+    basement: v("basement"),
+    parking: v("garage") || v("parking"),
+  };
+}
+function briefNumbersOf(m, arv, holdMonths) {
+  const R = (x) => Math.round(Number(x) || 0);
+  return { buy: R(m.purchase + m.totalBuying), rehab: R(m.repair + m.pmFee), pm: m.pmFee > 0, hold: R(m.totalHolding + m.totalFinancing), sell: R(m.totalSelling), sale: R(arv), months: Number(holdMonths) || 0 };
+}
+const b64url = (bytes) => {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+// the page's content → the part of the link after the # (deflate when the browser can, else plain)
+async function briefEncode(obj) {
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  if (typeof CompressionStream === "function" && typeof Response === "function" && typeof Blob === "function") {
+    try {
+      const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+      const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+      return "z=" + b64url(buf);
+    } catch (e) {}
+  }
+  return "j=" + b64url(raw);
+}
+const briefPage = () => {
+  try {
+    return new URL("brief.html", window.location.href).href.split("#")[0].split("?")[0];
+  } catch (e) {
+    return "brief.html";
+  }
+};
+// Claude writes the Hebrew text from the web research (and the house's details)
+const BRIEF_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "intro", "points", "basement", "parking"],
+  properties: { title: { type: "string" }, intro: { type: "string" }, points: { type: "array", items: { type: "string" } }, basement: { type: "string" }, parking: { type: "string" } },
+};
+function briefPrompt(ctx) {
+  const { address, facts, rs, nums } = ctx;
+  const hood = (rs && rs.hood) || {};
+  const mk = hood.market || {};
+  const lines = [
+    "You write the text of a one-page investment brief, in Hebrew, for Israeli investors who are considering joining Kappa Real Estate Investments in a US fix-and-flip deal.",
+    "",
+    `Property: ${address}`,
+    `House: ${[facts.beds && `${facts.beds} bedrooms`, facts.baths && `${facts.baths} bathrooms`, facts.sqft && `${facts.sqft} sq ft`, facts.year && `built ${facts.year}`, facts.basement && `basement: ${facts.basement}`, facts.parking && `parking: ${facts.parking}`].filter(Boolean).join("; ") || "no details"}`,
+    hood.name ? `Neighborhood: ${hood.name}` : "",
+    hood.summary ? `Neighborhood overview (from web sources): ${hood.summary}` : "No neighborhood research: write about the house and the city only, briefly.",
+    hood.highlights && hood.highlights.length ? `Highlights: ${hood.highlights.join(" | ")}` : "",
+    mk.price || mk.dom || mk.yoy ? `Local market (${[mk.area, mk.asOf].filter(Boolean).join(", ")}): median sale price ${mk.price || "?"}, median days on market ${mk.dom || "?"}, year over year ${mk.yoy || "?"}` : "",
+    "",
+    `The deal's numbers appear separately on the page as cards (purchase with closing costs ${fmt(nums.buy)}, rehab ${fmt(nums.rehab)}, holding and financing ${fmt(nums.hold)}, expected sale price ${fmt(nums.sale)}, about ${nums.months} months). Do not repeat these numbers in the text, and do not mention profit or returns.`,
+    "",
+    "Write:",
+    "- title: a short headline (up to 8 words) naming the neighborhood or city, e.g. “בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס”.",
+    "- intro: 2 to 4 sentences: where the house is and why the location supports selling it after the renovation, based only on the information above.",
+    "- points: 3 to 4 short points about the location and the local market (access, employers, amenities, how fast homes sell and at what prices, with the date of the data).",
+    "- basement and parking: the house's basement and parking in short Hebrew (e.g. “מרתף מלא, לא גמור”, “גראז' נפרד ל-2 רכבים”), or an empty string when unknown.",
+    "",
+    "Rules: natural, professional Israeli Hebrew; keep place and street names in English letters; use only the facts given here and invent no numbers; no promises, guarantees or superlatives; do not describe who lives there (race, religion, origin, family status), crime, safety or schools.",
+  ];
+  return lines.filter((x) => x !== "").join("\n");
+}
+async function writeBriefHebrew(apiKey, ctx) {
+  const call = async (structured) => {
+    const body = { model: CLAUDE_MODEL, max_tokens: 2000, messages: [{ role: "user", content: briefPrompt(ctx) + (structured ? "" : "\n\nAnswer with JSON only: {\"title\", \"intro\", \"points\": [], \"basement\", \"parking\"}.") }] };
+    if (structured) body.output_config = { format: { type: "json_schema", schema: BRIEF_SCHEMA } };
+    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: ANTHROPIC_HEADERS(apiKey), body: JSON.stringify(body) });
+    if (!r.ok) {
+      let msg = `Claude API ${r.status}`;
+      try {
+        const j = await r.json();
+        if (j && j.error && j.error.message) msg += ": " + j.error.message;
+      } catch (e) {}
+      const e = new Error(msg);
+      e.status = r.status;
+      throw e;
+    }
+    const j = await r.json();
+    const text = (j.content || [])
+      .filter((c) => c.type === "text")
+      .map((c) => c.text)
+      .join("");
+    return parseJsonLoose(text);
+  };
+  let out;
+  try {
+    out = await call(true);
+  } catch (e) {
+    if (e.status === 400 && /output_config|format|schema/i.test(e.message)) out = await call(false);
+    else throw e;
+  }
+  if (!out || !out.title) throw new Error("Claude's answer had no text");
+  return {
+    title: String(out.title || "").trim(),
+    intro: String(out.intro || "").trim(),
+    points: (Array.isArray(out.points) ? out.points : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 5),
+    basement: String(out.basement || "").trim(),
+    parking: String(out.parking || "").trim(),
+  };
+}
+
+function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, brief, setBrief, apiKey, userEmail, onLog, onClose, onGoResearch }) {
+  const b = brief || {};
+  const nums = briefNumbersOf(m, arv, holdMonths);
+  const auto = briefFactsOf(rs, rec, sqft, yearBuilt);
+  const facts = { ...auto, ...(b.facts || {}) };
+  const [street, city] = splitAddress((address || "").trim());
+  const mk = (rs && rs.hood && rs.hood.market) || {};
+  const hasMarket = !!(mk.price || mk.dom || mk.yoy);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [link, setLink] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [geo, setGeo] = useState((rec && rec.geo && rec.geo.lat ? rec.geo : null) || null);
+  const contact = b.contact != null ? b.contact : (() => {
+    try {
+      return localStorage.getItem(BRIEF_CONTACT_KEY) || "";
+    } catch (e) {
+      return "";
+    }
+  })() || (userEmail ? `Kappa Real Estate Investments · ${userEmail}` : "Kappa Real Estate Investments");
+  const set = (k, v) => setBrief({ ...b, [k]: v });
+  const setFact = (k, v) => setBrief({ ...b, facts: { ...auto, ...(b.facts || {}), [k]: v } });
+  const showSell = b.showSell !== false;
+  const showMarket = hasMarket && b.showMarket !== false;
+  const showMap = b.showMap !== false;
+  // where the house is, for the page's map: the county lookup's point, else the Census geocoder (kept in this browser)
+  useEffect(() => {
+    if (geo || !showMap || !address) return;
+    let gone = false;
+    const key = String(address).trim().toLowerCase();
+    const cached = readGeo()[key];
+    if (cached && cached.lat) {
+      setGeo(cached);
+      return;
+    }
+    utilGeocode(address, [])
+      .then((g) => {
+        if (gone || !g) return;
+        const all = readGeo();
+        all[key] = { lat: g.lat, lon: g.lon };
+        writeGeo(all);
+        setGeo({ lat: g.lat, lon: g.lon });
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [address, showMap]);
+  const payload = {
+    v: 1,
+    d: todayISO(),
+    a: street,
+    c: city,
+    g: showMap && geo && geo.lat ? [Math.round(geo.lat * 1e5) / 1e5, Math.round(geo.lon * 1e5) / 1e5] : null,
+    t: b.title || "",
+    i: b.intro || "",
+    p: (b.points || []).filter(Boolean),
+    f: { bd: rsNum(facts.beds) || "", ba: rsNum(facts.baths) || "", sf: rsNum(facts.sqft) || "", yr: rsNum(facts.year) || "", bs: b.basementHe != null ? b.basementHe : facts.basement || "", pk: b.parkingHe != null ? b.parkingHe : facts.parking || "" },
+    n: { b: nums.buy, r: nums.rehab, pm: nums.pm ? 1 : 0, h: nums.hold, s: showSell ? nums.sell : null, v: nums.sale, m: nums.months },
+    k: showMarket ? { pr: mk.price || "", dom: mk.dom || "", yoy: mk.yoy || "", as: mk.asOf || "", ar: mk.area || "" } : null,
+    o: contact,
+  };
+  const key = JSON.stringify(payload);
+  useEffect(() => {
+    let gone = false;
+    const t = setTimeout(() => {
+      briefEncode(payload).then((frag) => !gone && setLink(briefPage() + "#" + frag));
+    }, 250);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [key]);
+  const write = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const out = await writeBriefHebrew(apiKey, { address, facts: auto, rs, nums });
+      setBrief({ ...b, title: out.title, intro: out.intro, points: out.points, basementHe: out.basement || null, parkingHe: out.parking || null, at: new Date().toISOString(), by: userEmail || "" });
+    } catch (e) {
+      setErr(e.message || "Claude didn't answer");
+    }
+    setBusy(false);
+  };
+  const ready = !!(link && (b.title || b.intro));
+  const logged = useRef(false);
+  const shared = (how) => {
+    if (logged.current) return;
+    logged.current = true;
+    onLog && onLog(`Investor brief ${how}`);
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
+      shared("link copied");
+    } catch (e) {
+      window.prompt("Copy the link", link);
+    }
+  };
+  const waText = `${b.title || "הזדמנות השקעה"}\n${street}${city ? ", " + city : ""}\n${link}`;
+  const saveContact = (v) => {
+    set("contact", v);
+    try {
+      localStorage.setItem(BRIEF_CONTACT_KEY, v);
+    } catch (e) {}
+  };
+  const numRows = [
+    ["Purchase, with closing costs", nums.buy],
+    [nums.pm ? "Rehab, with project management" : "Rehab", nums.rehab],
+    ["Holding and financing", nums.hold],
+    ["Selling costs", nums.sell, "showSell"],
+    ["Expected sale price (ARV)", nums.sale],
+  ];
+  return (
+    <Modal kicker="Flip analysis" title="Investor brief" width={1060} onClose={onClose}>
+      <div className="ib">
+        <div className="ib-form">
+          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF from the same page. The numbers are the Flip analysis's as they are now; a link keeps them as of the day it was made.</p>
+          {!rs && (
+            <div className="rs-warn">
+              <Icon name="alert" size={14} /> No web research for this address yet, so there's no neighborhood overview to write from.{" "}
+              {onGoResearch && (
+                <button className="link-btn" onClick={onGoResearch}>
+                  Property data › Web research
+                </button>
+              )}
+            </div>
+          )}
+          <div className="ib-sec">
+            <div className="ib-sec-h">
+              <b>The text (Hebrew)</b>
+              {apiKey ? (
+                <button style={btnPrimary()} onClick={write} disabled={busy}>
+                  <Icon name="edit" size={14} /> {busy ? "Claude is writing…" : b.title ? "Write it again with Claude" : "Write it with Claude"}
+                </button>
+              ) : (
+                <span className="ib-mut">Add the Claude API key in Settings to have it written; or write it here.</span>
+              )}
+            </div>
+            {err && <div className="tk-err">{err}</div>}
+            <label className="ib-f">
+              <span>Headline</span>
+              <input dir="rtl" value={b.title || ""} onChange={(e) => set("title", e.target.value)} placeholder="בית לשיפוץ ב…" />
+            </label>
+            <label className="ib-f">
+              <span>Why the location</span>
+              <textarea dir="rtl" rows={4} value={b.intro || ""} onChange={(e) => set("intro", e.target.value)} />
+            </label>
+            <label className="ib-f">
+              <span>Points (one per line)</span>
+              <textarea dir="rtl" rows={4} value={(b.points || []).join("\n")} onChange={(e) => set("points", e.target.value.split("\n"))} />
+            </label>
+          </div>
+          <div className="ib-sec">
+            <div className="ib-sec-h">
+              <b>The house</b>
+            </div>
+            <div className="ib-facts">
+              {[
+                ["beds", "Bedrooms"],
+                ["baths", "Bathrooms"],
+                ["sqft", "Sq ft"],
+                ["year", "Year built"],
+              ].map(([k, l]) => (
+                <label className="ib-f" key={k}>
+                  <span>{l}</span>
+                  <input inputMode="decimal" value={facts[k] || ""} onChange={(e) => setFact(k, e.target.value)} />
+                </label>
+              ))}
+              <label className="ib-f ib-wide">
+                <span>Basement</span>
+                <input dir="rtl" value={b.basementHe != null ? b.basementHe : facts.basement || ""} onChange={(e) => set("basementHe", e.target.value)} />
+              </label>
+              <label className="ib-f ib-wide">
+                <span>Parking</span>
+                <input dir="rtl" value={b.parkingHe != null ? b.parkingHe : facts.parking || ""} onChange={(e) => set("parkingHe", e.target.value)} />
+              </label>
+            </div>
+          </div>
+          <div className="ib-sec">
+            <div className="ib-sec-h">
+              <b>The numbers</b>
+              <span className="ib-mut">from the Flip analysis</span>
+            </div>
+            {numRows.map(([l, v, opt]) => (
+              <div className={"ib-num" + (opt && !showSell ? " off" : "")} key={l}>
+                {opt ? (
+                  <label className="ib-chk">
+                    <input type="checkbox" checked={showSell} onChange={(e) => set("showSell", e.target.checked)} /> {l}
+                  </label>
+                ) : (
+                  <span>{l}</span>
+                )}
+                <b>{fmt(v)}</b>
+              </div>
+            ))}
+            <div className="ib-num">
+              <span>How long the deal takes</span>
+              <b>{nums.months ? `${nums.months} months` : "—"}</b>
+            </div>
+            {showSell ? null : <div className="ib-mut ib-note">Without the selling costs, sale price less the other costs reads higher than the deal's profit.</div>}
+          </div>
+          <div className="ib-sec">
+            <div className="ib-sec-h">
+              <b>On the page</b>
+            </div>
+            <label className="ib-chk">
+              <input type="checkbox" checked={showMarket} disabled={!hasMarket} onChange={(e) => set("showMarket", e.target.checked)} /> The area's market numbers{hasMarket ? ` (${[mk.area, mk.asOf].filter(Boolean).join(", ")})` : " (none in the research)"}
+            </label>
+            <label className="ib-chk">
+              <input type="checkbox" checked={showMap} onChange={(e) => set("showMap", e.target.checked)} /> A map of the location
+            </label>
+            <label className="ib-f">
+              <span>Contact line</span>
+              <input value={contact} onChange={(e) => saveContact(e.target.value)} />
+            </label>
+          </div>
+        </div>
+        <div className="ib-prev">
+          <div className="ib-prev-h">Preview</div>
+          {link ? <iframe title="Investor brief preview" src={link} className="ib-frame" /> : <div className="ib-frame ib-frame-ph">Preparing…</div>}
+        </div>
+      </div>
+      <div className="ib-actions">
+        {!ready && <span className="ib-mut">Write the headline or the text first.</span>}
+        <button style={btnGhost()} onClick={copy} disabled={!ready}>
+          <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy link"}
+        </button>
+        <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? `https://wa.me/?text=${encodeURIComponent(waText)}` : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("sent on WhatsApp")}>
+          <Icon name="chat" size={14} /> WhatsApp
+        </a>
+        <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? link : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("opened")}>
+          <Icon name="print" size={14} /> Open · save PDF
+        </a>
+        <button style={btnGhost()} onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Modal>
+  );
+}

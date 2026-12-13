@@ -1239,7 +1239,9 @@ async function fetchPublicRecords(address) {
   const at = new Date().toISOString();
   const zipOk = (z) => !p.zip || !String(z || "").trim() || String(z).trim().slice(0, 5) === p.zip;
   const preOk = (d) => !p.pre || !String(d || "").trim() || prDirs[prUp(d)] === p.pre;
-  const done = (rec, src) => (rec ? { ...rec, at, for: a } : { none: true, source: src, county, at, for: a });
+  // v116: where the house is and which county and state, for the web research and the Investor brief's map
+  const g = { lat: geo.lat, lon: geo.lon, state: geo.state || "", county };
+  const done = (rec, src) => (rec ? { ...rec, at, for: a, geo: g } : { none: true, source: src, county, at, for: a, geo: g });
   const C = prUp(county);
   if (geo.state === "OH" && C === "CUYAHOGA") {
     const check = (x) => prUp(x.par_addr).replace(/\s+/g, "") === p.num && prCore(x.par_street) === p.core && preOk(x.par_predir) && zipOk(x.par_zip);
