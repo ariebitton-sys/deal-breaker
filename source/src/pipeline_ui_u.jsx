@@ -58,6 +58,41 @@ const rsClean = (s) => String(s == null ? "" : s).replace(/\s*\[\d+(?:\s*[,–-]
 // a value the model wrote for "nothing found" ("Not stated in the result…", "N/A", "Unknown") counts as empty
 const rsNone = (v) => /^(n\/?a|unknown|none|no data|not (found|available|stated|listed|reported|provided|given)\b)/i.test(String(v || "").trim());
 const rsVal = (s) => (rsNone(rsClean(s)) ? "" : rsClean(s));
+// v119: the area's market as clean figures, whatever words came with them ("88 days (reported for the week ending
+// Dec 4)" → 88; "November 2026" → 2026-11; "46205 ZIP code" → ZIP 46205). A figure that can't be read is left out.
+const RS_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+function rsMarket(mk) {
+  const m = mk || {};
+  const s = (v) => String(v == null ? "" : v);
+  const price = (s(m.price).match(/\$\s?\d[\d,]*(?:\.\d+)?\s?[KkMm]?(?![A-Za-z])/) || [""])[0].replace(/\s/g, "");
+  const dm = s(m.dom).match(/\d{1,4}/);
+  const ym = s(m.yoy).match(/([+\-\u2212\u2013]?)\s?(\d+(?:\.\d+)?)\s?%/);
+  let sign = ym ? ym[1] : "";
+  if (ym && !sign) sign = /\b(down|declin|decreas|fell|drop|lower)/i.test(s(m.yoy)) ? "-" : /\b(up|increas|rose|gain|higher)/i.test(s(m.yoy)) ? "+" : "";
+  const yoy = ym ? `${sign === "+" ? "+" : sign ? "\u2212" : ""}${ym[2]}%` : "";
+  // the month of the data: from as_of, else wherever the model wrote it
+  let asOf = "";
+  for (const t of [m.asOf, m.area, m.price, m.dom].map(s)) {
+    let x = t.match(/^(\d{4})-(\d{2})$/) || t.match(/\b(\d{4})-(\d{2})\b/);
+    if (x) {
+      asOf = `${x[1]}-${x[2]}`;
+      break;
+    }
+    x = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(?:\d{1,2},?\s+)?(\d{4})\b/i);
+    if (x) {
+      asOf = `${x[2]}-${String(RS_MONTHS.indexOf(x[1].toLowerCase()) + 1).padStart(2, "0")}`;
+      break;
+    }
+  }
+  if (!asOf) asOf = (s(m.asOf).match(/\b(20\d{2})\b/) || [""])[0];
+  const zip = (s(m.area).match(/\b\d{5}\b/) || [])[0];
+  const area = zip ? `ZIP ${zip}` : rsClean(m.area).split(/[;(]/)[0].replace(/,?\s*\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}.*$/i, "").trim().slice(0, 40);
+  return { area, price, dom: dm ? dm[0] : "", yoy, asOf, src: Array.isArray(m.src) ? m.src : [] };
+}
+const rsMonth = (iso) => {
+  const x = /^(\d{4})-(\d{2})$/.exec(iso || "");
+  return x ? `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+x[2] - 1]} ${x[1]}` : iso || "";
+};
 // the n8n answer → what the deal keeps
 function rsNormalize(j, a) {
   const d = (j && j.data) || {};
@@ -92,7 +127,7 @@ function rsNormalize(j, a) {
       summary: briefScrub(rsClean(h.summary)),
       highlights: (Array.isArray(h.highlights) ? h.highlights : []).map((x) => briefScrub(rsClean(x))).filter(Boolean).slice(0, 6),
       src: ids(h.source_ids),
-      market: { area: rsVal(mk.area), price: rsVal(mk.median_sale_price), dom: rsVal(mk.median_days_on_market), yoy: rsVal(mk.yoy_change), asOf: rsVal(mk.as_of), src: ids(mk.source_ids) },
+      market: rsMarket({ area: rsVal(mk.area), price: rsVal(mk.median_sale_price), dom: rsVal(mk.median_days_on_market), yoy: rsVal(mk.yoy_change), asOf: rsVal(mk.as_of), src: ids(mk.source_ids) }),
     },
     sources: (Array.isArray(j && j.sources) ? j.sources : [])
       .filter((s) => s && /^https?:\/\//i.test(s.url || ""))
@@ -178,7 +213,7 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
       </div>
     ) : null;
   const hood = (rs && rs.hood) || {};
-  const mk = hood.market || {};
+  const mk = rsMarket(hood.market);
   const houseRows = RS_HOUSE.map(row).filter(Boolean);
   const saleRows = RS_SALE.map(row).filter(Boolean);
   // the sources describe another house number than the deal's
@@ -276,7 +311,7 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
                     <div className="rs-mk">
                       {[
                         ["Median sale price", mk.price],
-                        ["Median days on market", mk.dom],
+                        ["Median days on market", mk.dom ? `${mk.dom} days` : ""],
                         ["Year over year", mk.yoy],
                       ]
                         .filter(([, v]) => v)
@@ -287,7 +322,7 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
                           </div>
                         ))}
                       <em>
-                        {[mk.area, mk.asOf].filter(Boolean).join(", ")}
+                        {[mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")}
                         <RsSrc ids={mk.src} sources={src} />
                       </em>
                     </div>
@@ -386,7 +421,7 @@ const BRIEF_SCHEMA = {
 function briefPrompt(ctx) {
   const { address, facts, rs, nums } = ctx;
   const hood = (rs && rs.hood) || {};
-  const mk = hood.market || {};
+  const mk = rsMarket(hood.market);
   const lines = [
     "You write the text of a one-page investment brief, in Hebrew, for Israeli investors who are considering joining Kappa Real Estate Investments in a US fix-and-flip deal.",
     "",
@@ -395,7 +430,7 @@ function briefPrompt(ctx) {
     hood.name ? `Neighborhood: ${hood.name}` : "",
     hood.summary ? `Neighborhood overview (from web sources): ${hood.summary}` : "No neighborhood research: write about the house and the city only, briefly.",
     hood.highlights && hood.highlights.length ? `Highlights: ${hood.highlights.join(" | ")}` : "",
-    mk.price || mk.dom || mk.yoy ? `Local market (${[mk.area, mk.asOf].filter(Boolean).join(", ")}): median sale price ${mk.price || "?"}, median days on market ${mk.dom || "?"}, year over year ${mk.yoy || "?"}` : "",
+    mk.price || mk.dom || mk.yoy ? `Local market (${[mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")}): median sale price ${mk.price || "?"}, median days on market ${mk.dom || "?"}, year over year ${mk.yoy || "?"}` : "",
     "",
     `The deal's numbers appear separately on the page as cards (purchase with closing costs ${fmt(nums.buy)}, rehab ${fmt(nums.rehab)}, holding and financing ${fmt(nums.hold)}, expected sale price ${fmt(nums.sale)}, about ${nums.months} months). Do not repeat these numbers in the text, and do not mention profit or returns.`,
     "",
@@ -406,6 +441,8 @@ function briefPrompt(ctx) {
     "- basement and parking: the house's basement and parking in short Hebrew (e.g. “מרתף מלא, לא גמור”, “גראז' נפרד ל-2 רכבים”), or an empty string when unknown.",
     "",
     "Rules: natural, professional Israeli Hebrew; keep place and street names in English letters; use only the facts given here and invent no numbers; no promises, guarantees or superlatives; do not describe who lives there (race, religion, origin, family status), crime, safety or schools.",
+    "Never name websites, apps or data sources (Homes.com, Zillow, Redfin, Realtor.com, Trulia, city or neighborhood guides…), and never write about the information itself: nothing about what a source says or doesn't say, how places are labelled, which figures are missing, or how a figure was measured (weekly, monthly). Leave out what isn't known, without saying so.",
+    "Hebrew word order: start every sentence and every point with a Hebrew word; use English letters only for the proper names of streets, places and businesses.",
     "State every fact directly, as the brief's own words. Never say where a fact came from or that it was reported: no “לפי המודעה”, “על פי המודעה”, “לפי המקורות”, “לפי Zillow”, “המודעה מציינת”, “כפי שמופיע”, “מדווח”, “נטען”, and no mention of listings, ads, websites, sources or research. Leave out a fact rather than hedge it. This text goes to investors.",
   ];
   return lines.filter((x) => x !== "").join("\n");
@@ -426,16 +463,35 @@ const SCRUB = [
   [/(^|[.!?]\s+)(?:according to|per|as (?:stated|noted|listed|described) (?:in|on|by))\s+(?:the\s+)?(?:listings?|sources?|search results?|zillow|redfin|realtor\.com|website|data)[^,.]{0,40},\s*(\w)/gi, (m, a, c) => a + c.toUpperCase()],
   [/(?:the\s+)?(?:listing|sources?)\s+(?:says|states|notes|mentions|indicates|indicate|describes)\s+(?:that\s+)?(\w)/gi, (m, c) => c.toUpperCase()],
 ];
+// v119: a sentence that names a website or talks about the sources or the data goes altogether (Arie: no
+// "Homes.com ממקם את הכתובת…", "המקורות אינם מציינים…"); a "…, ללא נתוני מרחק" clause goes too
+const META_SENT = new RegExp(
+  [
+    "\\b(?:homes\\.com|zillow|redfin|realtor(?:\\.com)?|trulia|propertyshark|movoto|estately|rocket homes|compass\\.com|loopnet|niche\\.com|bestplaces|city-data|walk score|walkscore|google maps)\\b",
+    "(?:^|[\\s(\"'])(?:ה|ו|וה|ש|שה|ב|מה)?מקורות?(?=[\\s,.;:)\"']|$)",
+    "מדריכי (?:ה)?(?:עיר|שכונות)",
+    "(?:ה)?תיוג|מתויג|מתוייג",
+    "אינ(?:ם|ו|ן|נה) מציינ|לא (?:מצוינ|צוינ|מצויינ)|לא ידוע|נתון שבועי|חציון חודשי|נתונים חלקיים",
+    "\\b(?:sources?|listings?) (?:say|says|state|states|differ|vary|indicate|don't|do not)\\b",
+  ].join("|"),
+  "i",
+);
+const META_CLAUSE = /,?\s*(?:אך|אולם|אם כי)?\s*(?:ללא|בלי|אין)\s+(?:נתוני|נתונים|מידע|פרטים)[^.,;]*/g;
+const briefSentences = (x) => x.match(/(?:[^.!?]|[.!?](?=\S))+(?:[.!?]+(?=\s|$)|$)/g) || [];
 const briefScrub = (t) => {
   let x = String(t == null ? "" : t);
   for (const [re, to] of SCRUB) x = x.replace(re, to);
+  x = x.replace(META_CLAUSE, "");
+  x = briefSentences(x)
+    .filter((sn) => !META_SENT.test(sn))
+    .join(" ");
   return x.replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim();
 };
 const briefScrubAll = (b) => ({
   ...b,
   title: briefScrub(b.title),
   intro: briefScrub(b.intro),
-  points: (b.points || []).map(briefScrub),
+  points: (b.points || []).map(briefScrub).filter(Boolean),
   ...(b.basementHe != null ? { basementHe: briefScrub(b.basementHe) } : {}),
   ...(b.parkingHe != null ? { parkingHe: briefScrub(b.parkingHe) } : {}),
 });
@@ -484,7 +540,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   const auto = briefFactsOf(rs, rec, sqft, yearBuilt);
   const facts = { ...auto, ...(b.facts || {}) };
   const [street, city] = splitAddress((address || "").trim());
-  const mk = (rs && rs.hood && rs.hood.market) || {};
+  const mk = rsMarket(rs && rs.hood && rs.hood.market);
   const hasMarket = !!(mk.price || mk.dom || mk.yoy);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -537,7 +593,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     p: (b.points || []).filter(Boolean),
     f: { bd: rsNum(facts.beds) || "", ba: rsNum(facts.baths) || "", sf: rsNum(facts.sqft) || "", yr: rsNum(facts.year) || "", bs: b.basementHe != null ? b.basementHe : facts.basement || "", pk: b.parkingHe != null ? b.parkingHe : facts.parking || "" },
     n: { b: nums.buy, r: nums.rehab, pm: nums.pm ? 1 : 0, h: nums.hold, s: showSell ? nums.sell : null, v: nums.sale, m: nums.months },
-    k: showMarket ? { pr: mk.price || "", dom: mk.dom || "", yoy: mk.yoy || "", as: mk.asOf || "", ar: mk.area || "" } : null,
+    k: showMarket ? { pr: mk.price, dom: mk.dom, yoy: mk.yoy, as: mk.asOf, ar: mk.area } : null,
     o: contact,
   };
   const key = JSON.stringify(payload);
@@ -727,7 +783,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
               <b>On the page</b>
             </div>
             <label className="ib-chk">
-              <input type="checkbox" checked={showMarket} disabled={!hasMarket} onChange={(e) => set("showMarket", e.target.checked)} /> The area's market numbers{hasMarket ? ` (${[mk.area, mk.asOf].filter(Boolean).join(", ")})` : " (none in the research)"}
+              <input type="checkbox" checked={showMarket} disabled={!hasMarket} onChange={(e) => set("showMarket", e.target.checked)} /> The area's market numbers{hasMarket ? ` (${[mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")})` : " (none in the research)"}
             </label>
             <label className="ib-chk">
               <input type="checkbox" checked={showMap} onChange={(e) => set("showMap", e.target.checked)} /> A map of the location

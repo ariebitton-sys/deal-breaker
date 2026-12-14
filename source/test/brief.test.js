@@ -78,7 +78,8 @@ async function openPage(hash) {
   const TIOGA = "635 Tioga Trl, Willoughby, OH 44094";
   drive.add(TIOGA + ".json", { address: TIOGA, sqft: 1000, yearBuilt: 1946, holdMonths: 4, arv: 210000, purchase: 120000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing", mgmt: { brief: { title: "בית לשיפוץ ב-Willoughby", intro: "לפי המודעה, בסביבה יש קרבה ל-Willoughby Park and Pool. הבית נבנה ב-1946.", points: ["המודעה מציינת שיש מרתף מלא", "10 דקות לכביש I-90 (לפי Zillow)"] } } });
   const claude = [];
-  const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: "הבית נמצא כ-5 מייל צפונית למרכז אינדיאנפוליס.", points: ["קרוב לרחוב College Ave", "לפי נתוני Redfin, בתים נמכרים תוך 21 יום (אוק׳ 2026)"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
+  const INTRO = "הבית נמצא כ-5 מייל צפונית למרכז אינדיאנפוליס.";
+  const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: INTRO + " Homes.com ממקם את הכתובת ב-Meridian Kessler, ואילו מדריכי העיר מתארים את האזור כ-SoBro. באזור מוזכרים Butler University ומעסיקים גדולים, ללא נתוני מרחק מדויקים מהבית.", points: ["קרוב לרחוב College Ave", "לפי נתוני Redfin, בתים נמכרים תוך 21 יום (אוק׳ 2026)"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
   const t = await boot({
     drive,
     settings: { clientId: "c", folderId: "f", anthropicKey: "sk-ant-x" },
@@ -123,7 +124,7 @@ async function openPage(hash) {
   assert(p0.n.v === 230000 && p0.n.r === 40000 && p0.n.m === 5 && p0.n.b >= 100000 && p0.n.h > 0 && p0.n.s > 0, "the link carries purchase with closing costs, rehab, holding and financing, selling costs, sale price and months");
   assert(p0.f.bd === 3 && p0.f.ba === 1.5 && p0.f.sf === 1240 && p0.f.yr === 1924 && p0.f.bs === "מרתף מלא, לא גמור", "the house from the web research (basement in Hebrew)");
   assert(p0.o === "Kappa Real Estate Investments · ofer@kappainv.com", "the contact is Ofer");
-  assert(p0.k && p0.k.pr === "$265,000" && p0.k.as === "Oct 2026" && Array.isArray(p0.g) && p0.g.length === 2, "the area's market and the map's point");
+  assert(p0.k && p0.k.pr === "$265,000" && p0.k.dom === "21" && p0.k.as === "2026-10" && p0.k.ar === "ZIP 46205" && Array.isArray(p0.g) && p0.g.length === 2, "the area's market and the map's point");
 
   console.log("2. Claude writes the Hebrew text from the web research; it can write it again");
   await click(btn(/Write it again with Claude/, md));
@@ -136,7 +137,9 @@ async function openPage(hash) {
   assert(/do not mention profit or returns/.test(prompt) && /crime, safety or schools/.test(prompt), "no profit or returns, no fair-housing topics");
   assert(/Never say where a fact came from/.test(prompt) && /לפי המודעה/.test(prompt), "the text states facts directly: no “לפי המודעה” and the like");
   assert(t.modal().querySelector('input[dir="rtl"]').value === HE.title && /College Ave/.test(t.modal().querySelectorAll("textarea")[1].value), "the headline and points, editable, right to left");
-  await setVal(t.modal().querySelectorAll("textarea")[0], HE.intro + " ליד פארקים.");
+  assert(t.modal().querySelectorAll("textarea")[0].value === INTRO + " באזור מוזכרים Butler University ומעסיקים גדולים.", "no website, no remarks about the sources or missing data");
+  assert(/Never name websites/.test(prompt) && /start every sentence and every point with a Hebrew word/.test(prompt), "Claude is told: no websites, Hebrew word order");
+  await setVal(t.modal().querySelectorAll("textarea")[0], INTRO + " ליד פארקים.");
   await sleep(400);
   await wait();
   const p1 = payloadOf(linkOf());
@@ -189,6 +192,7 @@ async function openPage(hash) {
   let pg = await openPage("#" + appLink.split("#")[1]);
   let d = pg.doc;
   assert(!d.getElementById("pg").hidden && d.getElementById("title").textContent === HE.title && d.documentElement.dir === "rtl", "the headline, right to left");
+  assert(d.querySelector("#title bdi") && d.querySelector("#title bdi").textContent === "Meridian-Kessler" && [...d.querySelectorAll("#points bdi")].some((x) => x.textContent === "College Ave"), "English names set apart so they don't scramble the Hebrew");
   assert(d.getElementById("street").textContent === "4623 Carrollton Ave" && d.getElementById("city").textContent === "Indianapolis, IN 46205", "the address");
   const chips = [...d.querySelectorAll(".chip")].map((c) => c.textContent);
   assert(chips.includes("3 חדרי שינה") && chips.includes("1.5 חדרי רחצה") && chips.includes("1,240 sq ft") && !chips.some((c) => /מ״ר/.test(c)) && chips.includes("נבנה ב-1924") && chips.includes("מרתף מלא, לא גמור") && chips.includes("גראז' נפרד ל-2 רכבים"), "the house: beds, baths, size in sq ft and m², year, basement, parking");
@@ -201,10 +205,12 @@ async function openPage(hash) {
   assert(/^נכון ל-\d{1,2}\.\d{1,2}\.\d{4}$/.test(d.getElementById("date").textContent), "the date the numbers are from");
 
   console.log("6. A compressed link (what a phone makes), a tampered link, a broken link");
-  const data = { v: 1, d: "2026-12-13", a: "<img src=x onerror=alert(1)>", c: "Indianapolis", t: '<script>alert("x")</script>', i: "<b>bold</b>", p: ["<a href='javascript:1'>x</a>"], f: { bd: 2, ba: 1 }, n: { b: 1, r: 2, h: 3, s: 4, v: 5, m: 1 }, k: { pr: "$1", dom: "", yoy: "" }, o: "" };
+  const data = { v: 1, d: "2026-12-13", a: "<img src=x onerror=alert(1)>", c: "Indianapolis", t: '<script>alert("x")</script>', i: "<b>bold</b>", p: ["<a href='javascript:1'>x</a>"], f: { bd: 2, ba: 1 }, n: { b: 1, r: 2, h: 3, s: 4, v: 5, m: 1 }, k: { pr: "$295,750", dom: "88", yoy: "\u22122.3%", as: "2026-11", ar: "ZIP 46205" }, o: "" };
   pg = await openPage("#z=" + b64u(zlib.deflateRawSync(Buffer.from(JSON.stringify(data)))));
   d = pg.doc;
   assert(d.getElementById("title").textContent === data.t && !d.querySelector("#pg script, #pg img[src=x], #intro b, #points a, a[href^=javascript]") && d.getElementById("street").textContent === data.a && d.getElementById("intro").textContent === data.i, "everything from the link is text, never HTML");
+  const mkTxt = [...d.querySelectorAll("#mk div")].map((x) => x.textContent);
+  assert(mkTxt.includes("מחיר מכירה חציוני$295,750") && mkTxt.includes("ימים בשוק (חציון)88 ימים") && mkTxt.includes("שינוי משנה שעברה\u22122.3%") && d.getElementById("mkNote").textContent === "האזור: מיקוד 46205, נכון לנובמבר 2026.", "the area's market in Hebrew: 88 ימים, מיקוד 46205, נובמבר 2026");
   assert(d.querySelectorAll("#kpis .kpi").length === 4 && /חודש$/.test(d.querySelector(".dur").textContent) && d.getElementById("mapSec").hidden && d.getElementById("duo").classList.contains("solo") && d.getElementById("contactSec").hidden, "deflate link read; selling costs shown; one month; no map or contact when not given");
   assert([...d.querySelectorAll(".chip")].some((c) => c.textContent === "חדר רחצה 1"), "one bathroom in proper Hebrew");
   const noTitle = { ...data, t: "", c: "Willoughby, OH 44094" };

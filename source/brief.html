@@ -66,7 +66,8 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
 .mk{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
 .mk div{background:#F0FDFA;border:1px solid #CCFBF1;border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
 .mk span{font-size:12.5px;color:#0F766E;font-weight:500}
-.mk b{font-size:18px;font-weight:800;direction:ltr;text-align:right}
+.mk b{font-size:18px;font-weight:800;text-align:right}
+bdi{unicode-bidi:isolate}
 #map{height:260px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#E5E7EB}
 .maplink{display:inline-block;margin-top:8px;font-size:13px;color:#1D4ED8;text-decoration:none;font-weight:600}
 .contact{margin-top:14px;background:#fff;border:1px dashed #94A3B8;border-radius:18px;padding:14px 18px;display:flex;flex-direction:column;gap:2px;break-inside:avoid}
@@ -222,6 +223,35 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str(iso));
     return m ? +m[3] + "." + +m[2] + "." + m[1] : "";
   };
+  // v119: English inside Hebrew (street and place names) is set apart (bdi), so it can't scramble the Hebrew
+  // sentence around it; trailing punctuation stays with the Hebrew
+  var LATIN = /[A-Za-z0-9$@][A-Za-z0-9$%@'\u2019&.\/\-]*(?:[ ,\u00b7]+[A-Za-z0-9$@][A-Za-z0-9$%@'\u2019&.\/\-]*)*/g;
+  function rich(node, text) {
+    text = String(text == null ? "" : text);
+    node.textContent = "";
+    var at = 0;
+    var m;
+    LATIN.lastIndex = 0;
+    while ((m = LATIN.exec(text))) {
+      var run = m[0].replace(/[.,;:'\u2019\-]+$/, "");
+      if (!/[A-Za-z]/.test(run)) continue; // plain numbers sit fine in Hebrew
+      if (m.index > at) node.appendChild(document.createTextNode(text.slice(at, m.index)));
+      var b = document.createElement("bdi");
+      b.textContent = run;
+      node.appendChild(b);
+      at = m.index + run.length;
+      LATIN.lastIndex = at;
+    }
+    if (at < text.length) node.appendChild(document.createTextNode(text.slice(at)));
+    return node;
+  }
+  var HE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+  var heMonth = function (v) {
+    var m = /^(\d{4})-(\d{2})$/.exec(str(v));
+    if (m && +m[2] >= 1 && +m[2] <= 12) return HE_MONTHS[+m[2] - 1] + " " + m[1];
+    var y = /^\d{4}$/.exec(str(v));
+    return y ? y[0] : "";
+  };
   function bytesOf(b64) {
     var s = b64.replace(/-/g, "+").replace(/_/g, "/");
     while (s.length % 4) s += "=";
@@ -249,7 +279,7 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
   function chip(icon, text) {
     var c = el("span", "chip");
     c.appendChild(svg(icon, 16));
-    c.appendChild(el("span", "", text));
+    c.appendChild(rich(el("span"), text));
     return c;
   }
   function kpi(icon, tone, label, sub, value, cls) {
@@ -273,7 +303,7 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
     var town = city.split(",")[0].trim();
     var title = str(d.t, 200) || (town ? "בית לשיפוץ ב-" + town : "בית לשיפוץ");
     document.title = title + " · Kappa";
-    $("title").textContent = title;
+    rich($("title"), title);
     $("street").textContent = street;
     $("city").textContent = city;
     $("date").textContent = heDate(d.d) ? "נכון ל-" + heDate(d.d) : "";
@@ -317,29 +347,39 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
     var pts = (Array.isArray(d.p) ? d.p : []).map(function (x) {
       return str(x, 300);
     }).filter(Boolean).slice(0, 6);
-    $("intro").textContent = intro;
+    rich($("intro"), intro);
     $("intro").hidden = !intro;
     pts.forEach(function (p) {
       var li = el("li");
       var i = el("i");
       i.appendChild(svg("check", 14));
       li.appendChild(i);
-      li.appendChild(el("span", "", p));
+      li.appendChild(rich(el("span"), p));
       $("points").appendChild(li);
     });
     if (!intro && !pts.length) $("whySec").hidden = true;
     // the area's market
     var mk = d.k;
     if (mk && (mk.pr || mk.dom || mk.yoy)) {
-      [["מחיר מכירה חציוני", mk.pr], ["ימים בשוק (חציון)", mk.dom], ["שינוי שנתי", mk.yoy]].forEach(function (x) {
-        if (!str(x[1])) return;
+      // only clean figures (v119: the app sends the amount, the number of days, the percent, the month)
+      var pr = (str(mk.pr, 40).match(/^\$\d[\d,]*(\.\d+)?[KkMm]?$/) || [""])[0];
+      var dom = (str(mk.dom, 40).match(/^\d{1,4}$/) || [""])[0];
+      var yoy = (str(mk.yoy, 40).match(/^[+\u2212-]?\d+(\.\d+)?%$/) || [""])[0];
+      [["מחיר מכירה חציוני", pr], ["ימים בשוק (חציון)", dom ? dom + " ימים" : ""], ["שינוי משנה שעברה", yoy]].forEach(function (x) {
+        if (!x[1]) return;
         var box = el("div");
         box.appendChild(el("span", "", x[0]));
-        box.appendChild(el("b", "", str(x[1], 40)));
+        var v = el("b", "", x[1]);
+        if (x[1] !== dom + " ימים") v.dir = "ltr";
+        box.appendChild(v);
         $("mk").appendChild(box);
       });
-      var note = [str(mk.ar, 80), str(mk.as, 40)].filter(Boolean).join(", ");
-      $("mkNote").textContent = note ? "האזור: " + note + ". מתוך אתרי נדל״ן ציבוריים." : "מתוך אתרי נדל״ן ציבוריים.";
+      var zip = /^ZIP (\d{5})$/.exec(str(mk.ar, 60));
+      var area = zip ? "מיקוד " + zip[1] : str(mk.ar, 60);
+      var when = heMonth(mk.as);
+      var note = (area ? "האזור: " + area : "") + (when ? (area ? ", נכון ל" : "נכון ל") + when : "");
+      rich($("mkNote"), note ? note + "." : "");
+      if (!$("mk").children.length) $("mkSec").hidden = true;
     } else $("mkSec").hidden = true;
     // the map
     var g = Array.isArray(d.g) && d.g.length === 2 && isFinite(+d.g[0]) && isFinite(+d.g[1]) ? [+d.g[0], +d.g[1]] : null;

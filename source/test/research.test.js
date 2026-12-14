@@ -29,9 +29,9 @@ const assert = (c, msg) => {
       conflicts: ["Zillow lists 3 bedrooms; Redfin lists 4."],
       neighborhood: {
         name: "Meridian-Kessler",
-        summary: "About 5 miles north of downtown Indianapolis, close to College Avenue's shops [1]. I-65 is 10 minutes away [2].",
+        summary: "About 5 miles north of downtown Indianapolis, close to College Avenue's shops [1]. Homes.com places the address in Meridian Kessler, while city guides call it SoBro. I-65 is 10 minutes away [2].",
         highlights: ["Walkable to College Ave shops and restaurants", "10 minutes to downtown"],
-        market: { area: "ZIP 46205", median_sale_price: "$265,000", median_days_on_market: "21", yoy_change: extra && extra.noYoy ? "Not stated in the result for October 2026" : "+4.1%", as_of: "Oct 2026", source_ids: [2] },
+        market: { area: "ZIP 46205", median_sale_price: "$265,000", median_days_on_market: extra && extra.noYoy ? "88 days (reported for the week ending Dec 4, 2026)" : "21", yoy_change: extra && extra.noYoy ? "Not stated in the result for October 2026" : "+4.1%", as_of: "Oct 2026", source_ids: [2] },
         source_ids: [1, 2],
       },
       ...(extra && extra.matched_address ? { matched_address: extra.matched_address } : {}),
@@ -103,6 +103,7 @@ const assert = (c, msg) => {
   assert(val("Listing status").startsWith("Off market") && val("Last sale price").startsWith("$84,000") && /Redfin lists 4/.test(card().textContent), "listing and sales, and where the sources disagree");
   const hood = card().querySelector(".rs-hood");
   assert(/Neighborhood: Meridian-Kessler/.test(hood.textContent) && /north of downtown Indianapolis, close to College Avenue's shops\. I-65/.test(hood.textContent) && !/\[1\]/.test(hood.textContent), "the neighborhood overview, without the citation marks");
+  assert(!/Homes\.com|city guides/.test(hood.textContent), "no sentence naming a website or talking about the sources");
   assert(/\$265,000/.test(hood.textContent) && /\+4\.1%/.test(hood.textContent) && /ZIP 46205, Oct 2026/.test(hood.textContent), "the area's market with its date");
   await click(btn(/All 2 sources/, card()));
   assert(card().querySelectorAll(".rs-all li").length === 2, "only web addresses are kept as sources (not javascript:)");
@@ -163,6 +164,7 @@ const assert = (c, msg) => {
   await click(nav(/^Property data$/));
   assert(t.field("Square feet").value === "1500" && val("Living area").startsWith("1,320 sq ft (deal: 1,500)"), "the deal's 1,500 sq ft kept, the difference shown");
   assert(!/Year over year/.test(card().querySelector(".rs-mk").textContent) && !/Not stated/.test(card().textContent), "a market figure the sources don't give is left out, not shown as 'Not stated'");
+  assert(/88 days/.test(card().querySelector(".rs-mk").textContent) && !/reported for the week/.test(card().textContent), "only the figure of a wordy market value: 88 days");
 
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));
   console.log("\nALL RESEARCH TESTS PASSED");
