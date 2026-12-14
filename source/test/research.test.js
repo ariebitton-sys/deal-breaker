@@ -28,7 +28,7 @@ const assert = (c, msg) => {
       facts,
       conflicts: ["Zillow lists 3 bedrooms; Redfin lists 4."],
       neighborhood: {
-        name: "Meridian-Kessler",
+        name: "Meridian-Kessler (sources use both labels)",
         summary: "About 5 miles north of downtown Indianapolis, close to College Avenue's shops [1]. Homes.com places the address in Meridian Kessler, while city guides call it SoBro. I-65 is 10 minutes away [2].",
         highlights: ["Walkable to College Ave shops and restaurants", "10 minutes to downtown"],
         market: { area: "ZIP 46205", median_sale_price: "$265,000", median_days_on_market: extra && extra.noYoy ? "88 days (reported for the week ending Dec 4, 2026)" : "21", yoy_change: extra && extra.noYoy ? "Not stated in the result for October 2026" : "+4.1%", as_of: "Oct 2026", source_ids: [2] },
@@ -50,7 +50,8 @@ const assert = (c, msg) => {
     { field: "living_sqft", value: "1,240 sq ft", source_ids: [2] },
     { field: "year_built", value: "1924", source_ids: [2] },
     { field: "basement", value: "Full, unfinished", source_ids: [1] },
-    { field: "garage", value: "Detached, 2 cars", source_ids: [2] },
+    { field: "garage", value: "Detached garage; car count not stated", source_ids: [2] },
+    { field: "lot_sqft", value: "5,797–5,798 sq ft (sources differ)", source_ids: [1, 2] },
     { field: "heating", value: "Unknown", source_ids: [] },
     { field: "listing_status", value: "Off market", source_ids: [1] },
     { field: "last_sale_price", value: "$84,000", source_ids: [2] },
@@ -94,24 +95,25 @@ const assert = (c, msg) => {
   await wait(12);
   assert(calls.length === 1 && calls[0].address === CARR && /^tok\d+$/.test(calls[0].googleToken), "one call to n8n with the address and the Google sign-in (Perplexity's key stays in n8n)");
   await click(nav(/^Property data$/));
-  assert(/Perplexity, 12\/13\/2026 · \$0\.014/.test(card().querySelector(".dcard-r").textContent), "who answered, when and what it cost");
-  assert(val("Bedrooms").startsWith("3") && val("Bathrooms").startsWith("1.5 (1 full, 1 half)") && val("Basement").startsWith("Full, unfinished") && val("Garage").startsWith("Detached, 2 cars"), "beds, baths (full and half), basement and garage");
+  assert(card().querySelector(".dcard-r").textContent === "Perplexity, 12/13/2026" && /\$0\.014/.test(card().querySelector(".dcard-r").title), "who answered and when (the cost on hover)");
+  assert(val("Bedrooms").startsWith("3") && val("Bathrooms").startsWith("1.5 (1 full, 1 half)") && val("Basement").startsWith("Full, unfinished") && val("Garage") === "Detached garage" && val("Lot") === "5,797–5,798 sq ft", "beds, baths (full and half), basement, garage; values without remarks (“car count not stated”, “(sources differ)”)");
   assert(val("Living area").startsWith("1,240 sq ft") && val("Year built").startsWith("1924"), "size and year built");
   assert(!rsRow("Heating"), "an 'Unknown' value isn't shown");
-  const links = [...rsRow("Bedrooms").querySelectorAll(".rs-src a")];
-  assert(links.length === 2 && links[0].textContent === "Zillow" && links[1].textContent === "Redfin" && /zillow\.com/.test(links[0].href) && links[0].target === "_blank", "each fact links to its sources");
-  assert(val("Listing status").startsWith("Off market") && val("Last sale price").startsWith("$84,000") && /Redfin lists 4/.test(card().textContent), "listing and sales, and where the sources disagree");
+  assert(!card().querySelector("a") && !/Zillow|Redfin/.test(card().querySelector(".rs-grid").textContent.replace(/The sources disagree.*$/, "")), "no source links or site names on the card");
+  assert(val("Listing status").startsWith("Off market") && val("Last sale price").startsWith("$84,000"), "listing and sales");
+  assert(!/Redfin lists 4/.test(card().textContent) && /The sources disagree on one detail/.test(card().textContent), "where the sources disagree: one folded line");
+  await click(btn(/The sources disagree on one detail/, card()));
+  assert(/Redfin lists 4/.test(card().textContent), "it opens on a click");
   const hood = card().querySelector(".rs-hood");
-  assert(/Neighborhood: Meridian-Kessler/.test(hood.textContent) && /north of downtown Indianapolis, close to College Avenue's shops\. I-65/.test(hood.textContent) && !/\[1\]/.test(hood.textContent), "the neighborhood overview, without the citation marks");
+  assert(hood.querySelector(".pr-h").textContent === "Neighborhood: Meridian-Kessler" && /north of downtown Indianapolis, close to College Avenue's shops\. I-65/.test(hood.textContent) && !/\[1\]/.test(hood.textContent), "the neighborhood overview, without the citation marks");
   assert(!/Homes\.com|city guides/.test(hood.textContent), "no sentence naming a website or talking about the sources");
   assert(/\$265,000/.test(hood.textContent) && /\+4\.1%/.test(hood.textContent) && /ZIP 46205, Oct 2026/.test(hood.textContent), "the area's market with its date");
-  await click(btn(/All 2 sources/, card()));
-  assert(card().querySelectorAll(".rs-all li").length === 2, "only web addresses are kept as sources (not javascript:)");
+  assert(!/All \d+ sources/.test(card().textContent), "no list of sources");
   assert(t.field("Square feet").value === "1240" && t.field("Year built").value === "1924", "an empty size and year built filled in from the web");
   await sleep(1700);
   await wait(10);
   const s1 = saved(fC);
-  assert(s1.mgmt.research && s1.mgmt.research.for === CARR && s1.mgmt.research.facts.beds.v === "3" && s1.mgmt.research.hood.name === "Meridian-Kessler" && s1.sqft === 1240, "kept with the deal (saved by itself)");
+  assert(s1.mgmt.research && s1.mgmt.research.for === CARR && s1.mgmt.research.facts.beds.v === "3" && s1.mgmt.research.hood.name === "Meridian-Kessler (sources use both labels)" && s1.mgmt.research.sources.length === 2 && s1.sqft === 1240, "kept with the deal (saved by itself)");
 
   console.log("3. Refresh: Perplexity's errors say what to do; the kept research stays");
   reply = () => ({ status: 502, body: { ok: false, error: "perplexity_credit" } });
@@ -150,7 +152,7 @@ const assert = (c, msg) => {
   await click(btn(/Search the web/, card()));
   await wait(12);
   assert(calls.length === b5 + 1 && calls[b5].address === OAK, "Search the web runs it");
-  assert(/The sources describe 14 Oak St/.test(card().textContent), "a warning when the sources describe another house number");
+  assert(/These details are for 14 Oak St/.test(card().textContent), "a warning when the sources describe another house number");
   await openDeal("4623 Carrollton");
   await sleep(1800);
   await wait();

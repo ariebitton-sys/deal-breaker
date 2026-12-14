@@ -44,16 +44,6 @@ const rsNum = (v) => {
   const m = String(v == null ? "" : v).replace(/,(?=\d{3}\b)/g, "").match(/-?\d+(\.\d+)?/);
   return m ? parseFloat(m[0]) : 0;
 };
-const rsSite = (url) => {
-  let h = "";
-  try {
-    h = new URL(url).hostname.replace(/^www\./, "");
-  } catch (e) {
-    return "";
-  }
-  const known = { "zillow.com": "Zillow", "redfin.com": "Redfin", "realtor.com": "Realtor.com", "homes.com": "Homes.com", "trulia.com": "Trulia", "propertyshark.com": "PropertyShark", "movoto.com": "Movoto", "estately.com": "Estately", "rocket.com": "Rocket Homes", "compass.com": "Compass" };
-  return known[h] || h;
-};
 const rsClean = (s) => String(s == null ? "" : s).replace(/\s*\[\d+(?:\s*[,–-]\s*\d+)*\]/g, "").replace(/\s+/g, " ").trim();
 // a value the model wrote for "nothing found" ("Not stated in the result…", "N/A", "Unknown") counts as empty
 const rsNone = (v) => /^(n\/?a|unknown|none|no data|not (found|available|stated|listed|reported|provided|given)\b)/i.test(String(v || "").trim());
@@ -169,53 +159,51 @@ async function fetchResearch(token, address, rec) {
   throw new Error(RS_ERR[code.split(" ")[0]] || `The research didn't come back (${r.status || "no answer"}${code ? `: ${code.slice(0, 120)}` : ""}).`);
 }
 
-function RsSrc({ ids, sources }) {
-  const list = [];
-  (ids || []).forEach((id) =>
-    (sources || []).forEach((s) => {
-      if (s.id === id && !list.some((x) => rsSite(x.url) === rsSite(s.url))) list.push(s);
-    }),
-  );
-  if (!list.length) return null;
-  return (
-    <span className="rs-src">
-      {list.slice(0, 3).map((s) => (
-        <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || s.url}>
-          {rsSite(s.url)}
-        </a>
-      ))}
-    </span>
-  );
-}
+// v120 (Arie: the sites aren't needed, and they cluttered the card): no source links. A value is the fact alone:
+// "(sources differ)", "car count not stated" and the like come off; the overview loses sentences about the sources
+// (also in research kept from before); the details the sources disagree on fold into one line.
+const rsFact = (v) =>
+  rsClean(v)
+    .replace(/\s*\([^)]*\b(?:sources?|listings?|differs?|vary|varies|reported|according)\b[^)]*\)/gi, "")
+    .split(/\s*;\s*/)
+    .filter((p) => p && !/\b(?:not (?:stated|given|specified|provided|reported|quantified)|unknown|n\/a|sources?)\b/i.test(p))
+    .join("; ")
+    .replace(/[;,\s]+$/, "")
+    .trim();
+const rsHoodName = (n) => rsClean(n).replace(/\s*\([^)]*\)/g, "").trim();
 
 function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt }) {
   const a = (address || "").trim();
   const busy = !!(status && status.busy);
   const err = status && status.err;
   const stale = rs && rs.for && a && rs.for.toLowerCase() !== a.toLowerCase();
-  const [allSrc, setAllSrc] = useState(false);
+  const [dis, setDis] = useState(false);
   const f = (rs && rs.facts) || {};
-  const src = (rs && rs.sources) || [];
   const dealDiff = (k, v) => {
     if (k === "living_sqft" && num(sqft) && rsNum(v) && Math.abs(rsNum(v) - num(sqft)) > 1) return ` (deal: ${num(sqft).toLocaleString("en-US")})`;
     if (k === "year_built" && num(yearBuilt) && rsNum(v) && rsNum(v) !== num(yearBuilt)) return ` (deal: ${num(yearBuilt)})`;
     return "";
   };
-  const row = ([k, l]) =>
-    f[k] ? (
-      <div className="pr-row rs-row" key={k}>
+  const row = ([k, l]) => {
+    const v = f[k] ? rsFact(f[k].v) : "";
+    return v ? (
+      <div className="pr-row" key={k}>
         <span>{l}</span>
         <b>
-          {f[k].v}
-          {dealDiff(k, f[k].v)}
-          <RsSrc ids={f[k].src} sources={src} />
+          {v}
+          {dealDiff(k, v)}
         </b>
       </div>
     ) : null;
+  };
   const hood = (rs && rs.hood) || {};
+  const hoodName = rsHoodName(hood.name);
+  const summary = briefScrub(hood.summary);
+  const highlights = (hood.highlights || []).map(briefScrub).filter(Boolean);
   const mk = rsMarket(hood.market);
   const houseRows = RS_HOUSE.map(row).filter(Boolean);
   const saleRows = RS_SALE.map(row).filter(Boolean);
+  const conflicts = (rs && rs.conflicts) || [];
   // the sources describe another house number than the deal's
   const numOf = (s) => (String(s || "").match(/^\s*(\d+)/) || [])[1] || "";
   const otherHouse = rs && rs.matched && numOf(rs.matched) && numOf(a) && numOf(rs.matched) !== numOf(a);
@@ -228,9 +216,8 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
         </span>
         Web research
         {rs && !stale && (
-          <span className="dcard-r" title={rs.model ? `Perplexity (${rs.model})` : "Perplexity"}>
+          <span className="dcard-r" title={`Perplexity${rs.model ? ` (${rs.model})` : ""}${rs.cost ? `, $${rs.cost.toFixed(rs.cost < 0.1 ? 3 : 2)}` : ""}`}>
             Perplexity, {when}
-            {rs.cost ? ` · $${rs.cost.toFixed(rs.cost < 0.1 ? 3 : 2)}` : ""}
           </span>
         )}
         {a && rs && !stale && (
@@ -247,7 +234,7 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
         ) : !rs || stale ? (
           <div className="pr-empty">
             <p>
-              {stale ? "The address changed since the web was searched. " : ""}Beds, baths, basement, parking and the rest of the house's details from listing and record sites (Zillow, Redfin, the county…), each with its source, and a short neighborhood overview. Perplexity, a few cents per address.
+              {stale ? "The address changed since the web was searched. " : ""}Beds, baths, basement, parking and the rest of the house's details from listing and record sites on the web, and a short neighborhood overview. Perplexity, a few cents per address.
             </p>
             <button style={btnPrimary()} onClick={onRun} disabled={busy || !connected || !prReady(a)} title={!connected ? "Connect Google first" : prReady(a) ? "" : "A house number and a zip or state first"}>
               Search the web
@@ -257,51 +244,42 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
           <React.Fragment>
             {otherHouse && (
               <div className="rs-warn">
-                <Icon name="alert" size={14} /> The sources describe {rs.matched}. Check they're about this house before using these details.
+                <Icon name="alert" size={14} /> These details are for {rs.matched}. Check they're about this house before using them.
               </div>
             )}
             <div className="rs-grid">
               <div>
                 <div className="pr-h">The house</div>
-                {houseRows.length ? houseRows : <div className="pr-none">No source online states this house's details.</div>}
+                {houseRows.length ? houseRows : <div className="pr-none">No details for this house online.</div>}
+                {conflicts.length > 0 && (
+                  <div className="rs-dis">
+                    <button className="link-btn" onClick={() => setDis((x) => !x)} aria-expanded={dis}>
+                      {dis ? "Hide" : `The sources disagree on ${conflicts.length === 1 ? "one detail" : `${conflicts.length} details`}`}
+                    </button>
+                    {dis && (
+                      <ul className="rs-list">
+                        {conflicts.map((c, i) => (
+                          <li key={i}>{c}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
               <div>
-                {saleRows.length > 0 && (
-                  <React.Fragment>
-                    <div className="pr-h">Listing and sales</div>
-                    {saleRows}
-                  </React.Fragment>
-                )}
-                {rs.conflicts.length > 0 && (
-                  <React.Fragment>
-                    <div className="pr-h">Where the sources disagree</div>
-                    <ul className="rs-list">
-                      {rs.conflicts.map((c, i) => (
-                        <li key={i}>{c}</li>
-                      ))}
-                    </ul>
-                  </React.Fragment>
-                )}
-                {!saleRows.length && !rs.conflicts.length && (
-                  <React.Fragment>
-                    <div className="pr-h">Listing and sales</div>
-                    <div className="pr-none">No listing or sale found online.</div>
-                  </React.Fragment>
-                )}
+                <div className="pr-h">Listing and sales</div>
+                {saleRows.length ? saleRows : <div className="pr-none">No listing or sale found online.</div>}
               </div>
             </div>
-            {(hood.summary || hood.highlights.length > 0) && (
+            {(summary || highlights.length > 0 || mk.price || mk.dom || mk.yoy) && (
               <div className="rs-hood">
-                <div className="pr-h">
-                  Neighborhood{hood.name ? `: ${hood.name}` : ""}
-                  <RsSrc ids={hood.src} sources={src} />
-                </div>
+                <div className="pr-h">Neighborhood{hoodName ? `: ${hoodName}` : ""}</div>
                 <div className="rs-hood-b">
                   <div>
-                    {hood.summary && <p className="rs-sum">{hood.summary}</p>}
-                    {hood.highlights.length > 0 && (
+                    {summary && <p className="rs-sum">{summary}</p>}
+                    {highlights.length > 0 && (
                       <ul className="rs-list">
-                        {hood.highlights.map((x, i) => (
+                        {highlights.map((x, i) => (
                           <li key={i}>{x}</li>
                         ))}
                       </ul>
@@ -321,35 +299,13 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
                             <b>{v}</b>
                           </div>
                         ))}
-                      <em>
-                        {[mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")}
-                        <RsSrc ids={mk.src} sources={src} />
-                      </em>
+                      <em>{[mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")}</em>
                     </div>
                   )}
                 </div>
               </div>
             )}
-            <div className="pr-foot">
-              From listing and record sites Perplexity found, not the county's records: check anything you rely on against the source.{" "}
-              {src.length > 0 && (
-                <button className="link-btn" onClick={() => setAllSrc((x) => !x)} aria-expanded={allSrc}>
-                  {allSrc ? "Hide the sources" : `All ${src.length} sources`}
-                </button>
-              )}
-              {allSrc && (
-                <ol className="rs-all">
-                  {src.map((s) => (
-                    <li key={s.id + s.url}>
-                      <a href={s.url} target="_blank" rel="noopener noreferrer">
-                        {s.title || s.url}
-                      </a>{" "}
-                      <span>{rsSite(s.url)}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
+            <div className="pr-foot">From listing and record sites on the web, not the county's records.</div>
           </React.Fragment>
         )}
         {!connected && a && !rs && <div className="pr-none">Connect Google to search: the research runs with your Kappa sign-in.</div>}
@@ -459,6 +415,10 @@ const SCRUB = [
   // in the middle or at the end: "…, לפי המודעה." / "(לפי Zillow)"
   [new RegExp(`\\s*\\(\\s*(?:לפי|על[ -]פי)\\s*${SRC_WORDS}[^)]{0,30}\\)`, "g"), ""],
   [new RegExp(`,?\\s*(?:לפי|על[ -]פי)\\s*${SRC_WORDS}(?=[.,!?]|$)`, "gm"), ""],
+  // English, for the web research's overview: the remark comes off, the fact stays
+  [/\s+(?:named|described|mentioned|listed|identified|cited)\s+by\s+(?:the\s+)?(?:sources?|listings?|(?:indianapolis\s+)?(?:city|neighbou?rhood|city and neighbou?rhood)\s+guides|guides)/gi, ""],
+  [/,?\s*(?:though|but|although|while)\s+(?:the\s+)?(?:sources?|listings?)\b[^.;]*/gi, ""],
+  [/\b(?:was|is)\s+reported\s+as\b/gi, "was"],
   // English, for the web research's overview
   [/(^|[.!?]\s+)(?:according to|per|as (?:stated|noted|listed|described) (?:in|on|by))\s+(?:the\s+)?(?:listings?|sources?|search results?|zillow|redfin|realtor\.com|website|data)[^,.]{0,40},\s*(\w)/gi, (m, a, c) => a + c.toUpperCase()],
   [/(?:the\s+)?(?:listing|sources?)\s+(?:says|states|notes|mentions|indicates|indicate|describes)\s+(?:that\s+)?(\w)/gi, (m, c) => c.toUpperCase()],
@@ -473,6 +433,7 @@ const META_SENT = new RegExp(
     "(?:ה)?תיוג|מתויג|מתוייג",
     "אינ(?:ם|ו|ן|נה) מציינ|לא (?:מצוינ|צוינ|מצויינ)|לא ידוע|נתון שבועי|חציון חודשי|נתונים חלקיים",
     "\\b(?:sources?|listings?) (?:say|says|state|states|differ|vary|indicate|don't|do not)\\b",
+    "\\b(?:named by|described by|according to|per the|guides?|labell?(?:ed|ing)|labels? (?:differ|vary)|not quantif\\w*|not stated|was reported|reported as|source reports?|sourced)\\b",
   ].join("|"),
   "i",
 );
