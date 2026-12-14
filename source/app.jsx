@@ -1137,6 +1137,36 @@ async function driveBlob(token, fileId) {
   return r.blob();
 }
 const blobUrls = {};
+// v123: an attached file for the app's own viewer (DriveDocView). Drive's viewer in a frame needs Google's
+// cookies inside this site; phone browsers block them and Drive answers "401. That's an error", so the file is
+// read through the Drive API with the app's sign-in. A Google Doc, Sheet or Slides comes as a PDF.
+const DV_GAPPS_PDF = /^application\/vnd\.google-apps\.(document|spreadsheet|presentation|drawing)$/;
+const DV_IMG = /^image\/(jpeg|jpg|pjpeg|png|gif|webp|bmp|avif|svg\+xml)$/i;
+async function driveDocMeta(token, fileId) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=${encodeURIComponent("id,name,mimeType,size,thumbnailLink")}&supportsAllDrives=true`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) {
+    const e = new Error(`Drive: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return r.json();
+}
+async function driveDocBytes(token, fileId, asPdf) {
+  const url = asPdf
+    ? `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=application%2Fpdf`
+    : `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`;
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) {
+    const e = new Error(`Drive read: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return r.arrayBuffer();
+}
+// set by the App with its sign-in: load(file) → { kind: "pdf", data } | { kind: "img", data, mime } | { kind: "other", mime, thumb }
+const docView = { load: null };
 async function driveUploadFile(token, folderId, file) {
   const arrayBuffer = await file.arrayBuffer();
   const boundary = "kappa_file_bnd_xyz";
@@ -5104,6 +5134,20 @@ function App() {
     }),
     [accessToken],
   );
+  // v123: a file attached to an expense or a document, read with the signed-in account for the app's own viewer
+  docView.load = (f) =>
+    withAuthRetry(async (tok) => {
+      const id = f.driveFileId;
+      let mime = String(f.mimeType || "");
+      let meta = null;
+      if (mime !== "application/pdf" && !DV_IMG.test(mime)) {
+        meta = await driveDocMeta(tok, id);
+        mime = meta.mimeType || mime;
+      }
+      if (mime === "application/pdf" || DV_GAPPS_PDF.test(mime)) return { kind: "pdf", data: await driveDocBytes(tok, id, mime !== "application/pdf") };
+      if (DV_IMG.test(mime)) return { kind: "img", data: await driveDocBytes(tok, id, false), mime };
+      return { kind: "other", mime, thumb: meta && meta.thumbnailLink ? meta.thumbnailLink.replace(/=s\d+$/, "=s1600") : "" };
+    });
   // v113: the app's worker asks for the sign-in when it has none (it restarted) or Drive said it expired (fresh)
   const authRetryRef = useRef(null);
   authRetryRef.current = withAuthRetry;

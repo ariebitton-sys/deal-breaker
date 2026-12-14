@@ -244,6 +244,160 @@ function DocDropzone({ stage, src, analysesCount, onRead, onOpenSource, onShowDo
   );
 }
 
+// ---------- v123: an attached file shown with the app's own Google sign-in ----------
+// Drive's viewer in a frame (drive.google.com/file/d/…/preview) needs Google's cookies inside this site; phone
+// browsers block them and Drive answered "401. That's an error" (Ofer, Dec 2026, though the file was shared with
+// him). The file is read through the Drive API with the app's sign-in instead (docView.load in app.jsx): a PDF
+// (and a Google Doc, Sheet or Slides, as a PDF) is drawn page by page with PDF.js, a photo is shown as it is, and
+// anything else shows Drive's picture of it with a button to open it in Drive.
+const PDFJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const DDV_MAX_PAGES = 40;
+let pdfJsP = null;
+function loadPdfJs() {
+  const ready = (lib) => {
+    if (lib.GlobalWorkerOptions && !lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    return lib;
+  };
+  if (window.pdfjsLib) return Promise.resolve(ready(window.pdfjsLib));
+  if (!pdfJsP)
+    pdfJsP = new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = PDFJS_URL;
+      s.onload = () => (window.pdfjsLib ? res(ready(window.pdfjsLib)) : rej(new Error("the PDF viewer didn't load")));
+      s.onerror = () => rej(new Error("the PDF viewer didn't load"));
+      document.head.appendChild(s);
+    }).catch((e) => {
+      pdfJsP = null;
+      throw e;
+    });
+  return pdfJsP;
+}
+// what docView.load gave for a file, kept for the last dozen files (switching between files doesn't read them again)
+const ddvCache = new Map();
+function ddvLoad(f) {
+  const k = f.driveFileId;
+  if (!ddvCache.has(k)) {
+    if (!docView.load) return Promise.reject(new Error("Connect Google Drive to see the file."));
+    ddvCache.set(
+      k,
+      docView.load(f).catch((e) => {
+        ddvCache.delete(k);
+        throw e;
+      }),
+    );
+    if (ddvCache.size > 12) ddvCache.delete(ddvCache.keys().next().value);
+  }
+  return ddvCache.get(k);
+}
+function ddvError(e) {
+  const st = e && e.status;
+  if (st === 404 || st === 403) return "Google Drive didn't open this file for your Google account. It may have been deleted, or it isn't shared with you.";
+  const m = String((e && e.message) || "");
+  if (/PDF viewer/.test(m)) return "The PDF viewer didn't load. Check the connection and try again.";
+  if (/sign-in|Connect Google/i.test(m)) return m;
+  if (e && e.name === "InvalidPDFException") return "This PDF looks damaged, so it can't be shown here.";
+  return "The file couldn't be shown" + (m ? ` (${m})` : "") + ".";
+}
+function DriveDocView({ f }) {
+  const [st, setSt] = useState({ s: "load" });
+  const [again, setAgain] = useState(0);
+  const pagesRef = useRef(null);
+  const id = f.driveFileId;
+  const openUrl = `https://drive.google.com/file/d/${id}/view`;
+  useEffect(() => {
+    let alive = true;
+    let pdf = null;
+    const holder = pagesRef.current;
+    if (holder) holder.innerHTML = "";
+    setSt({ s: "load" });
+    (async () => {
+      try {
+        const r = await ddvLoad(f);
+        if (!alive) return;
+        if (r.kind === "img") {
+          if (!r.url) r.url = URL.createObjectURL(new Blob([r.data], { type: r.mime }));
+          return setSt({ s: "img", url: r.url });
+        }
+        if (r.kind !== "pdf") return setSt({ s: "other", thumb: r.thumb });
+        const lib = await loadPdfJs();
+        if (!alive) return;
+        // a copy: PDF.js hands its bytes to its worker, and the cached ones are needed next time
+        pdf = await lib.getDocument({ data: new Uint8Array(r.data.slice(0)), isEvalSupported: false }).promise;
+        if (!alive) return;
+        const shown = Math.min(pdf.numPages, DDV_MAX_PAGES);
+        setSt({ s: "pdf", pages: pdf.numPages, shown });
+        // sharp on the screen with a little room to zoom in on a receipt's small print
+        const sharp = Math.min(window.devicePixelRatio || 1, 2) * 1.25;
+        // phones refuse very big canvases, and many pages add up: 12 million pixels a page at most, 80 million in all
+        const maxArea = Math.min(12e6, 8e7 / shown);
+        for (let i = 1; i <= shown; i++) {
+          const page = await pdf.getPage(i);
+          if (!alive || !holder) return;
+          const one = page.getViewport({ scale: 1 });
+          // the pages box is hidden while it's empty, so the width is the viewer's, less its padding
+          const box = holder.parentNode;
+          const cssW = Math.max(240, ((box && box.clientWidth) || 660) - 20);
+          let scale = (cssW / one.width) * sharp;
+          const area = one.width * one.height * scale * scale;
+          if (area > maxArea) scale *= Math.sqrt(maxArea / area);
+          const vp = page.getViewport({ scale });
+          const c = document.createElement("canvas");
+          c.width = Math.floor(vp.width);
+          c.height = Math.floor(vp.height);
+          c.className = "ddv-page";
+          c.setAttribute("aria-label", `Page ${i} of ${pdf.numPages}`);
+          holder.appendChild(c);
+          const ctx = c.getContext && c.getContext("2d");
+          if (ctx) await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        }
+      } catch (e) {
+        if (alive) setSt({ s: "err", msg: ddvError(e) });
+      }
+    })();
+    return () => {
+      alive = false;
+      if (pdf && pdf.destroy) pdf.destroy();
+    };
+  }, [id, again]);
+  const openBtn = (
+    <a className="ddv-btn" href={openUrl} target="_blank" rel="noopener noreferrer">
+      Open in Drive <Icon name="link" size={13} />
+    </a>
+  );
+  return (
+    <div className={"ddv is-" + st.s} aria-busy={st.s === "load"}>
+      {st.s === "load" && <div className="ddv-msg">Loading the file…</div>}
+      {st.s === "err" && (
+        <div className="ddv-msg">
+          <Icon name="file" size={22} />
+          <p>{st.msg}</p>
+          <div className="ddv-acts">
+            <button className="ddv-btn" onClick={() => setAgain((n) => n + 1)}>
+              Try again
+            </button>
+            {openBtn}
+          </div>
+        </div>
+      )}
+      {st.s === "img" && <img className="ddv-img" src={st.url} alt={f.name || "Attached file"} />}
+      {st.s === "other" && (
+        <div className="ddv-msg">
+          {st.thumb && <img className="ddv-thumb" src={st.thumb} alt={f.name || "Attached file"} referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = "none")} />}
+          <p>This kind of file opens in Google Drive.</p>
+          <div className="ddv-acts">{openBtn}</div>
+        </div>
+      )}
+      <div className="ddv-pages" ref={pagesRef} />
+      {st.s === "pdf" && st.pages > st.shown && (
+        <div className="ddv-more">
+          Showing the first {st.shown} of {st.pages} pages. {openBtn}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- slide-over: the document next to the lines it produced ----------
 function DocViewer({ view, onClose, onOpenAnalysis, entryTools }) {
   const [fi, setFi] = useState(0);
@@ -256,7 +410,7 @@ function DocViewer({ view, onClose, onOpenAnalysis, entryTools }) {
   }, []);
   const files = view.files || [];
   const f = files[Math.min(fi, Math.max(0, files.length - 1))] || null;
-  const preview = f && f.type === "drive_file" && f.driveFileId ? `https://drive.google.com/file/d/${f.driveFileId}/preview` : null;
+  const preview = !!(f && f.type === "drive_file" && f.driveFileId);
   const openUrl = f ? (f.type === "link" ? f.url : `https://drive.google.com/file/d/${f.driveFileId}/view`) : null;
   const total = (view.lines || []).reduce((t, l) => t + (Number(l.amount) || 0), 0);
   const entry = view.entry;
@@ -290,7 +444,7 @@ function DocViewer({ view, onClose, onOpenAnalysis, entryTools }) {
               </div>
             )}
             {preview ? (
-              <iframe title={f.name || "Document"} src={preview} />
+              <DriveDocView key={f.driveFileId} f={f} />
             ) : f ? (
               <div className="dv-empty">
                 <Icon name="link" size={22} />
@@ -647,7 +801,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
   const itemsTotal = items ? items.reduce((s2, it) => s2 + (Number(it.amount) || 0), 0) : 0;
   const files = a.files || [];
   const f = files[Math.min(fi, Math.max(0, files.length - 1))] || null;
-  const preview = f && f.type === "drive_file" && f.driveFileId ? `https://drive.google.com/file/d/${f.driveFileId}/preview` : null;
+  const preview = !!(f && f.type === "drive_file" && f.driveFileId);
   const openUrl = f ? (f.type === "link" ? f.url : `https://drive.google.com/file/d/${f.driveFileId}/view`) : null;
   const showLines = a.cat === "Rehab / Construction" && budgetLines && budgetLines.length > 1;
   return (
@@ -827,7 +981,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
             )}
             {preview ? (
               <div className="xw-preview">
-                <iframe title={f.name || "Attached file"} src={preview} />
+                <DriveDocView key={f.driveFileId} f={f} />
               </div>
             ) : f ? (
               <div className="xw-nofile">

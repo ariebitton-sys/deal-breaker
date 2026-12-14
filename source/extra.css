@@ -969,6 +969,19 @@ mark{background:#DBEAFE;color:inherit;border-radius:2px;padding:0 1px}
 .xw-file .xw-file-x:hover{color:var(--neg);background:var(--neg-bg)}
 .xw-preview{height:min(52vh,460px);border-radius:10px;overflow:hidden;background:#F1F2F4;border:1px solid var(--line)}
 .xw-preview iframe{width:100%;height:100%;border:0;background:#fff}
+/* v123: an attached file drawn by the app with its own Google sign-in (DriveDocView), not Drive's viewer in a frame */
+.ddv{flex:1;min-height:0;height:100%;box-sizing:border-box;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;background:#F1F2F4;padding:10px}
+.ddv-pages:empty{display:none}
+.ddv-page{display:block;width:100%;height:auto;margin:0 auto 10px;background:#fff;box-shadow:0 1px 3px rgba(16,24,40,.14)}
+.ddv-page:last-child{margin-bottom:0}
+.ddv-img{display:block;max-width:100%;height:auto;margin:0 auto;background:#fff;box-shadow:0 1px 3px rgba(16,24,40,.14)}
+.ddv-msg{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:100%;box-sizing:border-box;padding:18px;text-align:center;color:var(--soft);font-size:13px}
+.ddv-msg p{margin:0;max-width:380px;line-height:1.5}
+.ddv-thumb{max-width:100%;max-height:300px;object-fit:contain;background:#fff;box-shadow:0 1px 3px rgba(16,24,40,.14)}
+.ddv-acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.ddv-btn{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:8px;border:1px solid var(--line3);background:#fff;color:var(--accent);font:inherit;font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap}
+.ddv-btn:hover{background:var(--hover)}
+.ddv-more{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;padding:10px 4px 2px;font-size:12.5px;color:var(--soft)}
 .xw-nofile{display:flex;align-items:center;gap:8px;padding:14px;border:1px dashed var(--line3);border-radius:10px;font-size:13px;color:var(--soft)}
 .xw-f{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;border-top:1px solid var(--line);background:#FCFCFD;border-radius:0 0 14px 14px}
 .xw-del{background:none;border:none;color:var(--neg);font-size:13px;font-weight:500;cursor:pointer;padding:6px 0}
@@ -997,7 +1010,8 @@ mark{background:#DBEAFE;color:inherit;border-radius:2px;padding:0 1px}
 .cs-amt.pos{color:var(--pos)}
 .cs-more{display:block;width:100%;text-align:center;border-top:1px solid var(--line)!important}
 @media (max-width:640px){
-.xw-back{padding:0;align-items:stretch}
+/* v123: not stretch — a stretched window stays one screen tall and what's below it (files, Done) ran onto the backdrop */
+.xw-back{padding:0;align-items:flex-start}
 .xw{border-radius:0;min-height:100%}
 .xw-hero{grid-template-columns:1fr 1fr}
 .xw-hero>div:nth-child(3){border-left:none}

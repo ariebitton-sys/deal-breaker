@@ -131,7 +131,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   up.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await sleep(40);
   await settle(8);
-  assert(/HD receipt\.pdf/.test(doc.querySelector(".xw").textContent) && doc.querySelector(".xw-preview iframe"), "a receipt uploads into the window, with a preview");
+  assert(/HD receipt\.pdf/.test(doc.querySelector(".xw").textContent) && doc.querySelector(".xw-preview .ddv") && !doc.querySelector(".xw iframe"), "a receipt uploads into the window, with a preview (v123: drawn by the app, not Drive's frame)");
   await click(btn("Done", doc.querySelector(".xw")));
   assert(!doc.querySelector(".xw") && /File/.test(entry(/^Home Depot: lumber and drywall$/).querySelector(".src-pill").textContent), "Done closes; the pill now reads File");
   await click(entry(/^Purchase closing costs$/).querySelector(".ledger-row"));
@@ -152,7 +152,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   console.log("4b. Source pills open the document");
   await click(entry(/^Purchase closing costs$/).querySelector(".src-pill"));
   const dv = doc.querySelector(".dv");
-  assert(dv && /Purchase closing statement/.test(dv.textContent) && dv.querySelector("iframe") && /hud1\/preview/.test(dv.querySelector("iframe").getAttribute("src")), "HUD-1 pill opens the statement's preview");
+  assert(dv && /Purchase closing statement/.test(dv.textContent) && dv.querySelector(".ddv") && !dv.querySelector("iframe") && drive.calls.some((c) => /\/drive\/v3\/files\/hud1\b/.test(c.url) && /^Bearer /.test(c.auth)), "HUD-1 pill opens the statement's preview, read with the app's sign-in");
   doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await settle(4);
   assert(!doc.querySelector(".dv"), "Esc closes the viewer");
