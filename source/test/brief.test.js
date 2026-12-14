@@ -220,6 +220,22 @@ async function openPage(hash, server) {
   assert(claude.length === 2, "and it isn't written again");
   await click(t.modal().querySelector(".ib-x"));
 
+  console.log("4c. Kappa's own address once it answers: flip.kappainv.com");
+  const t2 = await boot({ drive, briefs, flip: true, settings: { clientId: "c", folderId: "f", anthropicKey: "sk-ant-x" }, anthropic: async () => ({ ok: true, status: 200, json: async () => ({ content: [{ type: "text", text: JSON.stringify(HE) }] }) }) });
+  await t2.click(t2.btn("Connect Google"));
+  await t2.sleep(30);
+  await t2.settle(12);
+  await t2.dash(/^Overview\d/);
+  await t2.click([...t2.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton")));
+  await t2.sleep(30);
+  await t2.settle(10);
+  await t2.click(t2.btn(/Investor brief/, t2.doc.querySelector(".dh-actions")));
+  await t2.sleep(1800);
+  await t2.settle(14);
+  const wa2 = decodeURIComponent([...t2.modal().querySelectorAll("a.ib-btn")].find((a) => /WhatsApp/.test(a.textContent)).href);
+  assert(/\nhttps:\/\/flip\.kappainv\.com\/\?b=Ab3xK9mQ21$/.test(wa2), "the short link is https://flip.kappainv.com/?b=…");
+  assert(JSON.parse(t2.win.localStorage.getItem("kappa_flip_site_v1")).ok === true, "remembered for a day in this browser");
+
   console.log("5. The public page from the app's link (plain)");
   let pg = await openPage("#" + appLink.split("#")[1]);
   let d = pg.doc;
@@ -269,6 +285,12 @@ async function openPage(hash, server) {
   assert(!pg.doc.getElementById("bad").hidden && pg.doc.getElementById("pg").hidden, "a cut link says it's incomplete");
   pg = await openPage("");
   assert(!pg.doc.getElementById("bad").hidden, "no data: the same");
+
+  console.log("6b. The site for flip.kappainv.com");
+  const site = path.join(__dirname, "../flip_site");
+  assert(fs.readFileSync(path.join(site, "CNAME"), "utf8").trim() === "flip.kappainv.com" && JSON.parse(fs.readFileSync(path.join(site, "flip.json"), "utf8")).kappa === "flip" && fs.existsSync(path.join(site, "kappa-logo.png")), "CNAME, flip.json and the logo");
+  const idx = fs.readFileSync(path.join(site, "index.html"), "utf8");
+  assert(idx.includes('content="https://flip.kappainv.com/kappa-logo.png"') && idx.includes("kappa-brief-get"), "index.html is the brief page, with its own preview image");
 
   console.log("7. The service worker doesn't keep a brief as the app's offline page");
   const sw = fs.readFileSync(path.join(__dirname, "../../sw.js"), "utf8");

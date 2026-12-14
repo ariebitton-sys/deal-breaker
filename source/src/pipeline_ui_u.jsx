@@ -389,6 +389,35 @@ async function saveBriefOnline(token, id, deal, data) {
   if (r.status === 404) throw new Error("The short-link service isn't switched on in n8n yet.");
   throw new Error(`The short link wasn't saved (${r.status || "no answer"}${j && j.error ? `: ${j.error}` : ""}).`);
 }
+// v122: investor links on Kappa's own address, flip.kappainv.com (GitHub Pages, repo ariebitton-sys/kappa-invest,
+// DNS CNAME flip → ariebitton-sys.github.io). The app uses it once it answers (flip.json); until then, and if it
+// ever stops answering, the page next to the app. A good answer is remembered in this browser for a day.
+const FLIP_SITE = "https://flip.kappainv.com/";
+const FLIP_KEY = "kappa_flip_site_v1";
+let flipProbe = null;
+function flipSiteReady() {
+  if (flipProbe) return flipProbe;
+  try {
+    const c = JSON.parse(localStorage.getItem(FLIP_KEY) || "null");
+    if (c && c.ok && Date.now() - c.at < 86400000) return (flipProbe = Promise.resolve(true));
+  } catch (e) {}
+  flipProbe = fetch(FLIP_SITE + "flip.json", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      const ok = !!(j && j.kappa === "flip");
+      if (ok) {
+        try {
+          localStorage.setItem(FLIP_KEY, JSON.stringify({ ok: true, at: Date.now() }));
+        } catch (e) {}
+      } else flipProbe = null;
+      return ok;
+    })
+    .catch(() => {
+      flipProbe = null;
+      return false;
+    });
+  return flipProbe;
+}
 const briefPage = () => {
   try {
     return new URL("brief.html", window.location.href).href.split("#")[0].split("?")[0];
@@ -650,7 +679,15 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     }, 1500);
     return () => clearTimeout(t);
   }, [keyHash, canSave, busy, hasText, pub ? pub.key : ""]);
-  const shortUrl = pub && pub.key === keyHash ? `${briefPage()}?b=${pub.id}` : "";
+  const [flipOk, setFlipOk] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    flipSiteReady().then((ok) => !gone && setFlipOk(ok));
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const shortUrl = pub && pub.key === keyHash ? (flipOk ? `${FLIP_SITE}?b=${pub.id}` : `${briefPage()}?b=${pub.id}`) : "";
   // without a Google sign-in, or when n8n can't save it, the long link (everything in it) still works
   const shareLink = shortUrl || (!canSave || pubSt.err ? link : "");
   const pending = canSave && hasText && !shortUrl && !pubSt.err;

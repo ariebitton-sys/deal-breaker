@@ -41,10 +41,20 @@ open(os.path.join(HERE, '..', 'sign.html'), 'w', encoding='utf-8').write(read('s
 open(os.path.join(HERE, '..', 'oauth.html'), 'w', encoding='utf-8').write(read('oauth.html'))
 # v116: the Investor brief, a public page whose content comes in the link (after the #)
 open(os.path.join(HERE, '..', 'brief.html'), 'w', encoding='utf-8').write(read('brief.html'))
+# v122: the same page for Kappa's own address, flip.kappainv.com (repo ariebitton-sys/kappa-invest): index.html, the
+# logo, CNAME, and flip.json that tells Deal Breaker the address answers. Copied to that repo as is.
+FLIP = os.path.join(HERE, 'flip_site')
+os.makedirs(FLIP, exist_ok=True)
+open(os.path.join(FLIP, 'index.html'), 'w', encoding='utf-8').write(read('brief.html').replace('https://ariebitton-sys.github.io/deal-breaker/kappa-logo.png', 'https://flip.kappainv.com/kappa-logo.png'))
+open(os.path.join(FLIP, 'CNAME'), 'w', encoding='utf-8').write('flip.kappainv.com\n')
+open(os.path.join(FLIP, 'flip.json'), 'w', encoding='utf-8').write('{"kappa": "flip"}\n')
+open(os.path.join(FLIP, '.nojekyll'), 'w', encoding='utf-8').write('')
+# no robots.txt: it could keep WhatsApp's link preview out; the page itself says noindex
 # Kappa's logo for the signing page: the same image the app embeds
 import base64, re as _re
 _logo = _re.search(r'base64,([A-Za-z0-9+/=]+)', read('logo.html')).group(1)
 open(os.path.join(HERE, '..', 'kappa-logo.png'), 'wb').write(base64.b64decode(_logo))
+open(os.path.join(FLIP, 'kappa-logo.png'), 'wb').write(base64.b64decode(_logo))
 # the installable app: manifest, service worker (stamped with the version, so each release refreshes its cache), icons
 import shutil
 _pwa = os.path.join(HERE, 'pwa')
