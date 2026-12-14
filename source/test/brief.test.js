@@ -74,8 +74,11 @@ async function openPage(hash) {
     stage: "analyzing",
     mgmt: { research },
   });
+  // a brief written before v118, with "לפי המודעה" in it
+  const TIOGA = "635 Tioga Trl, Willoughby, OH 44094";
+  drive.add(TIOGA + ".json", { address: TIOGA, sqft: 1000, yearBuilt: 1946, holdMonths: 4, arv: 210000, purchase: 120000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing", mgmt: { brief: { title: "בית לשיפוץ ב-Willoughby", intro: "לפי המודעה, בסביבה יש קרבה ל-Willoughby Park and Pool. הבית נבנה ב-1946.", points: ["המודעה מציינת שיש מרתף מלא", "10 דקות לכביש I-90 (לפי Zillow)"] } } });
   const claude = [];
-  const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: "הבית נמצא כ-5 מייל צפונית למרכז אינדיאנפוליס.", points: ["קרוב לרחוב College Ave", "שוק פעיל: 21 ימים בשוק (אוק׳ 2026)"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
+  const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: "הבית נמצא כ-5 מייל צפונית למרכז אינדיאנפוליס.", points: ["קרוב לרחוב College Ave", "לפי נתוני Redfin, בתים נמכרים תוך 21 יום (אוק׳ 2026)"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
   const t = await boot({
     drive,
     settings: { clientId: "c", folderId: "f", anthropicKey: "sk-ant-x" },
@@ -131,11 +134,13 @@ async function openPage(hash) {
   assert(req.model === "claude-sonnet-5-5" && req.output_config && req.output_config.format.type === "json_schema", "one call to Claude with the brief's shape");
   assert(/Meridian-Kessler/.test(prompt) && /College Avenue/.test(prompt) && /\$265,000/.test(prompt) && /in Hebrew/.test(prompt), "it writes from the neighborhood research");
   assert(/do not mention profit or returns/.test(prompt) && /crime, safety or schools/.test(prompt), "no profit or returns, no fair-housing topics");
+  assert(/Never say where a fact came from/.test(prompt) && /לפי המודעה/.test(prompt), "the text states facts directly: no “לפי המודעה” and the like");
   assert(t.modal().querySelector('input[dir="rtl"]').value === HE.title && /College Ave/.test(t.modal().querySelectorAll("textarea")[1].value), "the headline and points, editable, right to left");
   await setVal(t.modal().querySelectorAll("textarea")[0], HE.intro + " ליד פארקים.");
   await sleep(400);
   await wait();
   const p1 = payloadOf(linkOf());
+  assert(p1.p[1] === "בתים נמכרים תוך 21 יום (אוק׳ 2026)", "a source lead-in Claude still wrote (“לפי נתוני Redfin, …”) is taken out");
   assert(p1.t === HE.title && /ליד פארקים/.test(p1.i) && p1.p.length === 2 && p1.f.bs === "מרתף מלא, לא גמור" && p1.f.pk === "גראז' נפרד ל-2 רכבים", "edits go into the link; basement and parking in Hebrew");
 
   console.log("3. Hide the selling costs and the market; copy the link");
@@ -167,6 +172,18 @@ async function openPage(hash) {
   const appLink = linkOf();
   await click(t.modal().querySelector(".ib-x"));
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));
+
+  console.log("4b. A brief written before: its “לפי המודעה” lead-ins come out when it opens");
+  await t.dash(/^Overview\d/);
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("635 Tioga")));
+  await wait();
+  await click(btn(/Investor brief/, doc.querySelector(".dh-actions")));
+  await sleep(300);
+  await wait(12);
+  const ta = t.modal().querySelectorAll("textarea");
+  assert(ta[0].value === "בסביבה יש קרבה ל-Willoughby Park and Pool. הבית נבנה ב-1946." && ta[1].value === "יש מרתף מלא\n10 דקות לכביש I-90", "cleaned: the text says the facts, not where they came from");
+  assert(claude.length === 2, "and it isn't written again");
+  await click(t.modal().querySelector(".ib-x"));
 
   console.log("5. The public page from the app's link (plain)");
   let pg = await openPage("#" + appLink.split("#")[1]);

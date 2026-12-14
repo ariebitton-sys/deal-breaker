@@ -89,8 +89,8 @@ function rsNormalize(j, a) {
     conflicts: (Array.isArray(d.conflicts) ? d.conflicts : []).map(rsClean).filter(Boolean).slice(0, 6),
     hood: {
       name: rsClean(h.name),
-      summary: rsClean(h.summary),
-      highlights: (Array.isArray(h.highlights) ? h.highlights : []).map(rsClean).filter(Boolean).slice(0, 6),
+      summary: briefScrub(rsClean(h.summary)),
+      highlights: (Array.isArray(h.highlights) ? h.highlights : []).map((x) => briefScrub(rsClean(x))).filter(Boolean).slice(0, 6),
       src: ids(h.source_ids),
       market: { area: rsVal(mk.area), price: rsVal(mk.median_sale_price), dom: rsVal(mk.median_days_on_market), yoy: rsVal(mk.yoy_change), asOf: rsVal(mk.as_of), src: ids(mk.source_ids) },
     },
@@ -406,9 +406,39 @@ function briefPrompt(ctx) {
     "- basement and parking: the house's basement and parking in short Hebrew (e.g. “מרתף מלא, לא גמור”, “גראז' נפרד ל-2 רכבים”), or an empty string when unknown.",
     "",
     "Rules: natural, professional Israeli Hebrew; keep place and street names in English letters; use only the facts given here and invent no numbers; no promises, guarantees or superlatives; do not describe who lives there (race, religion, origin, family status), crime, safety or schools.",
+    "State every fact directly, as the brief's own words. Never say where a fact came from or that it was reported: no “לפי המודעה”, “על פי המודעה”, “לפי המקורות”, “לפי Zillow”, “המודעה מציינת”, “כפי שמופיע”, “מדווח”, “נטען”, and no mention of listings, ads, websites, sources or research. Leave out a fact rather than hedge it. This text goes to investors.",
   ];
   return lines.filter((x) => x !== "").join("\n");
 }
+// v118: the brief speaks for itself. Lead-ins that say where a fact came from ("לפי המודעה, …", "על פי Zillow, …",
+// "המודעה מציינת ש…", "according to the listing, …") read badly to an investor, so they come out of the text (the
+// page's footer already says the house and area details come from public sources online).
+const SRC_WORDS = "(?:ה)?(?:מודע(?:ה|ות)|מקור(?:ות)?|מידע|נתונים|נתוני [^\\s,]+|אתר(?:ים)?|רישום|פרסום|תיאור|Zillow|Redfin|Realtor(?:\\.com)?|Homes\\.com|Trulia)";
+const SCRUB = [
+  // a lead-in at the start of a sentence: "לפי המודעה, …", "על פי נתוני Redfin, …"
+  [new RegExp(`(^|[.!?:;]\\s+|\\n)\\s*(?:לפי|על[ -]פי|בהתאם ל|כפי ש(?:מופיע|צוין|מצוין|עולה)\\s+(?:ב|מ))\\s*${SRC_WORDS}[^,.\\n]{0,40},\\s*`, "g"), "$1"],
+  // "המודעה מציינת ש…", "המקורות מדווחים כי …"
+  [new RegExp(`${SRC_WORDS}\\s+(?:מציינ(?:ת|ים|ות)|מצי(?:י)?נ(?:ה|ו)|מדווח(?:ת|ים|ות)?|מתאר(?:ת|ים)?|מראה|מראים)\\s+(?:ש|כי\\s+)`, "g"), ""],
+  // in the middle or at the end: "…, לפי המודעה." / "(לפי Zillow)"
+  [new RegExp(`\\s*\\(\\s*(?:לפי|על[ -]פי)\\s*${SRC_WORDS}[^)]{0,30}\\)`, "g"), ""],
+  [new RegExp(`,?\\s*(?:לפי|על[ -]פי)\\s*${SRC_WORDS}(?=[.,!?]|$)`, "gm"), ""],
+  // English, for the web research's overview
+  [/(^|[.!?]\s+)(?:according to|per|as (?:stated|noted|listed|described) (?:in|on|by))\s+(?:the\s+)?(?:listings?|sources?|search results?|zillow|redfin|realtor\.com|website|data)[^,.]{0,40},\s*(\w)/gi, (m, a, c) => a + c.toUpperCase()],
+  [/(?:the\s+)?(?:listing|sources?)\s+(?:says|states|notes|mentions|indicates|indicate|describes)\s+(?:that\s+)?(\w)/gi, (m, c) => c.toUpperCase()],
+];
+const briefScrub = (t) => {
+  let x = String(t == null ? "" : t);
+  for (const [re, to] of SCRUB) x = x.replace(re, to);
+  return x.replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim();
+};
+const briefScrubAll = (b) => ({
+  ...b,
+  title: briefScrub(b.title),
+  intro: briefScrub(b.intro),
+  points: (b.points || []).map(briefScrub),
+  ...(b.basementHe != null ? { basementHe: briefScrub(b.basementHe) } : {}),
+  ...(b.parkingHe != null ? { parkingHe: briefScrub(b.parkingHe) } : {}),
+});
 async function writeBriefHebrew(apiKey, ctx) {
   const call = async (structured) => {
     const body = { model: CLAUDE_MODEL, max_tokens: 2000, messages: [{ role: "user", content: briefPrompt(ctx) + (structured ? "" : "\n\nAnswer with JSON only: {\"title\", \"intro\", \"points\": [], \"basement\", \"parking\"}.") }] };
@@ -440,11 +470,11 @@ async function writeBriefHebrew(apiKey, ctx) {
   }
   if (!out || !out.title) throw new Error("Claude's answer had no text");
   return {
-    title: String(out.title || "").trim(),
-    intro: String(out.intro || "").trim(),
-    points: (Array.isArray(out.points) ? out.points : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 5),
-    basement: String(out.basement || "").trim(),
-    parking: String(out.parking || "").trim(),
+    title: briefScrub(out.title),
+    intro: briefScrub(out.intro),
+    points: (Array.isArray(out.points) ? out.points : []).map(briefScrub).filter(Boolean).slice(0, 5),
+    basement: briefScrub(out.basement),
+    parking: briefScrub(out.parking),
   };
 }
 
@@ -533,6 +563,12 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     setBusy(false);
   };
   // opened with no text yet: Claude writes it right away (no extra click)
+  // text written before v118 may still say "לפי המודעה…": cleaned once when the brief opens
+  useEffect(() => {
+    if (!b.title && !b.intro && !(b.points || []).length) return;
+    const clean = briefScrubAll(b);
+    if (JSON.stringify(clean) !== JSON.stringify(b)) setBrief(clean);
+  }, []);
   const autoTried = useRef(false);
   useEffect(() => {
     if (autoTried.current) return;
