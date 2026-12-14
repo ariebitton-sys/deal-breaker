@@ -2840,6 +2840,8 @@ p.sched-from{display:block}
 .ib-num span{color:var(--ink2)}
 .ib-num b{font-weight:700;color:var(--ink)}
 .ib-num.off b{color:var(--faint);text-decoration:line-through}
+.ib-num.ib-total{border-top:2px solid var(--ink);border-bottom:2px solid var(--line)}
+.ib-num.ib-total span,.ib-num.ib-total b{font-weight:800;color:var(--ink)}
 .ib-chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);margin:4px 0 8px;cursor:pointer}
 .ib-num .ib-chk{margin:0}
 .ib-prev{position:sticky;top:0}

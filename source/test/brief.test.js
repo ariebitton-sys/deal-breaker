@@ -14,7 +14,7 @@ const b64u = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").re
 const fromB64u = (s) => Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 
 // the public page, opened with a link
-async function openPage(hash) {
+async function openPage(hash, server) {
   const html = fs.readFileSync(path.join(__dirname, "../../brief.html"), "utf8");
   const errors = [];
   const dom = new JSDOM(html, {
@@ -27,6 +27,10 @@ async function openPage(hash) {
       win.Response = Response;
       win.Blob = Blob;
       win.TextDecoder = TextDecoder;
+      win.fetch = async (u) => {
+        if (!server) throw new Error("offline");
+        return server(String(u));
+      };
       win.addEventListener("error", (e) => errors.push(e.message));
     },
   });
@@ -77,11 +81,21 @@ async function openPage(hash) {
   // a brief written before v118, with "לפי המודעה" in it
   const TIOGA = "635 Tioga Trl, Willoughby, OH 44094";
   drive.add(TIOGA + ".json", { address: TIOGA, sqft: 1000, yearBuilt: 1946, holdMonths: 4, arv: 210000, purchase: 120000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing", mgmt: { brief: { title: "בית לשיפוץ ב-Willoughby", intro: "לפי המודעה, בסביבה יש קרבה ל-Willoughby Park and Pool. הבית נבנה ב-1946.", points: ["המודעה מציינת שיש מרתף מלא", "10 דקות לכביש I-90 (לפי Zillow)"] } } });
+  // the short-link service on n8n
+  const saves = [];
+  const rows = {};
+  const briefs = async (body) => {
+    saves.push(body);
+    const id = body.id || "Ab3xK9mQ2p".slice(0, 9) + saves.length;
+    rows[id] = body.data;
+    return { ok: true, id };
+  };
   const claude = [];
   const INTRO = "הבית נמצא כ-5 מייל צפונית למרכז אינדיאנפוליס.";
   const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: INTRO + " Homes.com ממקם את הכתובת ב-Meridian Kessler, ואילו מדריכי העיר מתארים את האזור כ-SoBro. באזור מוזכרים Butler University ומעסיקים גדולים, ללא נתוני מרחק מדויקים מהבית.", points: ["קרוב לרחוב College Ave", "לפי נתוני Redfin, בתים נמכרים תוך 21 יום (אוק׳ 2026)"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
   const t = await boot({
     drive,
+    briefs,
     settings: { clientId: "c", folderId: "f", anthropicKey: "sk-ant-x" },
     anthropic: async (body) => {
       claude.push(body);
@@ -114,7 +128,7 @@ async function openPage(hash) {
   await wait(14);
   const md = t.modal();
   assert(md && /Investor brief/.test(md.textContent), "the Investor brief opens");
-  assert(claude.length === 1 && /Ready: open it to save a PDF/.test(md.querySelector(".ib-bar").textContent), "opened with no text: Claude writes it with no extra click");
+  assert(claude.length === 1 && md.querySelector('input[dir="rtl"]').value === HE.title && /Saving the short link/.test(md.querySelector(".ib-bar").textContent), "opened with no text: Claude writes it with no extra click; the short link is being saved");
   assert(["Open · save PDF", "WhatsApp", "Copy link"].every((l) => [...md.querySelectorAll(".ib-bar .ib-btn")].some((b) => b.textContent.includes(l))), "open / PDF, WhatsApp and copy link in the bar on top");
   const numRow = (re) => [...md.querySelectorAll(".ib-num")].find((r) => re.test(r.textContent));
   assert(/\$230,000/.test(numRow(/Expected sale price/).textContent) && /\$40,000/.test(numRow(/^Rehab/).textContent) && /5 months/.test(numRow(/How long/).textContent), "sale price (ARV), rehab and the months");
@@ -125,6 +139,16 @@ async function openPage(hash) {
   assert(p0.f.bd === 3 && p0.f.ba === 1.5 && p0.f.sf === 1240 && p0.f.yr === 1924 && p0.f.bs === "מרתף מלא, לא גמור", "the house from the web research (basement in Hebrew)");
   assert(p0.o === "Kappa Real Estate Investments · ofer@kappainv.com", "the contact is Ofer");
   assert(p0.k && p0.k.pr === "$265,000" && p0.k.dom === "21" && p0.k.as === "2026-10" && p0.k.ar === "ZIP 46205" && Array.isArray(p0.g) && p0.g.length === 2, "the area's market and the map's point");
+  await sleep(1700);
+  await wait(12);
+  assert(saves.length === 1 && saves[0].id === "" && saves[0].deal === CARR && saves[0].data.v === 1 && /^tok\d+$/.test(saves[0].googleToken), "the brief is saved on n8n with the Google sign-in, for a short link");
+  const waOf = () => [...t.modal().querySelectorAll("a.ib-btn")].find((a) => /WhatsApp/.test(a.textContent));
+  const short1 = "https://cheerful-fairy-529475.netlify.app/brief.html?b=Ab3xK9mQ21";
+  assert(waOf().href.endsWith(encodeURIComponent(short1)) && /short link/.test(md.querySelector(".ib-bar").textContent), "WhatsApp and Open use the short link");
+  const total0 = p0.n.b + p0.n.r + p0.n.h + p0.n.s;
+  const waMsg = decodeURIComponent(waOf().href.split("text=")[1]).split("\n");
+  assert(waMsg.length === 4 && waMsg[0] === "*" + HE.title + "*" && waMsg[1] === CARR && waMsg[2] === `סך העלויות $${total0.toLocaleString("en-US")} · מחיר מכירה צפוי $230,000 · כ-5 חודשים` && waMsg[3] === short1, "the WhatsApp message: headline, address, total costs, sale price, months, short link");
+  assert(/\$/.test(numRow(/^Total costs/).textContent) && numRow(/^Total costs/).textContent.includes("$" + total0.toLocaleString("en-US")), "Total costs in the numbers");
 
   console.log("2. Claude writes the Hebrew text from the web research; it can write it again");
   await click(btn(/Write it again with Claude/, md));
@@ -155,9 +179,14 @@ async function openPage(hash) {
   const p2 = payloadOf(linkOf());
   assert(p2.n.s === null && p2.k === null, "selling costs and market numbers left off the page");
   assert(/reads higher than the deal's profit/.test(t.modal().textContent), "a note that without selling costs the numbers read rosier");
+  assert(btn(/Copy link/, t.modal()).disabled && /Saving the short link/.test(t.modal().querySelector(".ib-bar").textContent), "a change: the link is saved again before it's shared");
+  await sleep(1700);
+  await wait(12);
+  const last = saves[saves.length - 1];
+  assert(last.id === "Ab3xK9mQ21" && last.data.n.s === null && last.data.k === null, "the same short link, with the change");
   await click(btn(/Copy link/, t.modal()));
   await wait();
-  assert(copied === linkOf() && /Copied/.test(t.modal().textContent), "the link is copied");
+  assert(copied === "https://cheerful-fairy-529475.netlify.app/brief.html?b=Ab3xK9mQ21" && /Copied/.test(t.modal().textContent), "the short link is copied");
   const wa = [...t.modal().querySelectorAll("a.ib-btn")].find((a) => /WhatsApp/.test(a.textContent));
   assert(/^https:\/\/wa\.me\/\?text=/.test(wa.href) && decodeURIComponent(wa.href.split("text=")[1]).includes(HE.title), "WhatsApp with the headline and the link");
   await click(t.modal().querySelector(".ib-x"));
@@ -172,6 +201,9 @@ async function openPage(hash) {
   await sleep(300);
   await wait();
   assert(t.modal() && t.modal().querySelector('input[dir="rtl"]').value === HE.title && claude.length === 2, "opens with the kept text (not written again)");
+  await sleep(1700);
+  await wait(10);
+  assert(/brief\.html\?b=Ab3xK9mQ21/.test(decodeURIComponent([...t.modal().querySelectorAll("a.ib-btn")].find((a) => /WhatsApp/.test(a.textContent)).href)), "the deal keeps its short link");
   const appLink = linkOf();
   await click(t.modal().querySelector(".ib-x"));
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));
@@ -204,6 +236,22 @@ async function openPage(hash) {
   assert(d.getElementById("contact").textContent === "Kappa Real Estate Investments · ofer@kappainv.com" && /אינו מהווה הצעה לציבור/.test(d.body.textContent), "the contact line and the disclaimer");
   assert(/^נכון ל-\d{1,2}\.\d{1,2}\.\d{4}$/.test(d.getElementById("date").textContent), "the date the numbers are from");
 
+  console.log("5b. The page from the short link (n8n has the brief)");
+  const asked = [];
+  pg = await openPage("?b=Ab3xK9mQ21", async (u) => {
+    asked.push(u);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: rows.Ab3xK9mQ21 }) };
+  });
+  d = pg.doc;
+  assert(asked.length === 1 && asked[0] === "https://ariebitton.app.n8n.cloud/webhook/kappa-brief-get?b=Ab3xK9mQ21", "it asks Kappa's n8n for the brief by its id");
+  assert(!d.getElementById("pg").hidden && d.getElementById("title").textContent === HE.title && d.getElementById("loading").hidden, "and shows it");
+  const tot = rows.Ab3xK9mQ21.n;
+  assert(!d.getElementById("total").hidden && d.querySelector("#total .v").textContent === "$" + (tot.b + tot.r + tot.h).toLocaleString("en-US") && d.querySelector("#total small").textContent === "רכישה + שיפוץ + אחזקה ומימון", "the total of the costs shown (selling costs were left off)");
+  pg = await openPage("?b=Zz9Zz9Zz9Z", async () => ({ ok: false, status: 404, json: async () => ({ ok: false, error: "not_found" }) }));
+  assert(!pg.doc.getElementById("bad").hidden && pg.doc.getElementById("badH").textContent === "העמוד לא נמצא", "a link that was taken down: says so");
+  pg = await openPage("?b=Zz9Zz9Zz9Z", null);
+  assert(!pg.doc.getElementById("bad").hidden && pg.doc.getElementById("badH").textContent === "לא הצלחנו לטעון את העמוד", "no connection: says so");
+
   console.log("6. A compressed link (what a phone makes), a tampered link, a broken link");
   const data = { v: 1, d: "2026-12-13", a: "<img src=x onerror=alert(1)>", c: "Indianapolis", t: '<script>alert("x")</script>', i: "<b>bold</b>", p: ["<a href='javascript:1'>x</a>"], f: { bd: 2, ba: 1 }, n: { b: 1, r: 2, h: 3, s: 4, v: 5, m: 1 }, k: { pr: "$295,750", dom: "88", yoy: "\u22122.3%", as: "2026-11", ar: "ZIP 46205" }, o: "" };
   pg = await openPage("#z=" + b64u(zlib.deflateRawSync(Buffer.from(JSON.stringify(data)))));
@@ -211,6 +259,7 @@ async function openPage(hash) {
   assert(d.getElementById("title").textContent === data.t && !d.querySelector("#pg script, #pg img[src=x], #intro b, #points a, a[href^=javascript]") && d.getElementById("street").textContent === data.a && d.getElementById("intro").textContent === data.i, "everything from the link is text, never HTML");
   const mkTxt = [...d.querySelectorAll("#mk div")].map((x) => x.textContent);
   assert(mkTxt.includes("מחיר מכירה חציוני$295,750") && mkTxt.includes("ימים בשוק (חציון)88 ימים") && mkTxt.includes("שינוי משנה שעברה\u22122.3%") && d.getElementById("mkNote").textContent === "האזור: מיקוד 46205, נכון לנובמבר 2026.", "the area's market in Hebrew: 88 ימים, מיקוד 46205, נובמבר 2026");
+  assert(d.querySelector("#total .v").textContent === "$10" && d.querySelector("#total small").textContent === "רכישה + שיפוץ + אחזקה ומימון + עלויות מכירה", "the total with the selling costs: 1+2+3+4");
   assert(d.querySelectorAll("#kpis .kpi").length === 4 && /חודש$/.test(d.querySelector(".dur").textContent) && d.getElementById("mapSec").hidden && d.getElementById("duo").classList.contains("solo") && d.getElementById("contactSec").hidden, "deflate link read; selling costs shown; one month; no map or contact when not given");
   assert([...d.querySelectorAll(".chip")].some((c) => c.textContent === "חדר רחצה 1"), "one bathroom in proper Hebrew");
   const noTitle = { ...data, t: "", c: "Willoughby, OH 44094" };

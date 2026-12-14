@@ -59,6 +59,12 @@ h2::before{content:"";width:6px;height:18px;border-radius:3px;background:var(--n
 .c-blue{background:#DBEAFE;color:#1D4ED8}.c-orange{background:#FFEDD5;color:#C2410C}.c-violet{background:#EDE9FE;color:#6D28D9}
 .c-gray{background:#F1F5F9;color:#475569}.c-green{background:#BBF7D0;color:#15803D}.c-teal{background:#CCFBF1;color:#0F766E}
 .fine{margin:10px 0 0;font-size:12.5px;color:var(--soft)}
+.total{margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--navy);color:#fff;border-radius:16px;padding:12px 16px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.total .l{display:flex;flex-direction:column;line-height:1.3}
+.total .l b{font-size:15px;font-weight:700}
+.total .l small{font-size:12px;color:#C7D4E8}
+.total .v{font-size:24px;font-weight:800;direction:ltr}
+.loading{max-width:520px;margin:30vh auto 0;text-align:center;color:var(--soft);font-size:15px}
 .intro{margin:0 0 10px;font-size:15.5px;line-height:1.65;white-space:pre-line}
 .points{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .points li{display:flex;gap:10px;align-items:flex-start;font-size:14.5px;line-height:1.5}
@@ -102,13 +108,14 @@ bdi{unicode-bidi:isolate}
   .kpis.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
   .kpis .kpi:last-child:nth-child(odd){grid-column:auto}
   .kpi{padding:8px;gap:8px}.kpi .ico{width:32px;height:32px}.kpi .l{font-size:12px}.kpi .l small{font-size:10.5px}.kpi .v{font-size:16px}
+  .total{margin-top:8px;padding:8px 14px}.total .v{font-size:19px}
   .kpi.sale{margin-top:8px;flex-wrap:nowrap}.kpi.sale .v{font-size:21px}.dur{padding:6px 12px}.dur b{font-size:16px}
   .fine{margin-top:6px;font-size:11px}
   .intro{font-size:13px;line-height:1.55;margin-bottom:6px}
   .points{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}.points li{font-size:12.5px}
   .duo{grid-template-columns:repeat(2,minmax(0,1fr))}.duo.solo{grid-template-columns:1fr}
   .mk{gap:6px}.mk div{padding:6px 10px}.mk b{font-size:15px}
-  #map{height:150px}
+  #map,.duo #map{height:130px;min-height:0;flex:none}
   .leaflet-control-zoom{display:none!important}
   .contact{margin-top:10px;padding:8px 14px;flex-direction:row;gap:12px;align-items:baseline}.contact b{font-size:13px}.contact span{font-size:12.5px}
   .disc{font-size:9.5px;margin-top:8px}
@@ -130,6 +137,7 @@ bdi{unicode-bidi:isolate}
   <section class="card">
     <h2>המספרים</h2>
     <div class="kpis" id="kpis"></div>
+    <div class="total" id="total" hidden></div>
     <div id="sale"></div>
     <p class="fine" id="numNote"></p>
   </section>
@@ -160,10 +168,11 @@ bdi{unicode-bidi:isolate}
   <button id="pdf" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>שמירה כ-PDF</button>
   <button id="share" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7h16v-7M12 3v12M7.5 7.5L12 3l4.5 4.5"/></svg>שיתוף</button>
 </div>
+<div class="loading" id="loading" hidden>טוען…</div>
 <div class="bad" id="bad" hidden>
   <img src="kappa-logo.png" alt="Kappa">
-  <h1>הקישור לא שלם</h1>
-  <p>חלק מהקישור חסר, כנראה בהעתקה. כדאי לבקש מהשולח את הקישור שוב.</p>
+  <h1 id="badH">הקישור לא שלם</h1>
+  <p id="badP">חלק מהקישור חסר, כנראה בהעתקה. כדאי לבקש מהשולח את הקישור שוב.</p>
 </div>
 <script>
 (function () {
@@ -328,6 +337,23 @@ bdi{unicode-bidi:isolate}
     k.appendChild(kpi("bank", "c-violet", "אחזקה ומימון", "ריבית, ביטוח ומסים", money(n.h)));
     if (n.s != null) k.appendChild(kpi("tag", "c-gray", "עלויות מכירה", "תיווך וסגירה", money(n.s)));
     k.classList.add("n" + k.children.length);
+    // v121: the sum of the costs shown, so investors don't add them up themselves
+    var parts = [["b", "רכישה"], ["r", "שיפוץ"], ["h", "אחזקה ומימון"], ["s", "עלויות מכירה"]].filter(function (x) {
+      return n[x[0]] != null && isFinite(Number(n[x[0]]));
+    });
+    if (parts.length) {
+      var sum = parts.reduce(function (t, x) {
+        return t + Number(n[x[0]]);
+      }, 0);
+      var tl = el("span", "l");
+      tl.appendChild(el("b", "", "סך כל העלויות"));
+      tl.appendChild(el("small", "", parts.map(function (x) {
+        return x[1];
+      }).join(" + ")));
+      $("total").appendChild(tl);
+      $("total").appendChild(el("span", "v", money(sum)));
+      $("total").hidden = false;
+    }
     // the expected sale price, and how long the deal takes
     var sale = kpi("trend", "c-green", "מחיר מכירה צפוי", "אחרי השיפוץ (ARV)", money(n.v), "sale");
     var months = Number(n.m);
@@ -407,6 +433,18 @@ bdi{unicode-bidi:isolate}
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
         L.circleMarker(g, { radius: 11, color: "#fff", weight: 3, fillColor: "#1D4ED8", fillOpacity: 1 }).addTo(map);
         L.circle(g, { radius: 450, color: "#1D4ED8", weight: 1, fillOpacity: 0.06 }).addTo(map);
+        // the map is lower when printed: center it again on the house (and back after printing)
+        var recenter = function () {
+          map.invalidateSize(false);
+          map.setView(g, 14, { animate: false });
+        };
+        window.addEventListener("beforeprint", recenter);
+        window.addEventListener("afterprint", recenter);
+        if (window.matchMedia) {
+          var mq = window.matchMedia("print");
+          if (mq.addEventListener) mq.addEventListener("change", recenter);
+          else if (mq.addListener) mq.addListener(recenter);
+        }
       } catch (e) {
         $("map").hidden = true;
       }
@@ -430,8 +468,35 @@ bdi{unicode-bidi:isolate}
     inFrame = true;
   }
   if (inFrame) document.documentElement.className = "in-frame";
-  decode(window.location.hash)
+  // v121: a short link (?b=<id>) reads the brief from Kappa's n8n; a long link has it after the #
+  var BRIEF_GET = "https://ariebitton.app.n8n.cloud/webhook/kappa-brief-get";
+  var bid = (/[?&]b=([A-Za-z0-9]{10})(?:&|$)/.exec(window.location.search) || [])[1];
+  function fromServer(id) {
+    $("loading").hidden = false;
+    return fetch(BRIEF_GET + "?b=" + id, { cache: "no-store" })
+      .catch(function () {
+        throw { net: true };
+      })
+      .then(function (r) {
+        return r.json().catch(function () {
+          return {};
+        }).then(function (j) {
+          if (!r.ok || !j || !j.ok || !j.data || j.data.v !== 1) throw { missing: r.status === 404, net: r.status >= 500 };
+          return j.data;
+        });
+      })
+      .then(function (d) {
+        $("loading").hidden = true;
+        return d;
+      }, function (e) {
+        $("loading").hidden = true;
+        throw e;
+      });
+  }
+  var shareText = "";
+  (bid ? fromServer(bid) : decode(window.location.hash))
     .then(function (d) {
+      shareText = [str(d.t, 200), [str(d.a, 160), str(d.c, 160)].filter(Boolean).join(", ")].filter(Boolean).join("\n");
       render(d);
       $("actions").hidden = false;
       $("pdf").onclick = function () {
@@ -440,7 +505,7 @@ bdi{unicode-bidi:isolate}
       $("share").onclick = function () {
         var url = window.location.href;
         if (navigator.share) {
-          navigator.share({ title: document.title, url: url }).catch(function () {});
+          navigator.share({ title: document.title, text: shareText, url: url }).catch(function () {});
         } else if (navigator.clipboard) {
           navigator.clipboard.writeText(url).then(function () {
             toast("הקישור הועתק");
@@ -448,7 +513,14 @@ bdi{unicode-bidi:isolate}
         }
       };
     })
-    .catch(function () {
+    .catch(function (e) {
+      if (e && e.missing) {
+        $("badH").textContent = "העמוד לא נמצא";
+        $("badP").textContent = "ייתכן שהקישור הוסר. כדאי לבקש מהשולח קישור חדש.";
+      } else if (e && e.net) {
+        $("badH").textContent = "לא הצלחנו לטעון את העמוד";
+        $("badP").textContent = "בדקו את החיבור לאינטרנט ונסו לרענן את העמוד.";
+      }
       $("bad").hidden = false;
     });
 })();

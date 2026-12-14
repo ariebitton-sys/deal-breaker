@@ -5370,7 +5370,9 @@ function App() {
           sqft={sqft}
           yearBuilt={yearBuilt}
           brief={mgmt.brief}
-          setBrief={(bb) => setMgmt((mm) => ({ ...mm, brief: bb }))}
+          setBrief={(bb) => setMgmt((mm) => ({ ...mm, brief: typeof bb === "function" ? bb(mm.brief || {}) : bb }))}
+          saveBrief={(id, data) => withAuthRetry((tok) => saveBriefOnline(tok, id, address.trim(), data))}
+          googleOn={!!accessToken}
           apiKey={settings.anthropicKey}
           userEmail={userEmail}
           onLog={(text) => addLogEntry(text)}

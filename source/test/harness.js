@@ -139,7 +139,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research, briefs } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -225,6 +225,12 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
           const body = JSON.parse(opts.body);
           const r = await stay(body);
           return { ok: true, status: 200, json: async () => r };
+        }
+        // v121: Kappa's investor brief short links on n8n
+        if (String(url) === "https://ariebitton.app.n8n.cloud/webhook/kappa-brief") {
+          if (!briefs) throw new Error("offline");
+          const r = await briefs(JSON.parse(opts.body));
+          return { ok: r.status ? r.status < 300 : true, status: r.status || 200, json: async () => r.body || r };
         }
         // v116: Kappa's property research service on n8n (Perplexity)
         if (String(url).startsWith("https://ariebitton.app.n8n.cloud/webhook/kappa-property-research")) {

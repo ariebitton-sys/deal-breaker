@@ -360,6 +360,35 @@ async function briefEncode(obj) {
   }
   return "j=" + b64url(raw);
 }
+// v121: a short link (Arie: the long one looked bad in WhatsApp). The brief is kept on Kappa's n8n ("Kappa · Deal
+// Breaker investor briefs", table investor_briefs) and the link is brief.html?b=<10-character id>. A deal keeps its
+// link; when the brief changes, the same link shows the new version. Only a Kappa Google sign-in saves.
+const BRIEF_SAVE_URL = "https://ariebitton.app.n8n.cloud/webhook/kappa-brief";
+const briefHash = (str) => {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+};
+async function saveBriefOnline(token, id, deal, data) {
+  let r;
+  try {
+    r = await fetch(BRIEF_SAVE_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ googleToken: token || "", id: id || "", deal, data }) });
+  } catch (e) {
+    throw new Error("Couldn't reach Kappa's n8n to save the short link.");
+  }
+  let j = null;
+  try {
+    j = await r.json();
+  } catch (e) {}
+  if (r.ok && j && j.ok && /^[A-Za-z0-9]{10}$/.test(j.id || "")) return j.id;
+  if (r.status === 401) {
+    const e = new Error("Google sign-in expired.");
+    e.status = 401;
+    throw e;
+  }
+  if (r.status === 404) throw new Error("The short-link service isn't switched on in n8n yet.");
+  throw new Error(`The short link wasn't saved (${r.status || "no answer"}${j && j.error ? `: ${j.error}` : ""}).`);
+}
 const briefPage = () => {
   try {
     return new URL("brief.html", window.location.href).href.split("#")[0].split("?")[0];
@@ -415,6 +444,8 @@ const SCRUB = [
   // in the middle or at the end: "…, לפי המודעה." / "(לפי Zillow)"
   [new RegExp(`\\s*\\(\\s*(?:לפי|על[ -]פי)\\s*${SRC_WORDS}[^)]{0,30}\\)`, "g"), ""],
   [new RegExp(`,?\\s*(?:לפי|על[ -]פי)\\s*${SRC_WORDS}(?=[.,!?]|$)`, "gm"), ""],
+  // a remark in parentheses: "גראז' נפרד (מספר הרכבים לא צוין)" → "גראז' נפרד"
+  [/\s*\([^)]*(?:לא\s+(?:מ)?צויי?[ןנ]|לא\s+ידוע|לא\s+פורט|לא\s+נמסר|לא\s+מפורט)[^)]*\)/g, ""],
   // English, for the web research's overview: the remark comes off, the fact stays
   [/\s+(?:named|described|mentioned|listed|identified|cited)\s+by\s+(?:the\s+)?(?:sources?|listings?|(?:indianapolis\s+)?(?:city|neighbou?rhood|city and neighbou?rhood)\s+guides|guides)/gi, ""],
   [/,?\s*(?:though|but|although|while)\s+(?:the\s+)?(?:sources?|listings?)\b[^.;]*/gi, ""],
@@ -431,7 +462,7 @@ const META_SENT = new RegExp(
     "(?:^|[\\s(\"'])(?:ה|ו|וה|ש|שה|ב|מה)?מקורות?(?=[\\s,.;:)\"']|$)",
     "מדריכי (?:ה)?(?:עיר|שכונות)",
     "(?:ה)?תיוג|מתויג|מתוייג",
-    "אינ(?:ם|ו|ן|נה) מציינ|לא (?:מצוינ|צוינ|מצויינ)|לא ידוע|נתון שבועי|חציון חודשי|נתונים חלקיים",
+    "אינ(?:ם|ו|ן|נה) מציינ|לא (?:מ)?צויי?[ןנ]|לא ידוע|נתון שבועי|חציון חודשי|נתונים חלקיים",
     "\\b(?:sources?|listings?) (?:say|says|state|states|differ|vary|indicate|don't|do not)\\b",
     "\\b(?:named by|described by|according to|per the|guides?|labell?(?:ed|ing)|labels? (?:differ|vary)|not quantif\\w*|not stated|was reported|reported as|source reports?|sourced)\\b",
   ].join("|"),
@@ -495,7 +526,7 @@ async function writeBriefHebrew(apiKey, ctx) {
   };
 }
 
-function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, brief, setBrief, apiKey, userEmail, onLog, onClose, onGoResearch }) {
+function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, brief, setBrief, apiKey, userEmail, onLog, onClose, onGoResearch, saveBrief, googleOn }) {
   const b = brief || {};
   const nums = briefNumbersOf(m, arv, holdMonths);
   const auto = briefFactsOf(rs, rec, sqft, yearBuilt);
@@ -592,7 +623,38 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     autoTried.current = true;
     if (apiKey && !b.title && !b.intro && !(b.points || []).filter(Boolean).length) write();
   }, []);
-  const ready = !!link && !busy;
+  // the short link: saved a moment after the text is ready, and again (same link) after each change
+  const keyHash = briefHash(key);
+  const pub = b.pub && b.pub.id ? b.pub : null;
+  const [pubSt, setPubSt] = useState({ busy: false, err: "" });
+  const idRef = useRef(pub ? pub.id : "");
+  const chain = useRef(Promise.resolve());
+  const hasText = !!(b.title || b.intro);
+  const canSave = !!(saveBrief && googleOn);
+  useEffect(() => {
+    if (!canSave || busy || !hasText || (pub && pub.key === keyHash)) return;
+    const k = keyHash;
+    const data = payload;
+    const t = setTimeout(() => {
+      setPubSt({ busy: true, err: "" });
+      chain.current = chain.current.then(async () => {
+        try {
+          const id = await saveBrief(idRef.current, data);
+          idRef.current = id;
+          setBrief((cur) => ({ ...cur, pub: { id, key: k, at: new Date().toISOString() } }));
+          setPubSt({ busy: false, err: "" });
+        } catch (e) {
+          setPubSt({ busy: false, err: e.message || "The short link wasn't saved." });
+        }
+      });
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [keyHash, canSave, busy, hasText, pub ? pub.key : ""]);
+  const shortUrl = pub && pub.key === keyHash ? `${briefPage()}?b=${pub.id}` : "";
+  // without a Google sign-in, or when n8n can't save it, the long link (everything in it) still works
+  const shareLink = shortUrl || (!canSave || pubSt.err ? link : "");
+  const pending = canSave && hasText && !shortUrl && !pubSt.err;
+  const ready = !!shareLink && !busy;
   const logged = useRef(false);
   const shared = (how) => {
     if (logged.current) return;
@@ -601,15 +663,22 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(shareLink);
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
       shared("link copied");
     } catch (e) {
-      window.prompt("Copy the link", link);
+      window.prompt("Copy the link", shareLink);
     }
   };
-  const waText = `${b.title || "הזדמנות השקעה"}\n${street}${city ? ", " + city : ""}\n${link}`;
+  // the WhatsApp message: what the deal is, in a few lines, then the short link
+  const total = nums.buy + nums.rehab + nums.hold + (showSell ? nums.sell : 0);
+  const waText = [
+    `*${b.title || "הזדמנות השקעה"}*`,
+    `${street}${city ? ", " + city : ""}`,
+    `סך העלויות ${fmt(total)} · מחיר מכירה צפוי ${fmt(nums.sale)}${nums.months ? ` · כ-${nums.months} חודשים` : ""}`,
+    shareLink,
+  ].join("\n");
   const saveContact = (v) => {
     set("contact", v);
     try {
@@ -621,6 +690,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     [nums.pm ? "Rehab, with project management" : "Rehab", nums.rehab],
     ["Holding and financing", nums.hold],
     ["Selling costs", nums.sell, "showSell"],
+    ["Total costs", total, "total"],
     ["Expected sale price (ARV)", nums.sale],
   ];
   return (
@@ -631,15 +701,23 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
             <React.Fragment>
               <span className="ib-spin" /> Claude is writing the text in Hebrew…
             </React.Fragment>
-          ) : b.title || b.intro ? (
-            "Ready: open it to save a PDF, or send the link."
+          ) : pending ? (
+            <React.Fragment>
+              <span className="ib-spin" /> Saving the short link…
+            </React.Fragment>
+          ) : hasText && pubSt.err ? (
+            `${pubSt.err} The long link works meanwhile.`
+          ) : hasText && !canSave ? (
+            "Connect Google for a short link; the long link works meanwhile."
+          ) : hasText ? (
+            "Ready: open it to save a PDF, or send the short link."
           ) : apiKey ? (
             "No text yet."
           ) : (
             "Write the headline and the text below, then send it."
           )}
         </span>
-        <a className={"ib-btn ib-main" + (ready ? "" : " dis")} href={ready ? link : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("opened")}>
+        <a className={"ib-btn ib-main" + (ready ? "" : " dis")} href={ready ? shareLink : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("opened")}>
           <Icon name="print" size={14} /> Open · save PDF
         </a>
         <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? `https://wa.me/?text=${encodeURIComponent(waText)}` : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("sent on WhatsApp")}>
@@ -722,8 +800,8 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
               <span className="ib-mut">from the Flip analysis</span>
             </div>
             {numRows.map(([l, v, opt]) => (
-              <div className={"ib-num" + (opt && !showSell ? " off" : "")} key={l}>
-                {opt ? (
+              <div className={"ib-num" + (opt === "showSell" && !showSell ? " off" : "") + (opt === "total" ? " ib-total" : "")} key={l}>
+                {opt === "showSell" ? (
                   <label className="ib-chk">
                     <input type="checkbox" checked={showSell} onChange={(e) => set("showSell", e.target.checked)} /> {l}
                   </label>
