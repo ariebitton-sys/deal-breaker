@@ -78,7 +78,7 @@ const ck = (id, label, x) => ({ id, label, done: false, ...(x || {}) });
   await click(row("20 Rehab St"));
   await sleep(30);
   await settle(10);
-  assert(JSON.stringify(items()) === JSON.stringify(["overview", "activity", "property", "underwrite", "forecast", "tasks", "schedule", "expenses", "liens", "profit", "docs", "photos"]), "in rehab: every tool, Tasks and Schedule under Project management, Documents and Photo log under Files");
+  assert(JSON.stringify(items()) === JSON.stringify(["overview", "activity", "property", "underwrite", "forecast", "tasks", "schedule", "progress", "expenses", "liens", "profit", "docs", "photos"]), "in rehab: every tool, Tasks, Schedule and Progress check under Project management, Documents and Photo log under Files");
   assert(/^Tasks5$/.test(menu().querySelector("[data-pnav='tasks']").textContent), "the menu counts the open tasks (with the insurance task every purchased property gets)");
   const tiles = [...doc.querySelectorAll(".ov-now .pf-tile")].map((x) => x.querySelector(".pf-tile-b > span").textContent);
   assert(JSON.stringify(tiles) === JSON.stringify(["Rehab day", "Budget used", "Work complete", "Forecast profit"]), "four numbers for the stage: rehab day, budget used, work complete, forecast profit");

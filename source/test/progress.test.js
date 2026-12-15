@@ -1,0 +1,179 @@
+// v124: Progress check — a video update from the project manager checked against the Schedule. The app sends the
+// video's Drive id, the day it was taken and every Schedule stage (with its planned dates and line items) to n8n,
+// where Gemini watches it; the app asks for the result until it's done, then shows each stage: where the Schedule
+// says it should be that day, what the video shows, and on schedule / ahead / behind / due but not in the video,
+// plus where the video and what's marked done disagree.
+const fs = require("fs"),
+  vm = require("vm"),
+  babel = require("@babel/core");
+const { boot, makeDrive } = require("./harness");
+const assert = (c, msg) => {
+  if (!c) throw new Error("ASSERT: " + msg);
+  console.log("  ✓ " + msg);
+};
+
+// ---------- the engine ----------
+const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
+const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
+const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console };
+vm.createContext(C);
+vm.runInContext(code + ";this.__g={vcStages,vcVerdict,vcMarkNote,vcRows,vcModel,vcErrText,vcLang};", C);
+const { vcStages, vcVerdict, vcMarkNote, vcRows, vcModel, vcErrText, vcLang } = C.__g;
+
+console.log("1. Engine: the stages sent, and the verdicts");
+const MS = [
+  { id: "s1", label: "Demolition", status: "done", items: [{ name: "Selective demolition" }, { name: "200-amp panel" }] },
+  { id: "s2", label: "Drywall and flooring", status: "todo", items: [{ name: "Drywall" }] },
+  { id: "s3", label: "Kitchen", status: "todo" },
+  { id: "s4", label: "  ", status: "todo" },
+];
+const mg = { closing: { date: "2026-11-20" }, rehab: { startDate: "2026-12-07", milestones: MS } };
+const st = vcStages(mg, "2026-12-15");
+assert(st.length === 3 && st.map((s) => s.id).join() === "s1,s2,s3", "every named stage, in the Schedule's order (a blank one is left out)");
+assert(st[0].planStart === "2026-12-07" && st[0].planEnd === "2026-12-11" && st[1].planStart === "2026-12-14" && st[1].planEnd === "2026-12-18" && st[2].planStart === "2026-12-21", "with the Schedule's dates: 12/07–12/11, 12/14–12/18, from 12/21");
+assert(st[0].items.join("|") === "Selective demolition|200-amp panel" && st[2].items.length === 0 && st[0].status === "done", "with its line items and what's marked in the app");
+const D = "2026-12-16";
+assert(vcVerdict(st[0], "done", D) === "on" && vcVerdict(st[0], "in_progress", D) === "behind", "due done (12/11): done is on schedule, under way is behind");
+assert(vcVerdict(st[1], "in_progress", D) === "on" && vcVerdict(st[1], "done", D) === "ahead" && vcVerdict(st[1], "not_started", D) === "behind" && vcVerdict(st[1], "not_started", "2026-12-14") === "on", "under way (12/14–12/18): under way is on, done is ahead, not started is behind (but not on its first day)");
+assert(vcVerdict(st[2], "in_progress", D) === "ahead" && vcVerdict(st[2], "not_started", D) === "on" && vcVerdict(st[2], "not_shown", D) === "quiet", "not due yet: started is ahead, not started is fine, not in the video says nothing");
+assert(vcVerdict(st[1], "not_shown", D) === "missing" && vcVerdict(st[0], "not_shown", D) === "missing", "due but not in the video: flagged");
+assert(vcVerdict({ id: "x" }, "done", D) === "nodate", "a stage with no dates: just what the video shows");
+assert(/Marked done in the app/.test(vcMarkNote(st[0], "in_progress")) && /isn't marked done/.test(vcMarkNote(st[1], "done")) && !vcMarkNote(st[0], "done"), "the video against what's marked done, both ways");
+assert(vcModel("gemini-3.8-flash") === "Gemini 3.8 Flash" && vcModel("models/gemini-2.5-pro-001") === "Gemini 2.5 Pro", "the model's name");
+assert(vcLang("he") === "Hebrew" && vcLang("Hebrew") === "Hebrew" && vcLang("") === "", "the language in words");
+const rows = vcRows({ videoDate: D, planned: st, result: { stages: [{ stage_id: "s1", seen: "done" }, { stage_id: "s3", seen: "not_started" }] } });
+assert(rows.shown.map((x) => x.st.id).join() === "s1,s2" && rows.quiet.map((x) => x.st.id).join() === "s3", "listed: what the video shows and what's due; a stage not due and not started is only counted");
+assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("weird")), "errors in words");
+
+(async () => {
+  console.log("2. The Progress check in a deal in rehab");
+  const drive = makeDrive();
+  const ADDR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const txn = () => {
+    const b = {};
+    ["escrow", "recording", "realtor", "transfer", "warranty", "staging", "marketing", "misc"].forEach((k) => (b[k] = { on: false, val: 0 }));
+    return b;
+  };
+  const deal = (address, stage, extra) => ({
+    address, sqft: 1300, holdMonths: 5, arv: 375000, purchase: 145000, repairs: [], useRepairBuilder: false, manualRepair: 128000, pm: { type: "flat", val: 0 },
+    loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
+    taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage, ...extra,
+  });
+  const fC = drive.add(ADDR + ".json", deal(ADDR, "rehab", { photosUrl: "https://drive.google.com/drive/folders/PICS", mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", milestones: MS }, log: [] } }));
+  const tree = {
+    PICS: [
+      { id: "p1", name: "WhatsApp Image 2026-12-08 at 16.02.40.jpeg", mimeType: "image/jpeg", createdTime: "2026-12-08T15:00:00Z", size: "210000" },
+      { id: "v1", name: "WhatsApp Video 2026-12-08 at 16.05.02.mp4", mimeType: "video/mp4", createdTime: "2026-12-08T15:10:00Z", size: "9435386", videoMediaMetadata: { durationMillis: "125000" } },
+      { id: "v2", name: "renovation update Dec 16th.mp4", mimeType: "video/mp4", createdTime: "2026-12-16T18:00:00Z", size: "27303514", videoMediaMetadata: { durationMillis: "150000" } },
+    ],
+  };
+  const base = drive.handle;
+  drive.handle = async (url, opts = {}) => {
+    const u = new URL(url);
+    const q = u.searchParams.get("q") || "";
+    if (u.pathname === "/drive/v3/files" && /mimeType contains 'image\/'/.test(q)) return { ok: true, status: 200, json: async () => ({ files: tree[(q.match(/'([^']+)' in parents/) || [])[1]] || [] }) };
+    return base(url, opts);
+  };
+  const calls = [];
+  let mode = "ok",
+    gets = 0;
+  const RESULT = {
+    language: "he",
+    summary: "Ilanit walks through the house: demolition is finished, drywall is going up upstairs.",
+    transcript: [{ t: "00:03", text: "שלום, אנחנו בבית בקרולטון" }],
+    stages: [
+      { stage_id: "s1", seen: "in_progress", confidence: "high", evidence: "00:40 the panel is still open", said: "the panel goes in next week", items_done: ["Selective demolition"] },
+      { stage_id: "s2", seen: "in_progress", confidence: "medium", evidence: "01:10 drywall upstairs" },
+      { stage_id: "s3", seen: "not_shown", confidence: "low", evidence: "" },
+    ],
+    extra_work: ["A new window opening in the back bedroom"],
+    concerns: ["Wires hanging at 00:55"],
+    questions: ["When is the panel inspection?"],
+  };
+  const t = await boot({
+    drive,
+    settings: { clientId: "c", folderId: "f" },
+    videoCheck: async (kind, body) => {
+      calls.push({ kind, body });
+      if (kind === "start") {
+        if (mode === "off") return { status: 404, body: { code: 404, message: "The requested webhook is not registered." } };
+        if (mode === "quota") return { status: 429, body: { ok: false, error: "no_credit" } };
+        return { ok: true, job: "J1" };
+      }
+      gets++;
+      // (the answer's own "status" is the check's, so it goes in a body with the HTTP status)
+      if (mode === "fail") return { status: 200, body: { ok: true, status: "failed", error: "video_failed" } };
+      return { status: 200, body: gets < 2 ? { ok: true, status: "running" } : { ok: true, status: "done", model: "gemini-3.8-flash", tokens: 20729, result: RESULT } };
+    },
+  });
+  const { doc, win, click, btn, settle, sleep, nav } = t;
+  win.__vcPoll = 400;
+  win.URL.createObjectURL = () => "blob:mock/1";
+  const wait = async (n = 10) => {
+    await sleep(30);
+    await settle(n);
+  };
+  await click(btn("Connect Google", doc.querySelector(".pf-empty")));
+  await wait(12);
+  const items = () => [...doc.querySelectorAll(".sidebar [data-pnav]")].map((x) => x.dataset.pnav);
+  const row = (s) => [...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes(s));
+  await click(nav(/^Active projects/));
+  await wait();
+  await click(row("4623 Carrollton"));
+  await wait();
+  assert(items().includes("progress") && items().indexOf("progress") === items().indexOf("schedule") + 1, "in rehab: Progress check, under Project management after the Schedule");
+  await click(nav(/^Progress check$/));
+  await wait(12);
+  const vids = [...doc.querySelectorAll(".vc-vid")];
+  assert(vids.length === 2 && vids[0].dataset.video === "v2" && vids[1].dataset.video === "v1", "the photos folder's videos (no photos), newest first");
+  assert(/12\/16\/2026/.test(vids[0].textContent) && /2:30/.test(vids[0].textContent), "each with the day taken and its length");
+
+  console.log("3. A check: started, followed, and shown");
+  await click(btn("Check against the Schedule", vids[0]));
+  await wait(4);
+  const s0 = calls.find((c) => c.kind === "start");
+  assert(s0 && s0.body.fileId === "v2" && s0.body.videoDate === "2026-12-16" && s0.body.address === ADDR && s0.body.googleToken, "sent: the video's Drive id, the day taken, the house and the Google sign-in");
+  assert(s0.body.stages.length === 3 && s0.body.stages[1].planStart === "2026-12-14" && s0.body.stages[0].items.length === 2, "with every Schedule stage, its dates and line items");
+  assert(/Gemini is watching the video/.test(doc.querySelector('[data-video="v2"]').textContent) && /Checking…/.test(doc.querySelector('[data-video="v2"]').textContent), "while it runs: Checking…");
+  for (let i = 0; i < 60 && !doc.querySelector(".vc-report"); i++) await wait(4);
+  const rep = doc.querySelector(".vc-report");
+  assert(rep && calls.filter((c) => c.kind === "get").every((c) => c.body.job === "J1" && c.body.googleToken), "asked for the result with the job until it was done; the report opens");
+  assert(/Gemini 3\.8 Flash/.test(rep.textContent) && /Ilanit walks through the house/.test(rep.textContent), "the model and the summary");
+  const r = (id) => rep.querySelector(`[data-stage="${id}"]`);
+  assert(r("s1").classList.contains("v-behind") && /Done by 12\/11/.test(r("s1").textContent) && /Video: Under way/.test(r("s1").textContent) && /panel is still open/.test(r("s1").textContent) && /Said: “the panel goes in next week”/.test(r("s1").textContent), "Demolition: due done by 12/11, the video shows it under way — behind, with the evidence and what was said");
+  assert(r("s2").classList.contains("v-on") && /Under way, 12\/14–12\/18/.test(r("s2").textContent), "Drywall: under way as planned — on schedule");
+  assert(!r("s3") && /1 more stage not due yet and not started, as planned/.test(rep.textContent), "Kitchen: not due and not in the video — counted, not listed");
+  assert(/Check before paying/.test(rep.textContent) && /Marked done in the app, but the video shows it isn't finished/.test(rep.querySelector(".vc-marks").textContent), "marked done but unfinished in the video: check before paying");
+  assert(/1 on schedule · 1 behind/.test(rep.querySelector(".vc-tally").textContent), "the tally");
+  assert(/Wires hanging/.test(rep.textContent) && /panel inspection/.test(rep.textContent) && /new window opening/.test(rep.textContent), "concerns, questions for the project manager, other work");
+  await click(btn("What was said (Hebrew)", rep));
+  assert(/שלום, אנחנו בבית בקרולטון/.test(rep.querySelector(".vc-tr-body").textContent), "what was said, with its time");
+  assert(/Check again/.test(doc.querySelector('[data-video="v2"]').textContent) && /View the check/.test(doc.querySelector('[data-video="v2"]').textContent), "the video now offers View the check and Check again");
+  await sleep(2000);
+  await wait(10);
+  const saved = JSON.parse(drive.files[fC].content);
+  const vc = saved.mgmt.videoChecks;
+  assert(vc && vc.length === 1 && vc[0].status === "done" && vc[0].fileId === "v2" && vc[0].planned.length === 3 && vc[0].result.stages.length === 3 && !vc[0].job, "kept with the deal: the result and the stages as they were planned");
+  assert(saved.mgmt.log.some((l) => /Progress check/.test(l.text)), "noted in the Activity log");
+
+  console.log("4. When it doesn't work");
+  mode = "quota";
+  await click(btn("Check against the Schedule", doc.querySelector('[data-video="v1"]')));
+  await wait(4);
+  assert(/free quota/.test(doc.querySelector('[data-video="v1"]').textContent), "Gemini's free quota used up: said in words");
+  mode = "off";
+  await click(btn("Check against the Schedule", doc.querySelector('[data-video="v1"]')));
+  await wait(4);
+  assert(/isn't switched on in n8n yet/.test(doc.querySelector('[data-video="v1"]').textContent), "the n8n workflow not switched on yet: said so");
+  mode = "fail";
+  gets = 0;
+  await click(btn("Check against the Schedule", doc.querySelector('[data-video="v1"]')));
+  for (let i = 0; i < 60 && !/couldn't process/.test(doc.querySelector('[data-video="v1"]').textContent); i++) await wait(4);
+  assert(/couldn't process this video/.test(doc.querySelector('[data-video="v1"]').textContent), "Gemini couldn't process the video: said so, and Check again");
+  assert(!t.errors.filter((e) => !/act\(|ReactDOMTestUtils|Warning/.test(e)).length, "no errors: " + t.errors.slice(0, 2).join(" | "));
+  console.log("Progress check: all passed");
+  process.exit(0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

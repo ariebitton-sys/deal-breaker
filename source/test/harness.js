@@ -139,7 +139,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research, briefs, flip } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research, briefs, flip, videoCheck } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -235,6 +235,12 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
         if (String(url) === "https://ariebitton.app.n8n.cloud/webhook/kappa-brief") {
           if (!briefs) throw new Error("offline");
           const r = await briefs(JSON.parse(opts.body));
+          return { ok: r.status ? r.status < 300 : true, status: r.status || 200, json: async () => r.body || r };
+        }
+        // v124: the Progress check's video check on n8n (Gemini): the start and the read
+        if (String(url).startsWith("https://ariebitton.app.n8n.cloud/webhook/kappa-video-check")) {
+          if (!videoCheck) throw new Error("offline");
+          const r = await videoCheck(String(url).includes("kappa-video-check-get") ? "get" : "start", JSON.parse(opts.body));
           return { ok: r.status ? r.status < 300 : true, status: r.status || 200, json: async () => r.body || r };
         }
         // v116: Kappa's property research service on n8n (Perplexity)

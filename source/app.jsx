@@ -5134,6 +5134,8 @@ function App() {
     }),
     [accessToken],
   );
+  // v124: the Progress check's calls to n8n (Gemini watches a video), with the signed-in account
+  const vcApi = useMemo(() => ({ start: (body) => withAuthRetry((tok) => vcStart(tok, body)), get: (job) => withAuthRetry((tok) => vcGet(tok, job)) }), [accessToken]);
   // v123: a file attached to an expense or a document, read with the signed-in account for the app's own viewer
   docView.load = (f) =>
     withAuthRetry(async (tok) => {
@@ -6049,6 +6051,8 @@ function App() {
             folder={docFolderSel}
             setFolder={setDocFolderSel}
           />
+        ) : mode === "progress" && GT_STAGES.includes(stage) ? (
+          <ProgressCheck photosUrl={photosUrl} mgmt={mgmt} setMgmt={setMgmt} api={photoApi} vc={vcApi} connected={!!accessToken && !!settings.folderId} address={address} userEmail={userEmail} addLog={addLogEntry} onGo={goProject} />
         ) : mode === "photos" ? (
           <PhotoLog photosUrl={photosUrl} docs={mgmt.docs} api={photoApi} connected={!!accessToken && !!settings.folderId} onUpload={qaUploadPhotos} onGo={goProject} />
         ) : mode === "profit" && !projectHidden(stage).includes("profit") ? (

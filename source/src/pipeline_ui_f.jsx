@@ -94,7 +94,7 @@ const PROJECT_MENU = [
   ["Project", [["overview", "Overview", "home"], ["activity", "Activity log", "pulse"]]],
   ["Property", [["property", "Property data", "building"]]],
   ["Deal analysis", [["underwrite", "Flip analysis", "calc"], ["forecast", "Forecast", "chart"]]],
-  ["Project management", [["tasks", "Tasks", "list"], ["schedule", "Schedule", "gantt"]]],
+  ["Project management", [["tasks", "Tasks", "list"], ["schedule", "Schedule", "gantt"], ["progress", "Progress check", "video"]]],
   ["Accounting", [["expenses", "Expenses", "receipt"], ["liens", "Lien waivers", "shield"], ["profit", "Profit statement", "dollar"]]],
   ["Files", [["docs", "Documents", "folder"], ["photos", "Photo log", "camera"]]],
 ];
@@ -107,7 +107,7 @@ const MODE_ALIAS = { budget: "expenses", actuals: "expenses", manage: "overview"
 // which of a deal's tools apply at its stage
 const projectHidden = (stage) => [
   ...(FC_STAGES.includes(stage) ? [] : ["forecast"]),
-  ...(GT_STAGES.includes(stage) ? [] : ["schedule"]),
+  ...(GT_STAGES.includes(stage) ? [] : ["schedule", "progress"]),
   ...(LW_STAGES.includes(stage) ? [] : ["liens"]),
   ...(PT_STAGES.includes(stage) ? [] : ["tasks"]),
   ...(stage === "analyzing" || stage === "dead" ? ["profit"] : []),
