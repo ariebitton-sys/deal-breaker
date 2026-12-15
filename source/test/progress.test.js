@@ -79,7 +79,7 @@ assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("
     gets = 0;
   const RESULT = {
     language: "he",
-    summary: "Ilanit walks through the house: demolition is finished, drywall is going up upstairs.",
+    summary: "Ilanit walks through the house: demolition is finished, drywall is going up upstairs. The kitchen hasn't been touched yet, and the back bedroom gets a new window opening that wasn't in the plan.",
     transcript: [{ t: "00:03", text: "שלום, אנחנו בבית בקרולטון" }],
     stages: [
       { stage_id: "s1", seen: "in_progress", confidence: "high", evidence: "00:40 the panel is still open", said: "the panel goes in next week", items_done: ["Selective demolition"] },
@@ -103,7 +103,9 @@ assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("
       gets++;
       // (the answer's own "status" is the check's, so it goes in a body with the HTTP status)
       if (mode === "fail") return { status: 200, body: { ok: true, status: "failed", error: "video_failed" } };
-      return { status: 200, body: gets < 2 ? { ok: true, status: "running" } : { ok: true, status: "done", model: "gemini-3.8-flash", tokens: 20729, result: RESULT } };
+      if (mode === "hang") return { status: 200, body: { ok: true, status: "running", step: "watching" } };
+      if (gets < 4) return { status: 200, body: { ok: true, status: "running", step: gets < 2 ? "" : "retrying" } };
+      return { status: 200, body: { ok: true, status: "done", model: "gemini-3.8-flash", tokens: 20729, result: RESULT } };
     },
   });
   const { doc, win, click, btn, settle, sleep, nav } = t;
@@ -134,20 +136,34 @@ assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("
   const s0 = calls.find((c) => c.kind === "start");
   assert(s0 && s0.body.fileId === "v2" && s0.body.videoDate === "2026-12-16" && s0.body.address === ADDR && s0.body.googleToken, "sent: the video's Drive id, the day taken, the house and the Google sign-in");
   assert(s0.body.stages.length === 3 && s0.body.stages[1].planStart === "2026-12-14" && s0.body.stages[0].items.length === 2, "with every Schedule stage, its dates and line items");
-  assert(/Gemini is watching the video/.test(doc.querySelector('[data-video="v2"]').textContent) && /Checking…/.test(doc.querySelector('[data-video="v2"]').textContent), "while it runs: Checking…");
+  assert(/Sending the video to Gemini/.test(doc.querySelector('[data-video="v2"]').textContent) && /up to 15 when Google is busy/.test(doc.querySelector('[data-video="v2"]').textContent) && /Checking…/.test(doc.querySelector('[data-video="v2"]').textContent), "while it runs: Checking…, the step it's on and how long it can take");
+  for (let i = 0; i < 60 && !/backup model/.test(doc.querySelector('[data-video="v2"]').textContent) && !doc.querySelector(".vc-report"); i++) await wait(2);
+  assert(/Google's free tier is busy, so the check is trying Gemini's backup model/.test(doc.querySelector('[data-video="v2"]').textContent), "Google busy: says the check moved to the backup model");
   for (let i = 0; i < 60 && !doc.querySelector(".vc-report"); i++) await wait(4);
   const rep = doc.querySelector(".vc-report");
   assert(rep && calls.filter((c) => c.kind === "get").every((c) => c.body.job === "J1" && c.body.googleToken), "asked for the result with the job until it was done; the report opens");
   assert(/Gemini 3\.8 Flash/.test(rep.textContent) && /Ilanit walks through the house/.test(rep.textContent), "the model and the summary");
   const r = (id) => rep.querySelector(`[data-stage="${id}"]`);
-  assert(r("s1").classList.contains("v-behind") && /Done by 12\/11/.test(r("s1").textContent) && /Video: Under way/.test(r("s1").textContent) && /panel is still open/.test(r("s1").textContent) && /Said: “the panel goes in next week”/.test(r("s1").textContent), "Demolition: due done by 12/11, the video shows it under way — behind, with the evidence and what was said");
+  assert(rep.classList.contains("vc-short") && !/kitchen hasn't been touched/.test(rep.querySelector(".vc-sum").textContent), "it opens short: the summary's first sentence only");
+  assert(r("s1").classList.contains("v-behind") && /Done by 12\/11/.test(r("s1").textContent) && /Video: Under way/.test(r("s1").textContent) && !/panel is still open/.test(r("s1").textContent), "Demolition: due done by 12/11, the video shows it under way — behind, in one line");
+  await click(r("s1").querySelector("button.vc-row-top"));
+  assert(/panel is still open/.test(r("s1").textContent) && /Said: “the panel goes in next week”/.test(r("s1").textContent) && !/drywall upstairs/.test(r("s2").textContent), "a tap on a stage opens what the video shows and what was said, for that stage only");
+  await click(r("s1").querySelector("button.vc-row-top"));
+  assert(!/panel is still open/.test(r("s1").textContent), "a second tap closes it");
   assert(r("s2").classList.contains("v-on") && /Under way, 12\/14–12\/18/.test(r("s2").textContent), "Drywall: under way as planned — on schedule");
   assert(!r("s3") && /1 more stage not due yet and not started, as planned/.test(rep.textContent), "Kitchen: not due and not in the video — counted, not listed");
-  assert(/Check before paying/.test(rep.textContent) && /Marked done in the app, but the video shows it isn't finished/.test(rep.querySelector(".vc-marks").textContent), "marked done but unfinished in the video: check before paying");
-  assert(/1 on schedule · 1 behind/.test(rep.querySelector(".vc-tally").textContent), "the tally");
-  assert(/Wires hanging/.test(rep.textContent) && /panel inspection/.test(rep.textContent) && /new window opening/.test(rep.textContent), "concerns, questions for the project manager, other work");
+  assert(/Check before paying/.test(rep.textContent) && /Marked done in the app, but the video shows it isn't finished/.test(rep.querySelector(".vc-marks").textContent), "marked done but unfinished in the video: check before paying, shown in the short view");
+  const chips = [...rep.querySelectorAll(".vc-tally .vc-pill")].map((x) => x.textContent);
+  assert(chips.join("|") === "1 on schedule|1 behind", "the tally as chips");
+  assert(/Concerns \(1\)/.test(rep.textContent) && /Wires hanging/.test(rep.textContent) && !/panel inspection/.test(rep.textContent) && !/new window opening/.test(rep.textContent) && !/What was said/.test(rep.textContent), "short view: concerns shown; questions, other work and what was said left for the full report");
+  assert(/Adds what the video shows for each stage, 1 question for the project manager, other work seen, what was said/.test(rep.querySelector(".vc-more").textContent), "says what the full report adds");
+  await click(btn("Show the full report", rep));
+  assert(rep.classList.contains("vc-full") && /kitchen hasn't been touched/.test(rep.querySelector(".vc-sum").textContent) && /panel is still open/.test(r("s1").textContent) && /drywall upstairs/.test(r("s2").textContent), "the full report: the whole summary and every stage's details");
+  assert(/panel inspection/.test(rep.textContent) && /new window opening/.test(rep.textContent), "with the questions for the project manager and other work");
   await click(btn("What was said (Hebrew)", rep));
   assert(/שלום, אנחנו בבית בקרולטון/.test(rep.querySelector(".vc-tr-body").textContent), "what was said, with its time");
+  await click(btn("Show less", rep));
+  assert(rep.classList.contains("vc-short") && !rep.querySelector(".vc-tr-body") && !/drywall upstairs/.test(r("s2").textContent), "Show less: back to the short view");
   assert(/Check again/.test(doc.querySelector('[data-video="v2"]').textContent) && /View the check/.test(doc.querySelector('[data-video="v2"]').textContent), "the video now offers View the check and Check again");
   await sleep(2000);
   await wait(10);
@@ -170,6 +186,15 @@ assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("
   await click(btn("Check against the Schedule", doc.querySelector('[data-video="v1"]')));
   for (let i = 0; i < 60 && !/couldn't process/.test(doc.querySelector('[data-video="v1"]').textContent); i++) await wait(4);
   assert(/couldn't process this video/.test(doc.querySelector('[data-video="v1"]').textContent), "Gemini couldn't process the video: said so, and Check again");
+  mode = "hang";
+  await click(btn("Check against the Schedule", doc.querySelector('[data-video="v1"]')));
+  for (let i = 0; i < 60 && !/Gemini is watching the video and comparing/.test(doc.querySelector('[data-video="v1"]').textContent); i++) await wait(4);
+  assert(/Gemini is watching the video and comparing/.test(doc.querySelector('[data-video="v1"]').textContent), "a check that never ends: first it shows the step");
+  const realNow = win.Date.now;
+  win.Date.now = () => realNow.call(win.Date) + 17 * 60 * 1000;
+  for (let i = 0; i < 60 && !/within 15 minutes/.test(doc.querySelector('[data-video="v1"]').textContent); i++) await wait(4);
+  win.Date.now = realNow;
+  assert(/didn't finish within 15 minutes/.test(doc.querySelector('[data-video="v1"]').textContent) && /Check against the Schedule/.test(doc.querySelector('[data-video="v1"]').textContent), "after 16 minutes the app stops waiting on its own: an error in words, and the button is back");
   assert(!t.errors.filter((e) => !/act\(|ReactDOMTestUtils|Warning/.test(e)).length, "no errors: " + t.errors.slice(0, 2).join(" | "));
   console.log("Progress check: all passed");
   process.exit(0);

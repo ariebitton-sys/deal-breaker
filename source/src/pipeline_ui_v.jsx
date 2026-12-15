@@ -14,7 +14,7 @@ const VC_ERR = {
   not_found: "Drive didn't let the check open this video. Make sure your account can open it in Drive.",
   not_video: "That file isn't a video.",
   too_big: "The video is over 500 MB, too big to check. A shorter update works.",
-  timeout: "The check took too long and stopped. Try again.",
+  timeout: "The check didn't finish within 15 minutes, usually because Google's free tier is overloaded. Try again in a little while.",
   no_answer: "Gemini didn't give a usable answer. Try again.",
   video_failed: "Gemini couldn't process this video. Try again, or check that it plays in Drive.",
   bad_stages: "This deal's Schedule has no stages yet. Add them in Schedule first.",
@@ -22,6 +22,20 @@ const VC_ERR = {
   not_kappa: "Video checks are for Kappa accounts (kappainv.com). Sign in to Google with your Kappa account.",
   wrong_app: "Google sign-in expired. Connect Google and try again.",
   gone: "The result of this check is no longer in n8n. Run the check again.",
+};
+// v125: a check normally takes 2 to 5 minutes; when Google's free tier is busy, n8n waits and retries with the backup
+// model, which can take up to about 15. n8n says which step it's on, the app shows it with the minutes so far, and
+// after VC_LIMIT the app stops waiting on its own, even if n8n never answers again.
+const VC_LIMIT = 16 * 60 * 1000;
+const VC_STEP = {
+  "": "Sending the video to Gemini.",
+  watching: "Gemini is watching the video and comparing it with the Schedule.",
+  retrying: "Google's free tier is busy, so the check is trying Gemini's backup model.",
+};
+const vcMinsSince = (at, now) => Math.max(0, Math.floor((now - Date.parse(at || 0)) / 60000));
+const vcRunText = (c, now) => {
+  const m = vcMinsSince(c.at, now);
+  return `${VC_STEP[c.step || ""] || VC_STEP[""]} ${m ? `${m} min so far. ` : ""}It usually takes 2 to 5 minutes, and up to 15 when Google is busy. You can leave this screen.`;
 };
 const vcErrText = (code) => VC_ERR[String(code || "").split(" ")[0]] || "The check didn't work. Try again.";
 async function vcCall(url, body) {
@@ -136,18 +150,41 @@ const vcLang = (l) => {
 };
 const vcPlural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
+// v125: Arie found the full report too dense to read at a glance. It opens short: the gist in one sentence, a chip per
+// verdict, what to check before paying, and one line per stage; a stage opens on a tap, and "Show the full report"
+// opens everything Gemini wrote (every stage's evidence, the full summary, concerns, questions, what was said).
+const vcFirst = (s, n) => {
+  const t = String(s || "").trim();
+  if (t.length <= n) return t;
+  const m = t.match(/^[\s\S]*?[.!?](?=\s|$)/);
+  const f = m ? m[0] : t;
+  return f.length <= n + 40 ? f : f.slice(0, n).replace(/\s+\S*$/, "") + "…";
+};
 function VcReport({ chk, onRemove }) {
   const [tr, setTr] = useState(false);
+  const [full, setFull] = useState(false);
+  const [openRows, setOpenRows] = useState({});
   const res = chk.result || {};
   const { shown, quiet } = vcRows(chk);
   const count = (k) => shown.filter((r) => r.v === k).length;
   const marks = shown.filter((r) => r.mark);
-  const tally = [
-    count("on") && `${count("on")} on schedule`,
-    count("ahead") && `${count("ahead")} ahead`,
-    count("behind") && `${count("behind")} behind`,
-    count("missing") && `${count("missing")} due but not in the video`,
+  const chips = [
+    ["on", `${count("on")} on schedule`],
+    ["ahead", `${count("ahead")} ahead`],
+    ["behind", `${count("behind")} behind`],
+    ["missing", `${count("missing")} due, not in the video`],
+  ].filter(([k]) => count(k));
+  const concerns = res.concerns || [];
+  const questions = res.questions || [];
+  const extra = res.extra_work || [];
+  const hasTr = res.transcript && res.transcript.length > 0;
+  const more = [
+    shown.some((r) => r.s && (r.s.evidence || r.s.said)) && "what the video shows for each stage",
+    questions.length && vcPlural(questions.length, "question") + " for the project manager",
+    extra.length && "other work seen",
+    hasTr && "what was said",
   ].filter(Boolean);
+  const sum = full ? res.summary : vcFirst(res.summary, 160);
   const list = (title, xs, cls) =>
     xs && xs.length ? (
       <div className={"vc-list " + (cls || "")}>
@@ -160,7 +197,7 @@ function VcReport({ chk, onRemove }) {
       </div>
     ) : null;
   return (
-    <section className="dcard vc-report" data-check={chk.id}>
+    <section className={"dcard vc-report" + (full ? " vc-full" : " vc-short")} data-check={chk.id}>
       <div className="dcard-h">
         <span className="dp-ico t-teal">
           <Icon name="video" size={18} stroke={2} />
@@ -176,8 +213,16 @@ function VcReport({ chk, onRemove }) {
           Remove
         </button>
       </div>
-      {res.summary && <p className="vc-sum">{res.summary}</p>}
-      {tally.length > 0 && <div className="vc-tally">{tally.join(" · ")}</div>}
+      {sum && <p className="vc-sum">{sum}</p>}
+      {chips.length > 0 && (
+        <div className="vc-tally">
+          {chips.map(([k, t]) => (
+            <span key={k} className={"vc-pill t-" + VC_V[k][1]}>
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
       {marks.length > 0 && (
         <div className="vc-marks" role="note">
           <b>Check before paying:</b>
@@ -191,31 +236,47 @@ function VcReport({ chk, onRemove }) {
         </div>
       )}
       <div className="vc-rows">
-        {shown.map(({ st, s, seen, v }) => (
-          <div key={st.id} className={"vc-row v-" + v} data-stage={st.id}>
-            <div className="vc-row-top">
+        {shown.map(({ st, s, seen, v }) => {
+          const det = !!(s && ((s.evidence && seen !== "not_shown") || s.said || (s.items_done && s.items_done.length)));
+          const op = full || !!openRows[st.id];
+          const top = (
+            <>
               <span className="vc-stage">{st.label}</span>
-              <span className="vc-due" title="Where the Schedule says this stage should be on the day of the video">
-                Schedule: {vcDueText(st, chk.videoDate)}
-              </span>
-              <span className="vc-seen">
-                Video: {VC_SEEN[seen] || "Not shown"}
-                {s && s.confidence === "low" && seen !== "not_shown" ? " (unsure)" : ""}
-              </span>
               <span className={"vc-pill t-" + VC_V[v][1]}>{VC_V[v][0]}</span>
+              <span className="vc-line">
+                Video: {VC_SEEN[seen] || "Not shown"}
+                {s && s.confidence === "low" && seen !== "not_shown" ? " (unsure)" : ""} · Schedule:{" "}
+                <span title="Where the Schedule says this stage should be on the day of the video">{vcDueText(st, chk.videoDate)}</span>
+              </span>
+              {det && !full && <span className={"vc-chev" + (op ? " on" : "")} aria-hidden="true" />}
+            </>
+          );
+          return (
+            <div key={st.id} className={"vc-row v-" + v + (op ? " open" : "")} data-stage={st.id}>
+              {det && !full ? (
+                <button className="vc-row-top" aria-expanded={op} onClick={() => setOpenRows((o) => ({ ...o, [st.id]: !o[st.id] }))}>
+                  {top}
+                </button>
+              ) : (
+                <div className="vc-row-top">{top}</div>
+              )}
+              {op && det && (
+                <div className="vc-det">
+                  {s.evidence && seen !== "not_shown" && <div className="vc-ev">{s.evidence}</div>}
+                  {s.said && <div className="vc-said">Said: “{s.said}”</div>}
+                  {s.items_done && s.items_done.length > 0 && <div className="vc-items">Finished items seen: {s.items_done.join(", ")}</div>}
+                </div>
+              )}
             </div>
-            {s && s.evidence && seen !== "not_shown" && <div className="vc-ev">{s.evidence}</div>}
-            {s && s.said && <div className="vc-said">Said: “{s.said}”</div>}
-            {s && s.items_done && s.items_done.length > 0 && <div className="vc-items">Finished items seen: {s.items_done.join(", ")}</div>}
-          </div>
-        ))}
+          );
+        })}
         {!shown.length && <div className="pt-empty">The video doesn't show any of the stages, and none was due by the day it was taken.</div>}
       </div>
       {quiet.length > 0 && <div className="vc-quiet">{vcPlural(quiet.length, "more stage")} not due yet and not started, as planned.</div>}
-      {list("Concerns", res.concerns, "vc-concerns")}
-      {list("Questions for the project manager", res.questions)}
-      {list("Other work seen or mentioned", res.extra_work)}
-      {res.transcript && res.transcript.length > 0 && (
+      {list(full ? "Concerns" : `Concerns (${concerns.length})`, concerns, "vc-concerns" + (full ? "" : " vc-clamp"))}
+      {full && list("Questions for the project manager", questions)}
+      {full && list("Other work seen or mentioned", extra)}
+      {full && hasTr && (
         <div className="vc-tr">
           <button className="link-btn" onClick={() => setTr(!tr)} aria-expanded={tr}>
             {tr ? "Hide what was said" : `What was said (${vcLang(res.language) || "transcript"})`}
@@ -229,6 +290,14 @@ function VcReport({ chk, onRemove }) {
               ))}
             </div>
           )}
+        </div>
+      )}
+      {(more.length > 0 || full || (res.summary && sum !== res.summary) || concerns.length > 0) && (
+        <div className="vc-more">
+          <button style={btnGhost()} className="vc-more-btn" onClick={() => (setFull(!full), setTr(false))} aria-expanded={full}>
+            {full ? "Show less" : "Show the full report"}
+          </button>
+          {!full && more.length > 0 && <span className="vc-more-t">Adds {more.join(", ")}.</span>}
         </div>
       )}
       <div className="vc-foot">Gemini's reading of the video. Before a payment depends on it, look at the moment in the video yourself.</div>
@@ -252,11 +321,22 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
   const upd = (id, patch) => setMgmt((mm) => ({ ...mm, videoChecks: (mm.videoChecks || []).map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
   // a running check is asked about every few seconds while this screen is open (n8n carries on either way)
   const runKey = running.map((c) => c.job).join(",");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!runKey) return;
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, [runKey]);
   useEffect(() => {
     if (!runKey || !connected) return;
     let alive = true;
+    const stepOf = {}; // the step last saved for each check, so an unchanged step isn't saved again
     const tick = async () => {
       for (const c of running) {
+        if (Date.now() - Date.parse(c.at || 0) > VC_LIMIT) {
+          upd(c.id, { status: "failed", job: "", error: "timeout" });
+          continue;
+        }
         try {
           const j = await vc.get(c.job);
           if (!alive) return;
@@ -265,6 +345,10 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
             setOpen(c.id);
             addLog && addLog(`Progress check: Gemini checked the video ${c.name} against the Schedule`);
           } else if (j.status === "failed") upd(c.id, { status: "failed", job: "", error: j.error || "video_failed" });
+          else if (j.step && j.step !== (c.id in stepOf ? stepOf[c.id] : c.step)) {
+            stepOf[c.id] = j.step;
+            upd(c.id, { step: j.step });
+          }
         } catch (e) {
           if (!alive) return;
           if (e.code === "not_found") upd(c.id, { status: "failed", job: "", error: "gone" });
@@ -358,7 +442,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                       {p.at ? fmtDate(p.at.slice(0, 10)) : "Undated"}
                       {fmtDur(p.videoMediaMetadata && p.videoMediaMetadata.durationMillis) ? ` · ${fmtDur(p.videoMediaMetadata.durationMillis)}` : ""}
                     </em>
-                    {run && <span className="vc-run">Gemini is watching the video. This takes a minute or two; you can leave this screen.</span>}
+                    {run && <span className="vc-run">{vcRunText(c, now)}</span>}
                     {c && c.status === "failed" && <span className="tk-err">{vcErrText(c.error)}</span>}
                     {err[p.id] && <span className="tk-err">{err[p.id]}</span>}
                   </span>
