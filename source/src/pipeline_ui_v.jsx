@@ -15,6 +15,7 @@ const VC_ERR = {
   not_video: "That file isn't a video.",
   too_big: "The video is over 500 MB, too big to check. A shorter update works.",
   timeout: "The check didn't finish within 15 minutes, usually because Google's free tier is overloaded. Try again in a little while.",
+  too_many: "A check takes up to 4 videos at a time. Untick some and try again.",
   no_answer: "Gemini didn't give a usable answer. Try again.",
   video_failed: "Gemini couldn't process this video. Try again, or check that it plays in Drive.",
   bad_stages: "This deal's Schedule has no stages yet. Add them in Schedule first.",
@@ -26,7 +27,13 @@ const VC_ERR = {
 // v125: a check normally takes 2 to 5 minutes; when Google's free tier is busy, n8n waits and retries with the backup
 // model, which can take up to about 15. n8n says which step it's on, the app shows it with the minutes so far, and
 // after VC_LIMIT the app stops waiting on its own, even if n8n never answers again.
-const VC_LIMIT = 16 * 60 * 1000;
+// v126: a check can cover up to 4 videos of the same week, watched together; each extra video gives it 6 more minutes
+// (n8n's own limit is a minute shorter, so n8n's answer arrives before the app gives up).
+const VC_MAX = 4;
+const vcN = (c) => (c && Array.isArray(c.fileIds) && c.fileIds.length) || 1;
+const vcMaxMin = (n) => 15 + 6 * (Math.max(1, n) - 1);
+const vcLimit = (n) => (vcMaxMin(n) + 1) * 60 * 1000;
+const VC_LIMIT = vcLimit(1);
 const VC_STEP = {
   "": "Sending the video to Gemini.",
   watching: "Gemini is watching the video and comparing it with the Schedule.",
@@ -35,9 +42,37 @@ const VC_STEP = {
 const vcMinsSince = (at, now) => Math.max(0, Math.floor((now - Date.parse(at || 0)) / 60000));
 const vcRunText = (c, now) => {
   const m = vcMinsSince(c.at, now);
-  return `${VC_STEP[c.step || ""] || VC_STEP[""]} ${m ? `${m} min so far. ` : ""}It usually takes 2 to 5 minutes, and up to 15 when Google is busy. You can leave this screen.`;
+  const n = vcN(c);
+  let step = VC_STEP[c.step || ""] || VC_STEP[""];
+  if (n > 1) step = step.replace("the video", `the ${n} videos`);
+  const usual = n > 1 ? `${2 + n} to ${5 + 3 * (n - 1)}` : "2 to 5";
+  return `${step} ${m ? `${m} min so far. ` : ""}It usually takes ${usual} minutes, and up to ${vcMaxMin(n)} when Google is busy. You can leave this screen.`;
 };
-const vcErrText = (code) => VC_ERR[String(code || "").split(" ")[0]] || "The check didn't work. Try again.";
+const vcErrText = (code, n) => {
+  const k = String(code || "").split(" ")[0];
+  if (k === "timeout") return VC_ERR.timeout.replace("15", String(vcMaxMin(n || 1)));
+  if (n > 1 && k === "video_failed") return "Gemini couldn't process one of these videos. Try again, or check that each plays in Drive.";
+  if (n > 1 && k === "not_video") return "One of these files isn't a video.";
+  if (n > 1 && k === "too_big") return "One of these videos is over 500 MB, too big to check. A shorter update works.";
+  if (n > 1 && k === "not_found") return "Drive didn't let the check open one of these videos. Make sure your account can open each in Drive.";
+  return VC_ERR[k] || "The check didn't work. Try again.";
+};
+// v126: the work week a video belongs to, Sunday to Saturday, by the day it was taken
+const vcWeek = (d) => {
+  const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return "";
+  const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  t.setUTCDate(t.getUTCDate() - t.getUTCDay());
+  return t.toISOString().slice(0, 10);
+};
+const vcWeekLabel = (wk) => {
+  if (!wk) return "Undated videos";
+  const t = new Date(wk + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + 6);
+  return `Week of ${fmtDateShort(wk)}–${fmtDateShort(t.toISOString().slice(0, 10))}`;
+};
+const vcWeekOf = (c) => c.week != null ? c.week : vcWeek(c.videoDate);
+const vcVids = (c) => (Array.isArray(c.videos) && c.videos.length ? c.videos : [{ fileId: c.fileId, name: c.name, videoDate: c.videoDate }]);
 async function vcCall(url, body) {
   let r;
   try {
@@ -185,6 +220,10 @@ function VcReport({ chk, onRemove }) {
     hasTr && "what was said",
   ].filter(Boolean);
   const sum = full ? res.summary : vcFirst(res.summary, 160);
+  const vids = vcVids(chk);
+  const many = vids.length > 1;
+  // the transcript, with a heading wherever it moves on to the next video
+  const trLines = (res.transcript || []).map((x, i, a) => ({ ...x, head: many && x.v && (i === 0 || a[i - 1].v !== x.v) ? x.v : 0 }));
   const list = (title, xs, cls) =>
     xs && xs.length ? (
       <div className={"vc-list " + (cls || "")}>
@@ -205,14 +244,24 @@ function VcReport({ chk, onRemove }) {
         <span className="vc-title">
           {chk.name}
           <em>
-            Taken {chk.videoDate ? fmtDate(chk.videoDate) : "on an unknown day"} · checked {fmtDate((chk.at || "").slice(0, 10))}
+            {many ? `${vids.length} videos watched together, as of ${chk.videoDate ? fmtDate(chk.videoDate) : "the last one"}` : `Taken ${chk.videoDate ? fmtDate(chk.videoDate) : "on an unknown day"}`} · checked{" "}
+            {fmtDate((chk.at || "").slice(0, 10))}
             {chk.by ? ` by ${chk.by.split("@")[0]}` : ""} · {vcModel(chk.model)}
           </em>
         </span>
-        <button className="link-btn vc-rm" onClick={onRemove} aria-label={`Remove the check of ${chk.name}`}>
+        <button className="link-btn vc-rm" onClick={onRemove} aria-label={`Remove the check of ${many ? vcWeekLabel(vcWeekOf(chk)) : chk.name}`}>
           Remove
         </button>
       </div>
+      {many && (
+        <ol className="vc-legend" aria-label="The videos in this check">
+          {vids.map((x, i) => (
+            <li key={x.fileId || i}>
+              <b>Video {i + 1}</b> {x.name} <em>{x.videoDate ? fmtDate(x.videoDate) : ""}</em>
+            </li>
+          ))}
+        </ol>
+      )}
       {sum && <p className="vc-sum">{sum}</p>}
       {chips.length > 0 && (
         <div className="vc-tally">
@@ -283,10 +332,18 @@ function VcReport({ chk, onRemove }) {
           </button>
           {tr && (
             <div className="vc-tr-body" dir="auto">
-              {res.transcript.map((x, i) => (
-                <p key={i}>
-                  <span className="vc-t">{x.t}</span> {x.text}
-                </p>
+              {trLines.map((x, i) => (
+                <React.Fragment key={i}>
+                  {x.head ? (
+                    <div className="vc-tr-h" dir="ltr">
+                      Video {x.head}
+                      {vids[x.head - 1] ? ` · ${vids[x.head - 1].name}` : ""}
+                    </div>
+                  ) : null}
+                  <p>
+                    <span className="vc-t">{x.t}</span> {x.text}
+                  </p>
+                </React.Fragment>
               ))}
             </div>
           )}
@@ -310,12 +367,23 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
   const ph = usePhotos(connected ? folderId : "", api);
   const checks = Array.isArray(mgmt.videoChecks) ? mgmt.videoChecks : [];
   const [open, setOpen] = useState(() => (checks.find((c) => c.status === "done") || {}).id || "");
-  const [err, setErr] = useState({}); // file id → message
+  const [err, setErr] = useState({}); // week → message
   const [starting, setStarting] = useState("");
+  const [pick, setPick] = useState({}); // file id → ticked (untouched: ticked, up to VC_MAX a week)
   const videos = ph.list
     .filter(isVideo)
     .map((p) => ({ ...p, at: photoTaken(p) }))
     .sort((a, b) => b.at.localeCompare(a.at));
+  // v126: the videos by work week (Sunday to Saturday), newest week first; a week's ticked videos are checked together
+  const weeks = [];
+  for (const p of videos) {
+    const wk = vcWeek(p.at);
+    let w = weeks.find((x) => x.wk === wk);
+    if (!w) weeks.push((w = { wk, list: [] }));
+    w.list.push(p);
+  }
+  const ticked = (w, p) => (p.id in pick ? pick[p.id] : w.list.indexOf(p) < VC_MAX);
+  const idsOf = (c) => (Array.isArray(c.fileIds) && c.fileIds.length ? c.fileIds : [c.fileId]);
   const stages = vcStages(mgmt);
   const running = checks.filter((c) => c.status === "running" && c.job);
   const upd = (id, patch) => setMgmt((mm) => ({ ...mm, videoChecks: (mm.videoChecks || []).map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
@@ -333,7 +401,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
     const stepOf = {}; // the step last saved for each check, so an unchanged step isn't saved again
     const tick = async () => {
       for (const c of running) {
-        if (Date.now() - Date.parse(c.at || 0) > VC_LIMIT) {
+        if (Date.now() - Date.parse(c.at || 0) > vcLimit(vcN(c))) {
           upd(c.id, { status: "failed", job: "", error: "timeout" });
           continue;
         }
@@ -343,7 +411,12 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
           if (j.status === "done") {
             upd(c.id, { status: "done", job: "", model: j.model || "", tokens: j.tokens || 0, result: j.result });
             setOpen(c.id);
-            addLog && addLog(`Progress check: Gemini checked the video ${c.name} against the Schedule`);
+            addLog &&
+              addLog(
+                vcN(c) > 1
+                  ? `Progress check: Gemini checked ${vcN(c)} videos from the ${vcWeekLabel(vcWeekOf(c)).replace("Week", "week")} together against the Schedule`
+                  : `Progress check: Gemini checked the video ${c.name} against the Schedule`
+              );
           } else if (j.status === "failed") upd(c.id, { status: "failed", job: "", error: j.error || "video_failed" });
           else if (j.step && j.step !== (c.id in stepOf ? stepOf[c.id] : c.step)) {
             stepOf[c.id] = j.step;
@@ -364,30 +437,52 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
       clearInterval(id);
     };
   }, [runKey, connected]);
-  const start = async (p) => {
-    setErr((e) => ({ ...e, [p.id]: "" }));
-    if (!stages.length) return setErr((e) => ({ ...e, [p.id]: VC_ERR.bad_stages }));
-    setStarting(p.id);
-    const videoDate = (p.at || "").slice(0, 10);
+  const start = async (wk, sel) => {
+    const key = "w:" + wk;
+    setErr((e) => ({ ...e, [key]: "" }));
+    if (!stages.length) return setErr((e) => ({ ...e, [key]: VC_ERR.bad_stages }));
+    if (!sel.length) return;
+    if (sel.length > VC_MAX) return setErr((e) => ({ ...e, [key]: VC_ERR.too_many }));
+    setStarting(key);
+    // oldest first, so Gemini's "Video 1" is the first one taken; the check is as of the last one
+    const vids = sel
+      .slice()
+      .sort((a, b) => (a.at || "").localeCompare(b.at || ""))
+      .map((p) => ({ fileId: p.id, name: p.name, videoDate: (p.at || "").slice(0, 10) }));
+    const videoDate = vids.map((x) => x.videoDate).sort().pop() || "";
+    const n = vids.length;
     try {
-      const j = await vc.start({ fileId: p.id, address, videoDate, stages });
-      const chk = { id: uid(), fileId: p.id, name: p.name, videoDate, at: new Date().toISOString(), by: userEmail || "", status: "running", job: j.job, planned: stages };
-      setMgmt((mm) => ({ ...mm, videoChecks: [chk, ...(mm.videoChecks || []).filter((c) => !(c.fileId === p.id && c.status !== "done"))] }));
+      const j = await vc.start({ videos: vids.map(({ fileId, videoDate }) => ({ fileId, videoDate })), fileId: vids[0].fileId, address, videoDate, stages });
+      const chk = {
+        id: uid(),
+        week: wk,
+        fileIds: vids.map((x) => x.fileId),
+        videos: vids,
+        fileId: vids[0].fileId,
+        name: n > 1 ? `${vcWeekLabel(wk)} · ${n} videos` : vids[0].name,
+        videoDate,
+        at: new Date().toISOString(),
+        by: userEmail || "",
+        status: "running",
+        job: j.job,
+        planned: stages,
+      };
+      setMgmt((mm) => ({ ...mm, videoChecks: [chk, ...(mm.videoChecks || []).filter((c) => !(vcWeekOf(c) === wk && c.status !== "done"))] }));
     } catch (e) {
-      setErr((x) => ({ ...x, [p.id]: e.message || "The check didn't start." }));
+      setErr((x) => ({ ...x, [key]: e.message || "The check didn't start." }));
     }
     setStarting("");
   };
   const remove = (id) => setMgmt((mm) => ({ ...mm, videoChecks: (mm.videoChecks || []).filter((c) => c.id !== id) }));
   const shown = checks.find((c) => c.id === open && c.status === "done");
-  const lastOf = (fid) => checks.find((c) => c.fileId === fid);
+  const lastOf = (wk) => checks.find((c) => vcWeekOf(c) === wk);
   return (
     <div className="vc">
       <ProjHead
         icon="video"
         tone="teal"
         title="Progress check"
-        sub="Pick a video update. Gemini watches it, writes down what's said, and compares what it shows with where the Schedule says the work should be on the day it was taken."
+        sub="Pick a week's video updates. Gemini watches them together, writes down what's said, and compares what they show with where the Schedule says the work should be on the day of the last one."
       />
       {!connected ? (
         <section className="dcard pt-empty">Connect Google Drive to see the project's videos.</section>
@@ -428,34 +523,78 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                 .
               </div>
             )}
-            {videos.map((p) => {
-              const c = lastOf(p.id);
+            {weeks.map((w) => {
+              const c = lastOf(w.wk);
               const run = c && c.status === "running";
+              const key = "w:" + w.wk;
+              const busy = run || starting === key;
+              const sel = w.list.filter((p) => ticked(w, p));
+              const many = w.list.length > 1;
+              const same = c && c.status === "done" && idsOf(c).slice().sort().join() === sel.map((p) => p.id).sort().join();
+              const label = busy
+                ? "Checking…"
+                : same
+                ? "Check again"
+                : !many
+                ? "Check against the Schedule"
+                : sel.length === 1
+                ? "Check this video"
+                : sel.length
+                ? `Check these ${sel.length} videos together`
+                : "Tick a video to check";
               return (
-                <div key={p.id} className="vc-vid" data-video={p.id}>
-                  <span className="vc-thumb">
-                    <MediaThumb p={p} api={api} size={200} />
-                  </span>
-                  <span className="vc-vid-t">
-                    <b>{p.name}</b>
-                    <em>
-                      {p.at ? fmtDate(p.at.slice(0, 10)) : "Undated"}
-                      {fmtDur(p.videoMediaMetadata && p.videoMediaMetadata.durationMillis) ? ` · ${fmtDur(p.videoMediaMetadata.durationMillis)}` : ""}
-                    </em>
-                    {run && <span className="vc-run">{vcRunText(c, now)}</span>}
-                    {c && c.status === "failed" && <span className="tk-err">{vcErrText(c.error)}</span>}
-                    {err[p.id] && <span className="tk-err">{err[p.id]}</span>}
-                  </span>
-                  <span className="vc-vid-a">
-                    {c && c.status === "done" && (
-                      <button style={btnGhost()} onClick={() => setOpen(c.id)} aria-pressed={open === c.id}>
-                        View the check
+                <div key={key} className="vc-week" data-week={w.wk}>
+                  <div className="vc-week-h">
+                    <span className="vc-vid-t">
+                      <b>{vcWeekLabel(w.wk)}</b>
+                      <em>
+                        {many ? `${w.list.length} videos. Tick the ones to watch together; the check is as of the last one.` : "1 video"}
+                        {c && c.status === "done" ? ` · Last checked ${fmtDate((c.at || "").slice(0, 10))}${vcN(c) > 1 ? `, ${vcN(c)} videos together` : ""}` : ""}
+                      </em>
+                      {run && <span className="vc-run">{vcRunText(c, now)}</span>}
+                      {c && c.status === "failed" && <span className="tk-err">{vcErrText(c.error, vcN(c))}</span>}
+                      {err[key] && <span className="tk-err">{err[key]}</span>}
+                    </span>
+                    <span className="vc-vid-a">
+                      {c && c.status === "done" && (
+                        <button style={btnGhost()} onClick={() => setOpen(c.id)} aria-pressed={open === c.id}>
+                          View the check
+                        </button>
+                      )}
+                      <button style={btnPrimary()} disabled={busy || !sel.length || !stages.length} onClick={() => start(w.wk, sel)}>
+                        <Icon name="video" size={14} /> {label}
                       </button>
-                    )}
-                    <button style={btnPrimary()} disabled={run || starting === p.id || !stages.length} onClick={() => start(p)}>
-                      <Icon name="video" size={14} /> {run || starting === p.id ? "Checking…" : c && c.status === "done" ? "Check again" : "Check against the Schedule"}
-                    </button>
-                  </span>
+                    </span>
+                  </div>
+                  {w.list.map((p) => {
+                    const on = ticked(w, p);
+                    const full = !on && sel.length >= VC_MAX;
+                    return (
+                      <div key={p.id} className={"vc-vid" + (many && !on ? " off" : "")} data-video={p.id}>
+                        {many && (
+                          <input
+                            type="checkbox"
+                            className="vc-tick"
+                            checked={on}
+                            disabled={busy || full}
+                            title={full ? `A check takes up to ${VC_MAX} videos` : ""}
+                            onChange={(e) => setPick((x) => ({ ...x, [p.id]: e.target.checked }))}
+                            aria-label={`Include ${p.name} in the check`}
+                          />
+                        )}
+                        <span className="vc-thumb">
+                          <MediaThumb p={p} api={api} size={200} />
+                        </span>
+                        <span className="vc-vid-t">
+                          <b>{p.name}</b>
+                          <em>
+                            {p.at ? fmtDate(p.at.slice(0, 10)) : "Undated"}
+                            {fmtDur(p.videoMediaMetadata && p.videoMediaMetadata.durationMillis) ? ` · ${fmtDur(p.videoMediaMetadata.durationMillis)}` : ""}
+                          </em>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })}
@@ -468,7 +607,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                 .filter((c) => c.status === "done" && c.id !== open)
                 .map((c) => (
                   <button key={c.id} className="vc-old" onClick={() => setOpen(c.id)}>
-                    <Icon name="video" size={14} /> {c.name} <em>taken {c.videoDate ? fmtDate(c.videoDate) : "—"}</em>
+                    <Icon name="video" size={14} /> {c.name} <em>{vcN(c) > 1 ? "as of" : "taken"} {c.videoDate ? fmtDate(c.videoDate) : "—"}</em>
                   </button>
                 ))}
             </section>
