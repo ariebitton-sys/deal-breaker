@@ -10,11 +10,11 @@ const VC_URL = "https://ariebitton.app.n8n.cloud/webhook/kappa-video-check";
 const VC_GET_URL = "https://ariebitton.app.n8n.cloud/webhook/kappa-video-check-get";
 const VC_ERR = {
   no_credit: "Gemini's key in n8n has used up its free quota for now. Try again tomorrow.",
-  busy: "Gemini is busy right now. Try again in a few minutes.",
+  busy: "Google's free tier stayed overloaded through every try, so the check stopped. Try again later today.",
   not_found: "Drive didn't let the check open this video. Make sure your account can open it in Drive.",
   not_video: "That file isn't a video.",
   too_big: "The video is over 500 MB, too big to check. A shorter update works.",
-  timeout: "The check didn't finish within 15 minutes, usually because Google's free tier is overloaded. Try again in a little while.",
+  timeout: "The check didn't finish within an hour. Try again; if it finished in the meantime, its report comes right away.",
   too_many: "A check takes up to 4 videos at a time. Untick some and try again.",
   no_answer: "Gemini didn't give a usable answer. Try again.",
   video_failed: "Gemini couldn't process this video. Try again, or check that it plays in Drive.",
@@ -24,33 +24,35 @@ const VC_ERR = {
   wrong_app: "Google sign-in expired. Connect Google and try again.",
   gone: "The result of this check is no longer in n8n. Run the check again.",
 };
-// v125: a check normally takes 2 to 5 minutes; when Google's free tier is busy, n8n waits and retries with the backup
-// model, which can take up to about 15. n8n says which step it's on, the app shows it with the minutes so far, and
-// after VC_LIMIT the app stops waiting on its own, even if n8n never answers again.
-// v126: a check can cover up to 4 videos of the same week, watched together; each extra video gives it 6 more minutes
-// (n8n's own limit is a minute shorter, so n8n's answer arrives before the app gives up).
+// v125: a check normally takes 2 to 5 minutes. n8n says which step it's on and the app shows it with the minutes so far.
+// v126: a check can cover up to 4 videos of the same week, watched together.
+// v127: Google's free tier is often overloaded for minutes at a time. n8n now keeps trying on its own, with waits, for
+// up to 45 minutes (an hour at the very most), and the app never calls a check lost without asking n8n first: Arie left
+// the screen, the check finished, and when he came back later the app said it hadn't. VC_LIMIT is past n8n's own
+// limit (65 minutes), so it only counts when n8n doesn't answer at all.
 const VC_MAX = 4;
 const vcN = (c) => (c && Array.isArray(c.fileIds) && c.fileIds.length) || 1;
-const vcMaxMin = (n) => 15 + 6 * (Math.max(1, n) - 1);
-const vcLimit = (n) => (vcMaxMin(n) + 1) * 60 * 1000;
-const VC_LIMIT = vcLimit(1);
+const VC_LIMIT = 66 * 60 * 1000;
 const VC_STEP = {
   "": "Sending the video to Gemini.",
   watching: "Gemini is watching the video and comparing it with the Schedule.",
-  retrying: "Google's free tier is busy, so the check is trying Gemini's backup model.",
+  retrying: "Google's free tier is overloaded, so the check keeps trying on its own, for up to an hour.",
 };
 const vcMinsSince = (at, now) => Math.max(0, Math.floor((now - Date.parse(at || 0)) / 60000));
-const vcRunText = (c, now) => {
+// who: the one who started it, when that's someone else (only their app can collect the report)
+const vcRunText = (c, now, who) => {
   const m = vcMinsSince(c.at, now);
   const n = vcN(c);
   let step = VC_STEP[c.step || ""] || VC_STEP[""];
   if (n > 1) step = step.replace("the video", `the ${n} videos`);
   const usual = n > 1 ? `${2 + n} to ${5 + 3 * (n - 1)}` : "2 to 5";
-  return `${step} ${m ? `${m} min so far. ` : ""}It usually takes ${usual} minutes, and up to ${vcMaxMin(n)} when Google is busy. You can leave this screen.`;
+  const sofar = m ? `${m} min so far. ` : "";
+  if (who) return `${who} started this check. ${sofar}The report shows here once ${who} opens this screen.`;
+  const left = "You can leave this screen: the report will be here when you come back.";
+  return c.step === "retrying" ? `${step} ${sofar}${left}` : `${step} ${sofar}It usually takes ${usual} minutes, longer when Google is busy. ${left}`;
 };
 const vcErrText = (code, n) => {
   const k = String(code || "").split(" ")[0];
-  if (k === "timeout") return VC_ERR.timeout.replace("15", String(vcMaxMin(n || 1)));
   if (n > 1 && k === "video_failed") return "Gemini couldn't process one of these videos. Try again, or check that each plays in Drive.";
   if (n > 1 && k === "not_video") return "One of these files isn't a video.";
   if (n > 1 && k === "too_big") return "One of these videos is over 500 MB, too big to check. A shorter update works.";
@@ -170,8 +172,8 @@ function vcRows(chk) {
 }
 const vcModel = (m) => {
   const s = String(m || "");
-  const x = s.match(/gemini-([\d.]+)-(pro|flash)/i);
-  return x ? `Gemini ${x[1]} ${x[2][0].toUpperCase()}${x[2].slice(1)}` : s ? s.replace(/^models\//, "") : "Gemini";
+  const x = s.match(/gemini-([\d.]+)-(pro|flash)(-lite)?/i);
+  return x ? `Gemini ${x[1]} ${x[2][0].toUpperCase()}${x[2].slice(1)}${x[3] ? "-Lite" : ""}` : s ? s.replace(/^models\//, "") : "Gemini";
 };
 // the language Gemini names ("he" or "Hebrew") in words
 const vcLang = (l) => {
@@ -385,10 +387,17 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
   const ticked = (w, p) => (p.id in pick ? pick[p.id] : w.list.indexOf(p) < VC_MAX);
   const idsOf = (c) => (Array.isArray(c.fileIds) && c.fileIds.length ? c.fileIds : [c.fileId]);
   const stages = vcStages(mgmt);
-  const running = checks.filter((c) => c.status === "running" && c.job);
-  const upd = (id, patch) => setMgmt((mm) => ({ ...mm, videoChecks: (mm.videoChecks || []).map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
+  // v127: n8n hands a report only to the one who started it, so a teammate's app doesn't ask for it (it used to be
+  // told "not found" and mark the check as lost for both of them)
+  const mine = (c) => !c.by || !userEmail || c.by.toLowerCase() === userEmail.toLowerCase();
+  const running = checks.filter((c) => c.status === "running" && c.job && mine(c));
+  // a check the app stopped waiting for may have finished since: asked about once, when the screen opens
+  const late = checks.filter((c) => c.status === "failed" && c.job && mine(c));
+  // job: change it only while it still waits for that job (a late "not found" never overwrites a report that arrived)
+  const upd = (id, patch, job) => setMgmt((mm) => ({ ...mm, videoChecks: (mm.videoChecks || []).map((c) => (c.id === id && (job === undefined || c.job === job) ? { ...c, ...patch } : c)) }));
   // a running check is asked about every few seconds while this screen is open (n8n carries on either way)
   const runKey = running.map((c) => c.job).join(",");
+  const lateKey = late.map((c) => c.job).join(",");
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!runKey) return;
@@ -396,20 +405,23 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
     return () => clearInterval(id);
   }, [runKey]);
   useEffect(() => {
-    if (!runKey || !connected) return;
+    if (!(runKey || lateKey) || !connected) return;
     let alive = true;
+    let asking = false;
     const stepOf = {}; // the step last saved for each check, so an unchanged step isn't saved again
-    const tick = async () => {
-      for (const c of running) {
-        if (Date.now() - Date.parse(c.at || 0) > vcLimit(vcN(c))) {
-          upd(c.id, { status: "failed", job: "", error: "timeout" });
-          continue;
-        }
+    const tick = async (once) => {
+      if (asking) return; // the last round is still waiting for n8n
+      asking = true;
+      for (const c of once === true ? [...late, ...running] : running) {
+        // n8n is always asked first, however long ago the check started: it may have finished while nobody was here
+        if (!alive) return;
+        const old = Date.now() - Date.parse(c.at || 0) > VC_LIMIT;
         try {
           const j = await vc.get(c.job);
-          if (!alive) return;
+          // a finished check is handed over once, so it's kept even if the screen was left while the answer was on its way
           if (j.status === "done") {
-            upd(c.id, { status: "done", job: "", model: j.model || "", tokens: j.tokens || 0, result: j.result });
+            upd(c.id, { status: "done", job: "", error: "", model: j.model || "", tokens: j.tokens || 0, result: j.result });
+            if (!alive) return;
             setOpen(c.id);
             addLog &&
               addLog(
@@ -417,19 +429,24 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                   ? `Progress check: Gemini checked ${vcN(c)} videos from the ${vcWeekLabel(vcWeekOf(c)).replace("Week", "week")} together against the Schedule`
                   : `Progress check: Gemini checked the video ${c.name} against the Schedule`
               );
-          } else if (j.status === "failed") upd(c.id, { status: "failed", job: "", error: j.error || "video_failed" });
+          } else if (j.status === "failed") upd(c.id, { status: "failed", job: "", error: j.error || "video_failed" }, c.job);
+          else if (!alive) return;
+          else if (c.status === "failed") upd(c.id, { status: "running", step: j.step || "" }, c.job); // still at it after all
           else if (j.step && j.step !== (c.id in stepOf ? stepOf[c.id] : c.step)) {
             stepOf[c.id] = j.step;
-            upd(c.id, { step: j.step });
+            upd(c.id, { step: j.step }, c.job);
           }
         } catch (e) {
           if (!alive) return;
-          if (e.code === "not_found") upd(c.id, { status: "failed", job: "", error: "gone" });
+          if (e.code === "not_found") upd(c.id, { status: "failed", job: "", error: "gone" }, c.job);
+          // n8n doesn't answer and it's been over an hour: stop waiting, but keep the job, to ask once more next time
+          else if (old && c.status === "running") upd(c.id, { status: "failed", error: "timeout" }, c.job);
           // anything else (the connection, a sign-in): ask again next time
         }
       }
+      asking = false;
     };
-    const first = setTimeout(tick, (typeof window !== "undefined" && window.__vcPoll) || 4000);
+    const first = setTimeout(() => tick(true), (typeof window !== "undefined" && window.__vcPoll) || 1500);
     const id = setInterval(tick, (typeof window !== "undefined" && window.__vcPoll) || 6000);
     return () => {
       alive = false;
@@ -525,7 +542,9 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
             )}
             {weeks.map((w) => {
               const c = lastOf(w.wk);
-              const run = c && c.status === "running";
+              const who = c && !mine(c) ? c.by.split("@")[0] : "";
+              // a teammate's check that nobody collected in over an hour doesn't hold the button
+              const run = c && c.status === "running" && !(who && now - Date.parse(c.at || 0) > VC_LIMIT);
               const key = "w:" + w.wk;
               const busy = run || starting === key;
               const sel = w.list.filter((p) => ticked(w, p));
@@ -551,7 +570,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                         {many ? `${w.list.length} videos. Tick the ones to watch together; the check is as of the last one.` : "1 video"}
                         {c && c.status === "done" ? ` · Last checked ${fmtDate((c.at || "").slice(0, 10))}${vcN(c) > 1 ? `, ${vcN(c)} videos together` : ""}` : ""}
                       </em>
-                      {run && <span className="vc-run">{vcRunText(c, now)}</span>}
+                      {run && <span className="vc-run">{vcRunText(c, now, who)}</span>}
                       {c && c.status === "failed" && <span className="tk-err">{vcErrText(c.error, vcN(c))}</span>}
                       {err[key] && <span className="tk-err">{err[key]}</span>}
                     </span>

@@ -39,15 +39,16 @@ assert(vcVerdict(st[2], "in_progress", D) === "ahead" && vcVerdict(st[2], "not_s
 assert(vcVerdict(st[1], "not_shown", D) === "missing" && vcVerdict(st[0], "not_shown", D) === "missing", "due but not in the video: flagged");
 assert(vcVerdict({ id: "x" }, "done", D) === "nodate", "a stage with no dates: just what the video shows");
 assert(/Marked done in the app/.test(vcMarkNote(st[0], "in_progress")) && /isn't marked done/.test(vcMarkNote(st[1], "done")) && !vcMarkNote(st[0], "done"), "the video against what's marked done, both ways");
-assert(vcModel("gemini-3.8-flash") === "Gemini 3.8 Flash" && vcModel("models/gemini-2.5-pro-001") === "Gemini 2.5 Pro", "the model's name");
+assert(vcModel("gemini-3.8-flash") === "Gemini 3.8 Flash" && vcModel("models/gemini-2.5-pro-001") === "Gemini 2.5 Pro" && vcModel("gemini-3.5-flash-lite") === "Gemini 3.5 Flash-Lite", "the model's name");
 assert(vcLang("he") === "Hebrew" && vcLang("Hebrew") === "Hebrew" && vcLang("") === "", "the language in words");
 const rows = vcRows({ videoDate: D, planned: st, result: { stages: [{ stage_id: "s1", seen: "done" }, { stage_id: "s3", seen: "not_started" }] } });
 assert(rows.shown.map((x) => x.st.id).join() === "s1,s2" && rows.quiet.map((x) => x.st.id).join() === "s3", "listed: what the video shows and what's due; a stage not due and not started is only counted");
 assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("weird")), "errors in words");
 assert(vcWeek("2026-12-13") === "2026-12-13" && vcWeek("2026-12-16T18:00") === "2026-12-13" && vcWeek("2026-12-19") === "2026-12-13" && vcWeek("2026-12-20") === "2026-12-20" && vcWeek("2026-12-08") === "2026-12-06" && vcWeek("") === "", "v126: the work week, Sunday to Saturday");
 assert(vcWeekLabel("2026-12-13") === "Week of 12/13–12/19" && vcWeekLabel("2026-11-29") === "Week of 11/29–12/05" && vcWeekLabel("") === "Undated videos", "the week in words");
-assert(/within 15 minutes/.test(vcErrText("timeout")) && /within 21 minutes/.test(vcErrText("timeout", 2)) && /one of these videos/.test(vcErrText("video_failed", 2)), "several videos: 6 more minutes for each extra one, and errors say one of them");
-assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOString(), fileIds: ["a", "b"] }, Date.now())) && /4 to 8 minutes, and up to 21/.test(vcRunText({ at: new Date().toISOString(), fileIds: ["a", "b"] }, Date.now())), "while several run: the count and the longer wait");
+assert(/within an hour/.test(vcErrText("timeout")) && /one of these videos/.test(vcErrText("video_failed", 2)), "several videos: errors say one of them");
+assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOString(), fileIds: ["a", "b"] }, Date.now())) && /4 to 8 minutes, longer when Google is busy/.test(vcRunText({ at: new Date().toISOString(), fileIds: ["a", "b"] }, Date.now())), "while several run: the count and the longer wait");
+assert(/ofer started this check\. 12 min so far\. The report shows here once ofer opens this screen/.test(vcRunText({ at: new Date(Date.now() - 12.5 * 60000).toISOString() }, Date.now(), "ofer")), "v127: a teammate's check: who started it and when the report shows");
 
 (async () => {
   console.log("2. The Progress check in a deal in rehab");
@@ -64,7 +65,10 @@ assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOStr
     taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage, ...extra,
   });
   const fC = drive.add(ADDR + ".json", deal(ADDR, "rehab", { photosUrl: "https://drive.google.com/drive/folders/PICS", mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", milestones: MS }, log: [] } }));
+  const OAK = "9 Oak St, Cleveland, OH 44102";
+  drive.add(OAK + ".json", deal(OAK, "rehab", { photosUrl: "https://drive.google.com/drive/folders/OAKPICS", mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", milestones: MS }, log: [], videoChecks: [{ id: "co", week: "2026-12-06", fileIds: ["o1"], fileId: "o1", name: "oak.mp4", videoDate: "2026-12-08", at: new Date(Date.now() - 5.2 * 60000).toISOString(), by: "ofer@kappainv.com", status: "running", job: "JOFER", planned: [] }] } }));
   const tree = {
+    OAKPICS: [{ id: "o1", name: "oak.mp4", mimeType: "video/mp4", createdTime: "2026-12-08T15:10:00Z", size: "9435386" }],
     PICS: [
       { id: "p1", name: "WhatsApp Image 2026-12-08 at 16.02.40.jpeg", mimeType: "image/jpeg", createdTime: "2026-12-08T15:00:00Z", size: "210000" },
       { id: "v1", name: "WhatsApp Video 2026-12-08 at 16.05.02.mp4", mimeType: "video/mp4", createdTime: "2026-12-08T15:10:00Z", size: "9435386", videoMediaMetadata: { durationMillis: "125000" } },
@@ -81,7 +85,8 @@ assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOStr
   };
   const calls = [];
   let mode = "ok",
-    gets = 0;
+    gets = 0,
+    letGo = null;
   const RESULT = {
     language: "he",
     summary: "Ilanit walks through the house: demolition is finished, drywall is going up upstairs. The kitchen hasn't been touched yet, and the back bedroom gets a new window opening that wasn't in the plan.",
@@ -111,6 +116,13 @@ assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOStr
       gets++;
       // (the answer's own "status" is the check's, so it goes in a body with the HTTP status)
       if (mode === "fail") return { status: 200, body: { ok: true, status: "failed", error: "video_failed" } };
+      if (mode === "down") throw new Error("network");
+      if (mode === "gone") return { status: 404, body: { ok: false, error: "not_found" } };
+      if (mode === "slow") {
+        if (letGo) return { status: 404, body: { ok: false, error: "not_found" } };
+        await new Promise((res) => (letGo = res));
+        return { status: 200, body: { ok: true, status: "done", model: "gemini-3.6-flash", tokens: 1, result: RESULT } };
+      }
       if (mode === "hang") return { status: 200, body: { ok: true, status: "running", step: "watching" } };
       if (gets < 4) return { status: 200, body: { ok: true, status: "running", step: gets < 2 ? "" : "retrying" } };
       return { status: 200, body: { ok: true, status: "done", model: "gemini-3.8-flash", tokens: 20729, result: RESULT } };
@@ -159,9 +171,9 @@ assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOStr
   const s0 = calls.find((c) => c.kind === "start");
   assert(s0 && s0.body.videos.map((x) => x.fileId + "@" + x.videoDate).join() === "v3@2026-12-15,v2@2026-12-16" && s0.body.videoDate === "2026-12-16" && s0.body.address === ADDR && s0.body.googleToken, "sent: both videos oldest first with the day each was taken, as of the last day, the house and the Google sign-in");
   assert(s0.body.stages.length === 3 && s0.body.stages[1].planStart === "2026-12-14" && s0.body.stages[0].items.length === 2, "with every Schedule stage, its dates and line items");
-  assert(/Sending the 2 videos to Gemini/.test(wk(W).textContent) && /up to 21 when Google is busy/.test(wk(W).textContent) && /Checking…/.test(wk(W).textContent), "while it runs: Checking…, the step it's on and how long it can take");
-  for (let i = 0; i < 60 && !/backup model/.test(wk(W).textContent) && !doc.querySelector(".vc-report"); i++) await wait(2);
-  assert(/Google's free tier is busy, so the check is trying Gemini's backup model/.test(wk(W).textContent), "Google busy: says the check moved to the backup model");
+  assert(/Sending the 2 videos to Gemini/.test(wk(W).textContent) && /longer when Google is busy\. You can leave this screen: the report will be here when you come back/.test(wk(W).textContent) && /Checking…/.test(wk(W).textContent), "while it runs: Checking…, the step it's on and how long it can take");
+  for (let i = 0; i < 60 && !/keeps trying/.test(wk(W).textContent) && !doc.querySelector(".vc-report"); i++) await wait(2);
+  assert(/Google's free tier is overloaded, so the check keeps trying on its own, for up to an hour/.test(wk(W).textContent), "Google overloaded: says the check keeps trying");
   for (let i = 0; i < 60 && !doc.querySelector(".vc-report"); i++) await wait(4);
   const rep = doc.querySelector(".vc-report");
   assert(rep && calls.filter((c) => c.kind === "get").every((c) => c.body.job === "J1" && c.body.googleToken), "asked for the result with the job until it was done; the report opens");
@@ -221,11 +233,74 @@ assert(/Sending the 2 videos to Gemini/.test(vcRunText({ at: new Date().toISOStr
   await click(btn("Check against the Schedule", wk("2026-12-06")));
   for (let i = 0; i < 60 && !/Gemini is watching the video and comparing/.test(wk("2026-12-06").textContent); i++) await wait(4);
   assert(/Gemini is watching the video and comparing/.test(wk("2026-12-06").textContent), "a check that never ends: first it shows the step");
+  const D1 = "2026-12-06";
   const realNow = win.Date.now;
-  win.Date.now = () => realNow.call(win.Date) + 17 * 60 * 1000;
-  for (let i = 0; i < 60 && !/within 15 minutes/.test(wk("2026-12-06").textContent); i++) await wait(4);
+  const later = (min) => (win.Date.now = () => realNow.call(win.Date) + min * 60 * 1000);
+  later(50);
+  for (let i = 0; i < 12; i++) await wait(4);
+  assert(/Checking…/.test(wk(D1).textContent), "v127: 50 minutes in, n8n says it's still trying: the app keeps waiting");
+  mode = "down";
+  later(70);
+  for (let i = 0; i < 60 && !/within an hour/.test(wk(D1).textContent); i++) await wait(4);
+  assert(/didn't finish within an hour/.test(wk(D1).textContent) && /Check against the Schedule/.test(wk(D1).textContent), "n8n doesn't answer for over an hour: the app stops waiting, and the button is back");
+  const chks = async () => {
+    await sleep(2000);
+    await wait(10);
+    return JSON.parse(drive.files[fC].content).mgmt.videoChecks;
+  };
+  const weekChk = async () => (await chks()).find((c) => c.week === D1);
+  assert((await weekChk()).job === "J1", "but the check's id is kept");
+
+  console.log("5. v127: a check that finished while nobody was on the screen");
+  mode = "ok";
+  gets = 9;
+  await click(nav(/^Overview$/));
+  await wait();
+  await click(nav(/^Progress check$/));
+  for (let i = 0; i < 60 && !/View the check/.test(wk(D1).textContent); i++) await wait(4);
+  assert(/View the check/.test(wk(D1).textContent) && !/within an hour/.test(wk(D1).textContent), "one the app had given up on: asked about once more on coming back, and its report arrives");
+  mode = "hang";
+  await click(btn("Check again", wk(D1)));
+  for (let i = 0; i < 60 && !/Gemini is watching/.test(wk(D1).textContent); i++) await wait(4);
+  await click(nav(/^Overview$/));
+  await wait();
+  mode = "ok";
+  later(70 + 11 * 60);
+  await click(nav(/^Progress check$/));
+  await wait(2);
+  for (let i = 0; i < 60 && /Checking…/.test(wk(D1).textContent); i++) await wait(4);
+  assert(/View the check/.test(wk(D1).textContent) && !/didn't finish/.test(wk(D1).textContent), "coming back 11 hours later: the report arrives (the app used to say it didn't finish, without asking)");
   win.Date.now = realNow;
-  assert(/didn't finish within 15 minutes/.test(wk("2026-12-06").textContent) && /Check against the Schedule/.test(wk("2026-12-06").textContent), "after 16 minutes the app stops waiting on its own: an error in words, and the button is back");
+  const c1 = await weekChk();
+  assert(c1.status === "done" && c1.result.stages.length === 3 && !c1.job, "and it's kept with the deal");
+
+  console.log("6. v127: the answer on its way while the screen is left; a teammate's check");
+  mode = "hang";
+  await click(btn("Check again", wk(D1)));
+  for (let i = 0; i < 60 && !/Gemini is watching/.test(wk(D1).textContent); i++) await wait(4);
+  mode = "slow";
+  for (let i = 0; i < 60 && !letGo; i++) await wait(2);
+  assert(letGo, "the app asked, n8n is answering");
+  await click(nav(/^Overview$/));
+  await wait();
+  mode = "gone"; // n8n hands a finished check over once
+  letGo();
+  await wait(6);
+  await click(nav(/^Progress check$/));
+  await wait(12);
+  assert(/View the check/.test(wk(D1).textContent) && !/no longer in n8n/.test(wk(D1).textContent), "the report that arrived after the screen was left is kept");
+  mode = "gone"; // what n8n tells anyone but the one who started it
+  const n0 = calls.length;
+  await click(nav(/^Active projects/));
+  await wait();
+  await click(row("9 Oak St"));
+  await wait();
+  await click(nav(/^Progress check$/));
+  await wait(12);
+  await sleep(1200);
+  await wait(6);
+  const ow = wk(D1);
+  assert(/ofer started this check\. 5 min so far\. The report shows here once ofer opens this screen/.test(ow.textContent) && calls.length === n0, "a check Ofer started: says so, and this app doesn't ask n8n for it (it used to mark it lost for both)");
   assert(!t.errors.filter((e) => !/act\(|ReactDOMTestUtils|Warning/.test(e)).length, "no errors: " + t.errors.slice(0, 2).join(" | "));
   console.log("Progress check: all passed");
   process.exit(0);
