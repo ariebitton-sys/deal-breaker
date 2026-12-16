@@ -32,9 +32,11 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--gold);outline-offse
 .pg{max-width:1180px;margin:0 auto;padding:clamp(10px,2.4vw,32px) clamp(10px,2.4vw,32px) 104px}
 .sheet{border:2px solid var(--soft);display:flex;flex-direction:column}
 .sheet>*{padding:clamp(28px,4vw,52px) var(--px);border-top:1px solid var(--hair)}
-.sheet>.top{border-top:0;padding-block:18px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px}
-.logo{display:block;width:auto;height:58px;background:#fff;padding:7px 12px}
-.brand{display:flex;flex-wrap:wrap;gap:2px 22px;font-size:17px}
+.sheet>.top{border-top:0;padding-block:20px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+/* v131: the title on the right, the logo on the left, larger (Arie) */
+.logo{display:block;flex:none;width:auto;height:98px;background:#fff;padding:10px 16px}
+.brand{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:18px}
+.brand b{font-size:clamp(19px,2.2vw,26px);line-height:1.25;text-wrap:balance}
 .brand span{color:var(--soft)}
 h1{margin:0;font-size:clamp(32px,4.1vw,50px);line-height:1.14;font-weight:700;text-wrap:balance}
 h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
@@ -107,7 +109,7 @@ h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
 .bad{max-width:520px;margin:18vh auto 0;padding:24px;text-align:center;color:var(--soft)}
 .bad .logo{margin:0 auto 22px}
 .bad h1{color:var(--ink);font-size:30px}
-@media (max-width:560px){.logo{height:50px}.figs{gap:16px 34px}.dim{height:52px}#map{height:240px}}
+@media (max-width:560px){.logo{height:66px;padding:7px 10px}.brand{font-size:16px}.figs{gap:16px 34px}.dim{height:52px}#map{height:240px}}
 .in-frame .actions{display:none}
 .in-frame .pg{padding-bottom:24px}
 /* the A4 page */
@@ -121,8 +123,8 @@ h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
 .pr .points li,.pr .spec div,.pr tr,.pr #mapSec,.pr .contact{break-inside:avoid}
 .pr .sheet>*{padding-block:13px}
 .pr .sheet>.top{padding-block:9px}
-.pr .logo{height:42px;padding:5px 9px}
-.pr .brand{font-size:13px;gap:2px 18px}
+.pr .logo{height:62px;padding:6px 10px}
+.pr .brand{font-size:13px;gap:0}.pr .brand b{font-size:18px}
 .pr h1{font-size:30px}
 .pr h2{font-size:19px}
 .pr .hero{grid-template-columns:1.12fr 1fr;gap:20px}
@@ -159,8 +161,8 @@ h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
 <main id="pg" class="pg" hidden>
  <div class="sheet">
   <header class="top">
-    <img src="kappa-logo.png" alt="Kappa Real Estate Investments" class="logo">
     <div class="brand"><b>תקציר עסקה למשקיעים</b><span id="date"></span></div>
+    <img src="kappa-logo.png" alt="Kappa Real Estate Investments" class="logo">
   </header>
   <section class="hero">
     <div class="hero-t">
