@@ -88,14 +88,9 @@ h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
 .mk div:last-child{border-bottom:0}
 .mk span{color:var(--soft)}
 .mk b{font-size:24px;font-weight:700}
-/* the street map, drawn as part of the sheet: inverted, and screened over the blue (the blend is on the map pane:
-   Leaflet makes it a layer of its own, so a blend inside it wouldn't reach the background) */
-#map{height:280px;border:1px solid var(--hair);background:var(--bg)!important;position:relative;z-index:0;isolation:isolate}
-#map .leaflet-map-pane{mix-blend-mode:screen}
-#map .leaflet-tile-pane{filter:grayscale(1) invert(1) contrast(1.35) brightness(1.25)}
-#map .leaflet-control-attribution{background:var(--deep);color:var(--soft);font-size:11px}
-#map .leaflet-control-attribution a{color:var(--soft)}
-#map .leaflet-bar a{background:var(--deep);color:var(--ink);border-color:var(--hair)}
+/* the street map, in its regular colors (Arie, v130) */
+#map{height:280px;border:1px solid var(--soft);background:#E8EAED;position:relative;z-index:0}
+#map .leaflet-control-attribution{font-size:11px}
 .maplink{align-self:flex-start;font-size:17px}
 .sheet>.contact{border-top:2px solid var(--soft);padding-block:26px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:18px 40px}
 .contact b{display:block;font-size:22px;font-weight:600;line-height:1.35}
@@ -557,8 +552,8 @@ h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
         var L = window.L;
         var map = L.map("map", { center: g, zoom: 14, scrollWheelZoom: false, dragging: !L.Browser.mobile, attributionControl: true });
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
-        L.circleMarker(g, { radius: 11, color: "#0B2C5E", weight: 3, fillColor: "#FFD25A", fillOpacity: 1 }).addTo(map);
-        L.circle(g, { radius: 450, color: "#FFD25A", weight: 1.5, fillOpacity: 0.08 }).addTo(map);
+        L.circleMarker(g, { radius: 11, color: "#fff", weight: 3, fillColor: "#0F3A78", fillOpacity: 1 }).addTo(map);
+        L.circle(g, { radius: 450, color: "#0F3A78", weight: 1.5, fillOpacity: 0.08 }).addTo(map);
         // the map is lower when printed: center it again on the house (and back after printing)
         recenter = function () {
           map.invalidateSize(false);
