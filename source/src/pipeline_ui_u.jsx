@@ -577,7 +577,8 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   })() || BRIEF_CONTACT_DEFAULT;
   const set = (k, v) => setBrief({ ...b, [k]: v });
   const setFact = (k, v) => setBrief({ ...b, facts: { ...auto, ...(b.facts || {}), [k]: v } });
-  const showSell = b.showSell !== false;
+  // v129: off unless it is ticked for this deal (Arie, Dec 2026: no more costs on the brief than these three)
+  const showSell = b.showSell === true;
   const showMarket = hasMarket && b.showMarket !== false;
   const showMap = b.showMap !== false;
   // where the house is, for the page's map: the county lookup's point, else the Census geocoder (kept in this browser)
@@ -713,7 +714,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   const waText = [
     `*${b.title || "הזדמנות השקעה"}*`,
     `${street}${city ? ", " + city : ""}`,
-    `סך העלויות ${fmt(total)} · מחיר מכירה צפוי ${fmt(nums.sale)}${nums.months ? ` · כ-${nums.months} חודשים` : ""}`,
+    `סך העלויות הצפויות ${fmt(total)} · מחיר מכירה צפוי ${fmt(nums.sale)}${nums.months ? ` · כ-${nums.months} חודשים` : ""}`,
     shareLink,
   ].join("\n");
   const saveContact = (v) => {
