@@ -1848,6 +1848,7 @@ function chList(k0, label, a, b, describe) {
     if (o.amount !== x.amount && x.amount != null) what.push(`${fmt(num(o.amount))} → ${fmt(num(x.amount))}`);
     if (o.budget !== x.budget && x.budget != null) what.push(`budget ${fmt(num(o.budget))} → ${fmt(num(x.budget))}`);
     if ((o.paidOn || "") !== (x.paidOn || "") && x.paidOn) what.push(`paid ${fmtDate(x.paidOn)}`);
+    if (o.wk !== x.wk && o.wk > 0 && x.wk > 0) what.push(`moved from week ${o.wk} to week ${x.wk}`);
     out.push({ k: `${k0}:${id}`, op: "edit", label, desc: d(x), text: `${label}: ${d(x)}${what.length ? " " + what.join(", ") : " edited"}` });
   });
   return out;

@@ -36,7 +36,7 @@ const LW_REMIND_DAYS = 3;
 // v79: what each payment date is for, shown when the mouse rests on the field (v82: shorter, plain words)
 const LW_DATE_TIPS = {
   planned:
-    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, link it to a rehab stage so it moves with the Schedule, or for weekly draws set it a number of weeks after the start. If waivers are still missing 3 days before, you get a reminder in Tasks.",
+    "When you expect to pay. For planning only: it isn't printed on the waiver. Pick a date, link it to a rehab stage so it moves with the Schedule, or for weekly draws set it a number of weeks after the start: change the week and the later payments move with it. If waivers are still missing 3 days before, you get a reminder in Tasks.",
   through:
     "The last day of work this payment covers. It's printed on the waiver: the contractor gives up the right to put a claim (lien) on the house for work done up to this date. Usually the day that stage was finished. Change it after sending and the waiver must be sent again. Left empty, the payment date is used.",
   paidOn: "The day you actually paid, which may differ from the planned date. The payment, and its line in Expenses, are recorded on this date.",
@@ -364,7 +364,9 @@ function lwView(L) {
     const chDate = !!w && w.through != null && !!typed && typed !== w.through;
     const changed = chAmount || chDate;
     const st = !w ? "none" : w.status;
-    return { ...r, w, st, changed, chAmount, chDate, ok: (st === "signed" || st === "complete") && !changed };
+    // v128: a waiver that went out shows the date printed in it, also after its payment was moved to another week
+    const through = w && !changed && w.through != null ? w.through : r.through;
+    return { ...r, through, w, st, changed, chAmount, chDate, ok: (st === "signed" || st === "complete") && !changed };
   });
 }
 // what no longer matches the waiver that went out, e.g. "for $17,000 through 11/28: the amount and Work through changed"
@@ -632,6 +634,34 @@ function lwTasks(mg, st, t, actuals) {
   return out;
 }
 
+// v128: a weekly payment moved to another week takes the payments after it along, by the same number of weeks, so the
+// gaps between them stay. Only payments of the same contractor and package that aren't paid yet: weekly ones move by
+// weeks, ones on a date by the same days; ones tied to a rehab stage follow the Schedule and stay.
+// pays: the chain as resolved. Everything is worked out from the weeks before the edit (b), so typing "12" through
+// "1" doesn't squash the later ones together.
+const lwWk = (n) => Math.min(104, Math.max(1, Math.round(num(n)) || 1));
+function lwMoveBase(pays, p) {
+  const rest = pays.slice(pays.findIndex((x) => x.id === p.id) + 1).filter((x) => !x.paidOn);
+  return {
+    id: p.id,
+    wk: p.wk,
+    later: rest.filter((x) => x.wk > 0 || ((!x.ms || x.msGone) && x.planned)).map((x) => (x.wk > 0 ? { id: x.id, wk: x.wk } : { id: x.id, planned: x.planned })),
+    tied: rest.filter((x) => !(x.wk > 0) && x.ms && !x.msGone).map((x) => x.id),
+  };
+}
+const lwMovedTo = (l, d) => (l.wk ? { wk: lwWk(l.wk + d) } : { planned: addDaysISO(l.planned, 7 * d) });
+// the payments with b's payment at week n, and the later ones moved with it (follow) or back where they were
+function lwMoved(payments, b, n, follow) {
+  const at = new Map(b.later.map((l) => [l.id, l]));
+  return payments.map((x) => (x.id === b.id ? { ...x, wk: n, ms: "" } : at.has(x.id) && !x.paidOn ? { ...x, ...lwMovedTo(at.get(x.id), follow ? n - b.wk : 0) } : x));
+}
+// "4", "4 and 5", "4–9", "4, 6 and 7"
+const lwNos = (ns) => {
+  const a = [...ns].sort((x, y) => x - y);
+  if (a.length > 2 && a[a.length - 1] - a[0] === a.length - 1) return `${a[0]}–${a[a.length - 1]}`;
+  return a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : String(a[0]);
+};
+
 // ---------- the tab ----------
 function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals, onReadContract, onOpenContact }) {
   const t0 = todayISO();
@@ -720,7 +750,51 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
   const tieMs = (p, id) => setPay(p.id, id ? { ms: id, wk: undefined } : { ms: "", wk: undefined, planned: p.planned || "" });
   // v89: a weekly draw: N weeks after the start. Switched to from a date, it takes the week nearest that date; else
   // the week after the weekly draw before it
-  const setWeeks = (p, n) => setPay(p.id, { wk: Math.min(104, Math.max(1, Math.round(num(n)) || 1)), ms: "" });
+  const setWeeks = (p, n) => setPay(p.id, { wk: lwWk(n), ms: "" });
+  // v128: the week changed by hand on a payment not paid yet: the later ones move with it. The weeks before the edit
+  // are kept while the field is in use (wkBase), and for "Move only this one" (moved).
+  const wkBase = useRef(null);
+  const [moved, setMoved] = useState(null); // { b, n, follow }
+  const moveWeeks = (p, v) => {
+    if (p.paidOn) return setWeeks(p, v);
+    if (!wkBase.current || wkBase.current.id !== p.id) wkBase.current = lwMoveBase(chainPays(p), p);
+    const b = wkBase.current;
+    const n = lwWk(v);
+    setL((cur) => ({ payments: lwMoved(cur.payments, b, n, true) }));
+    setMoved(n === b.wk ? null : { b, n, follow: true });
+  };
+  const followMove = (follow) => {
+    wkBase.current = null;
+    setL((cur) => ({ payments: lwMoved(cur.payments, moved.b, moved.n, follow) }));
+    setMoved({ ...moved, follow });
+  };
+  // what moved, under the payment that was changed
+  const movedNote = (p) => {
+    if (!moved || moved.b.id !== p.id || p.paidOn || p.wk !== moved.n) return null;
+    const { b, n, follow } = moved;
+    const d = Math.abs(n - b.wk);
+    const nos = b.later.map((l) => payNo(l.id)).filter(Boolean);
+    const tied = b.tied.map(payNo).filter(Boolean);
+    // a package that starts when this one is done (the garage after the house) counts from its final payment
+    const last = chainPays(p).slice(-1)[0];
+    const after = follow && last && b.later.some((l) => l.id === last.id) ? pks.filter((k) => p.pk && k.after === p.pk && !k.start && L.payments.some((x) => x.pk === k.id && x.wk > 0 && !x.paidOn)) : [];
+    const pl = (a) => (a.length === 1 ? "Payment" : "Payments");
+    return (
+      <div className="lw-moved" role="status">
+        <span>
+          Payment {payNo(p.id)} moved {d} week{d === 1 ? "" : "s"} {n > b.wk ? "later" : "earlier"}, to {fmtDate(p.planned)}.
+          {nos.length ? (follow ? ` ${pl(nos)} ${lwNos(nos)} moved with it.` : ` ${pl(nos)} ${lwNos(nos)} stayed where ${nos.length === 1 ? "it was" : "they were"}.`) : ""}
+          {after.length ? ` ${after.map((k) => k.name).join(" and ")} starts after ${(pkOf(p) || {}).name || "it"}, so its payments moved too.` : ""}
+          {follow && tied.length ? ` ${pl(tied)} ${lwNos(tied)} follow${tied.length === 1 ? "s" : ""} the Schedule and didn't move.` : ""}
+        </span>
+        {nos.length > 0 && (
+          <button type="button" className="link-btn" onClick={() => followMove(!follow)}>
+            {follow ? "Move only this one" : "Move the later ones too"}
+          </button>
+        )}
+      </div>
+    );
+  };
   const toWeeks = (p) => {
     const a = lwPkStart(mgmt, p.pk, t0).iso;
     const prev = L.payments.slice(0, L.payments.indexOf(p)).filter((x) => x.wk > 0 && (x.pk || "") === (p.pk || "")).pop();
@@ -1228,7 +1302,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
               </select>
               {p.wk > 0 ? (
                 <React.Fragment>
-                  <input type="number" className="lw-wk" min={1} max={104} value={p.wk} onChange={(e) => e.target.value !== "" && setWeeks(p, e.target.value)} aria-label="Weeks after the start" />
+                  <input type="number" className="lw-wk" min={1} max={104} value={p.wk} onFocus={() => (wkBase.current = null)} onBlur={() => (wkBase.current = null)} onChange={(e) => e.target.value !== "" && moveWeeks(p, e.target.value)} aria-label="Weeks after the start" />
                   <span className="lw-when-d" aria-label="Planned date" title={`${p.wk} week${p.wk === 1 ? "" : "s"} after the start`}>
                     {fmtDate(p.planned)}
                   </span>
@@ -1257,6 +1331,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
               <Icon name="trash" size={14} />
             </button>
           </div>
+          {movedNote(p)}
           {p.msGone && <p className="lw-hint lw-ms-gone">The rehab milestone this payment was tied to was removed, so its planned date no longer follows the Schedule. Pick a date or another milestone.</p>}
           <label className="lw-f inline lw-pay-note">
             <span>What it covers</span>

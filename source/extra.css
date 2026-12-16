@@ -2053,6 +2053,10 @@ p.sched-from{display:block}
 /* v89 · weekly draws: so many weeks after the start */
 .lw-f.inline>input.lw-wk,.lw-wk{width:46px;text-align:center;padding:4px 5px;border:1px solid var(--line2);border-radius:7px;font:inherit;font-size:13px;background:#fff;color:var(--ink)}
 .lw-f.inline>select.lw-when.wk{width:142px}
+/* v128 · a payment moved to another week, and what moved with it */
+.lw-moved{display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;border-radius:9px;padding:7px 11px;font-size:12.5px;line-height:1.45}
+.lw-moved>span{flex:1 1 260px;min-width:0}
+.lw-moved .link-btn{font-size:12.5px;white-space:nowrap}
 /* ---------- v90: the phone app ---------- */
 .mnav,.tb-menu,.sb-drawer-x,.sb-scrim,.ph-acts{display:none}
 .sb-link.sb-install,.sb-link.sb-install svg{color:var(--accent)}

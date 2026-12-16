@@ -149,6 +149,9 @@ const deal = {
   assert(s.mgmt.liens.payments.slice(0, 3).map((p) => p.wk).join() === "1,2,3" && s.mgmt.liens.payments[0].planned === "" && !s.mgmt.liens.payments[0].ms, "saved: the week, not a copied date");
   await setVal(pay(1).querySelector('[aria-label="Weeks after the start"]'), "5");
   assert(pay(1).querySelector(".lw-when-d").textContent === wkDate(5), "change the week on the tab: the date follows");
+  assert(pay(2).querySelector(".lw-when-d").textContent === wkDate(6) && pay(0).querySelector(".lw-when-d").textContent === wkDate(1), "v128: the payment after it moves by the same weeks; the one before doesn't");
+  await click(btn("Move only this one", pay(1)));
+  assert(pay(1).querySelector(".lw-when-d").textContent === wkDate(5) && pay(2).querySelector(".lw-when-d").textContent === wkDate(3), "Move only this one: the later one goes back");
   await setVal(pay(1).querySelector('[aria-label="Planned for"]'), "m2");
   assert(!pay(1).querySelector('[aria-label="Weeks after the start"]') && pay(1).querySelector('[aria-label="Planned for"]').value === "m2", "tied to a milestone instead");
   await setVal(pay(1).querySelector('[aria-label="Planned for"]'), "wk");
@@ -165,6 +168,82 @@ const deal = {
   await settle(6);
   await click(nav(/^Lien waivers/));
   assert(pay(0).querySelector(".lw-when-d").textContent === wkDate(1, day(-1)) && /count from the rehab start/.test(LW().querySelector(".sched-from").textContent), "from the real start now");
+
+  console.log("6. v128: moving a payment takes the later ones along (the house and then the garage, two already paid)");
+  {
+    const S = day(-9);
+    const at = (n) => G.fmtDate(G.addDaysISO(S, 7 * n));
+    const w = (id, pk, wk, x) => ({ id, pk, party: "gc", amount: 11000, note: id, planned: "", ms: "", wk, through: "", final: false, paidOn: "", subs: [], ...x });
+    const pays = [
+      w("h1", "house", 0, { wk: undefined, planned: S, paidOn: S, through: day(-2) }),
+      w("h2", "house", 1, { paidOn: day(-2), through: day(5) }),
+      w("h3", "house", 3),
+      w("h4", "house", 4),
+      w("h5", "house", 0, { wk: undefined, planned: day(26) }),
+      w("h6", "house", 0, { wk: undefined, ms: "m9" }),
+      w("h7", "house", 9, { final: true, amount: 10000 }),
+      w("g1", "garage", 1),
+      w("g2", "garage", 2, { final: true }),
+    ];
+    const cpw = { id: "w3", key: "cp|gc|h3", kind: "cp", party: "gc", payment: "h3", about: "h3", amount: 11000, through: G.addDaysISO(S, 21), pk: "house", status: "complete", via: "paper", signedAt: day(-1) + "T10:00:00Z" };
+    const D2 = JSON.parse(JSON.stringify(deal));
+    D2.address = "11 Move Ave, Indianapolis, IN 46205";
+    D2.mgmt.analyses = [];
+    D2.mgmt.rehab = { startDate: S, targetEnd: "", endDate: "", milestones: MS, groups: [{ id: "g1", label: "House" }], sched: { start: S }, packages: [{ id: "house", name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Your Choice Remodels LLC" } }, { id: "garage", name: "Detached garage", kind: "work", status: "open", amount: 25000, after: "house", who: { company: "Your Choice Remodels LLC" } }] };
+    D2.mgmt.liens.payments = pays;
+    D2.mgmt.liens.waivers = [cpw];
+    const dr = makeDrive();
+    const f2 = dr.add(D2.address + ".json", D2);
+    const u = await boot({ drive: dr, settings: { clientId: "c", folderId: "f", lienCfg: { owner: "Kappa Flips LLC", threshold: 1000 } } });
+    const X = u.doc;
+    await u.click(u.btn("Connect Google", X.querySelector(".pf-empty")));
+    await u.sleep(80);
+    await u.settle(14);
+    await u.click(u.nav(/^Active projects/));
+    await u.click([...X.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("11 Move Ave")));
+    await u.sleep(30);
+    await u.settle(8);
+    await u.click(u.nav(/^Lien waivers/));
+    const R2 = (id) => X.querySelector(`.lw-pay[data-pay="${id}"]`);
+    const wk = (id) => R2(id).querySelector('[aria-label="Weeks after the start"]');
+    const note = (id) => ((R2(id) || X).querySelector(".lw-moved") || { textContent: "" }).textContent;
+    const weeksNow = () => ["h3", "h4", "h7"].map((id) => wk(id).value).join();
+    const type = async (el, v) => {
+      // typing on in a field already in use: no new focus
+      Object.getOwnPropertyDescriptor(u.win.HTMLInputElement.prototype, "value").set.call(el, String(v));
+      el.dispatchEvent(new u.win.Event("input", { bubbles: true }));
+      await u.settle(2);
+    };
+    assert(weeksNow() === "3,4,9" && !X.querySelector(".lw-moved"), "house: weeks 3, 4, …, final in week 9");
+    await u.setVal(wk("h3"), "4");
+    assert(weeksNow() === "4,5,10", "payment 3 from week 3 to 4: payment 4 to week 5, the final one to week 10");
+    assert(R2("h5").querySelector('[aria-label="Planned date"]').value === G.addDaysISO(day(26), 7), "one planned on a date moves 7 days");
+    assert(new RegExp(`Payment 3 moved 1 week later, to ${at(4)}\\. Payments 4, 5 and 7 moved with it\\. Detached garage starts after House renovation, so its payments moved too\\. Payment 6 follows the Schedule and didn't move\\.`).test(note("h3")), "says what moved: " + note("h3"));
+    assert(R2("h3").querySelector(".k1").textContent.match(/Signed/i) && !/changed/i.test(R2("h3").textContent), "its signed conditional waiver stays signed: nothing to sign again");
+    const md8 = (n) => at(n).slice(0, 5);
+    assert(R2("h3").querySelector(".lw-ws").textContent.includes("through " + md8(3)) && !R2("h3").querySelector(".lw-ws").textContent.includes("through " + md8(4)), "and shows the date printed in it (week 3), not the payment's new one");
+    await u.setVal(wk("h3"), "3");
+    assert(weeksNow() === "3,4,9" && R2("h5").querySelector('[aria-label="Planned date"]').value === day(26), "back to week 3: the later ones come back too");
+    await u.setVal(wk("h3"), "1");
+    await type(wk("h3"), "12");
+    assert(weeksNow() === "12,13,18" && /moved 9 weeks later/.test(note("h3")), "typing 12 (through 1): the gaps stay as they were");
+    await type(wk("h3"), "4");
+    assert(weeksNow() === "4,5,10", "corrected to 4");
+    await u.click(u.btn("Move only this one", R2("h3")));
+    assert(weeksNow() === "4,4,9" && /Payments 4, 5 and 7 stayed where they were/.test(note("h3")) && !/garage/i.test(note("h3")), "Move only this one: the rest go back");
+    await u.click(u.btn("Move the later ones too", R2("h3")));
+    assert(weeksNow() === "4,5,10", "and with the later ones again");
+    await u.setVal(wk("h4"), "6");
+    assert(weeksNow() === "4,6,11" && !R2("h3").querySelector(".lw-moved") && /Payment 4 moved 1 week later/.test(note("h4")), "then payment 4: only what comes after it; payment 3 stays");
+    await u.sleep(2200);
+    await u.settle(10);
+    const L2 = JSON.parse(dr.files[f2].content).mgmt;
+    const pv = (id) => L2.liens.payments.find((x) => x.id === id);
+    assert(pv("h1").planned === S && pv("h2").wk === 1 && pv("h2").paidOn === day(-2), "the paid ones didn't move");
+    assert(pv("g1").wk === 1 && pv("g2").wk === 2 && pv("h6").ms === "m9", "the garage keeps its own weeks (they count from the house's final payment)");
+    assert(L2.log.some((l) => (l.changes || []).some((c) => /payment 3 \(h3\) moved from week 3 to week 4/.test(c.text))), "the Activity log says from which week to which");
+    if (u.errors.length) throw new Error("page errors: " + u.errors.join(" | "));
+  }
 
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));
   console.log("\nALL WEEKLY DRAW TESTS PASSED");
