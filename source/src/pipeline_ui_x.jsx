@@ -127,11 +127,17 @@ function cmpLot(rings) {
 const CMP_SUB_URL = "https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/19";
 const cmpPt = (at) => ({ geometry: `${at[1]},${at[0]}`, geometryType: "esriGeometryPoint", inSR: "4326", spatialRel: "esriSpatialRelIntersects" });
 async function cmpPlace(address) {
-  const g = await utilGeocode(address, []);
-  if (!g || !g.lat) return null;
+  const said = [];
+  const g = await utilGeocode(address, said);
+  const silent = said.some((t) => /didn't answer/.test(t)); // down now: asked again next time, not kept as not found
+  if (!g || !g.lat) {
+    if (silent) throw new Error("the geocoder didn't answer");
+    return null;
+  }
   const no = (address.match(/^\d+/) || [""])[0];
   const street = g.source === "OpenStreetMap" && !new RegExp(`(^|\\D)${no}(\\D|$)`).test(g.matched);
   const p = { at: street ? [g.lat, g.lon, 1] : [g.lat, g.lon], st: g.state || "", county: String(g.county || "").replace(/\s+County$/i, "").trim(), school: cmpSchool(g.school) };
+  if (street && silent) p.part = 1;
   if (p.st !== "IN" || street) return p;
   const x = prParts(address, g);
   if (slCovered(p) && prUp(p.county) !== "MARION") return slPlace(p, x, address);

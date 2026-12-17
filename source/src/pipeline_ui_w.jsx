@@ -58,14 +58,18 @@ function useCompPlaces(list) {
       for (const a of todo) {
         if (stop) return;
         let p = null;
+        let down = false;
         try {
           p = await cmpPlace(a);
         } catch (e) {
+          down = true;
           // the county didn't answer: the street map's point is enough for now, and it's asked again next time
           const g = await utilGeocode(a, []).catch(() => null);
           if (g && g.lat) p = { at: [g.lat, g.lon], st: g.state || "", county: String(g.county || "").replace(/\s+County$/i, "").trim(), school: cmpSchool(g.school), part: 1 };
         }
-        if (!p) cmpTried.add(a);
+        if (!p) {
+          if (!down) cmpTried.add(a);
+        }
         else if (!p.part) cmpWrite(CMP_PLACE_KEY, a, p, 600);
         if (!stop) {
           if (p) setGot((x) => ({ ...x, [a]: p }));

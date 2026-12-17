@@ -136,17 +136,25 @@ async function slStructure(at, ring) {
   return [yr, q, q - up, up, 0, base ? -1 : 0, 0, "", 0, 2];
 }
 // p: the geocoder's answer, completed here with the lot, the subdivision, the house and the water. Hamilton has its own
-// parcel map; in the other two the state's address point leads to the lot.
+// parcel map; in the other two the state's address point leads to the lot. Hamilton's server is down now and then: then the
+// state's maps are used there too, and the county's is asked again next time (part).
+const SL_WAIT = 9000;
+const slSoon = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("too slow")), SL_WAIT))]);
 async function slPlace(p, x, address) {
   const shape = { returnGeometry: "true", outSR: "4326", geometryPrecision: "6" };
+  const ham = prUp(p.county) === "HAMILTON";
   let f = null;
-  if (prUp(p.county) === "HAMILTON") {
+  let down = false;
+  if (ham) {
     const ok = (g) => {
       const r = g.attributes || {};
       return (!x.pre || !String(r.LOCSTRDIR || "").trim() || prDirs[prUp(r.LOCSTRDIR)] === x.pre) && (!x.zip || !String(r.LOCZIP || "").trim() || String(r.LOCZIP).slice(0, 5) === x.zip);
     };
-    f = (await prFeatures(SL_HAM, { ...shape, where: `LOCHSENUMR='${prSql(x.num)}' AND UPPER(LOCSTRNAME) LIKE '${prSql(x.core)}%'`, outFields: "LOCSTRDIR,LOCZIP,SUBDIVNAME,PROPCLASS,sq_ft_res,year_built,num_floors" })).find(ok);
-  } else {
+    const all = await slSoon(prFeatures(SL_HAM, { ...shape, where: `LOCHSENUMR='${prSql(x.num)}' AND UPPER(LOCSTRNAME) LIKE '${prSql(x.core)}%'`, outFields: "LOCSTRDIR,LOCZIP,SUBDIVNAME,PROPCLASS,sq_ft_res,year_built,num_floors" })).catch(() => null);
+    if (all) f = all.find(ok);
+    else down = true;
+  }
+  if (!ham || down) {
     const words = prUp(address).split(/[^A-Z0-9]+/).map(prCore);
     const pt = (await prFeatures(SL_ADDR, { ...cmpPt(p.at), distance: "900", units: "esriSRUnit_Meter", where: `geohousenum='${prSql(x.num)}'`, outFields: "geopredir,geostreetname,state_parcel_id" })).find((g) => {
       const r = g.attributes || {};
@@ -159,6 +167,7 @@ async function slPlace(p, x, address) {
   }
   const rings = f && f.geometry && f.geometry.rings;
   const lot = cmpLot(rings);
+  if (down) p.part = 1;
   if (!lot) return p;
   const r = f.attributes || {};
   p.at = lot.at;
@@ -166,7 +175,16 @@ async function slPlace(p, x, address) {
   p.cls = String(r.PROPCLASS || r.dlgf_prop_class_code || "");
   if (r.SUBDIVNAME) p.sub = prTitle(cmpSub(r.SUBDIVNAME));
   const ring = rings.slice().sort((a, b) => b.length - a.length)[0];
-  const [n, water] = await Promise.all([slStructure(p.at, ring).catch(() => undefined), slWater(p.at, rings, p.county).catch(() => undefined)]);
+  const lakes = async () => {
+    if (ham && !down)
+      try {
+        return await slSoon(slWater(p.at, rings, p.county));
+      } catch (e) {
+        p.part = 1;
+      }
+    return slWater(p.at, rings, "").catch(() => undefined);
+  };
+  const [n, water] = await Promise.all([slStructure(p.at, ring).catch(() => undefined), lakes()]);
   const q = num(r.sq_ft_res);
   if (q >= 300) {
     const lev = parseFloat(String(r.num_floors || "")) || 1;

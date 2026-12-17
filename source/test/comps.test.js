@@ -364,6 +364,21 @@ const assert1 = (c, msg) => {
     };
     const a = await g.cmpPlace("410 Maple St, Noblesville, IN 46000");
     assert(a.sub === "Sample Farms" && a.house.sqft === 1800 && a.house.year === 1998 && a.house.levels === "2" && a.house.base === "yes" && a.house.src === 1 && !a.house.yearAbout && !("gar" in a.house) && a.water && a.water.ft > 0 && !a.part, "Hamilton: the lot by its address and zip, the county's size, year and floors, the basement from the federal list, and the pond behind it");
+    const hamUp = g.__jsonpMock;
+    g.__jsonpMock = async (url) => {
+      if (/hamiltoncounty/.test(url)) throw new Error("answered 522");
+      if (/Address_Points/.test(url)) return { features: [{ attributes: { geohousenum: "410", geostreetname: "MAPLE", state_parcel_id: "29" } }] };
+      if (/Parcel_Boundaries/.test(url)) return { features: [{ attributes: { dlgf_prop_class_code: "510" }, geometry: box([40.04, -86.01]) }] };
+      return hamUp(url);
+    };
+    const a2 = await g.cmpPlace("410 Maple St, Noblesville, IN 46000");
+    assert(a2.part === 1 && a2.house.src === 2 && a2.house.sqft === 2300 && a2.water === 0 && a2.lot > 0, "Hamilton's server is down: the state's maps and the federal list, and it's asked again next time");
+    g.__jsonpMock = async (url) => {
+      if (/geocoding\.geo/.test(url)) throw new Error("down");
+      return hamUp(url);
+    };
+    assert((await g.cmpPlace("410 Maple St, Noblesville, IN 46000").catch((e) => e.message)) === "the geocoder didn't answer", "a geocoder that is down isn't an address that wasn't found");
+    g.__jsonpMock = hamUp;
     const b = await g.cmpPlace("77 Cedar Ln, Avon, IN 46000");
     assert(b.house.sqft === 1640 && b.house.year === 1975 && b.house.yearAbout && b.house.sqftBase && b.house.base === "yes" && b.house.src === 2 && b.water === 0 && b.cls === "510", "Hendricks: the lot by its address point, and the biggest building on it, marked as not exact");
     const c = await g.cmpPlace("12 Walnut St, Franklin, IN 46000");
