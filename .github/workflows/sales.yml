@@ -1,4 +1,5 @@
-# Once a week, after the state's Friday update: the recorded house sales of Marion County, without names, into the
+# Once a week, after the state's Friday update: the recorded house sales of Marion, Hamilton, Hendricks and Johnson
+# counties, without names, into the
 # branch "sales-data". Each run replaces that branch with one commit, so the repo doesn't grow.
 # The state's site doesn't always answer GitHub, so there are four chances; once one worked, the others do nothing.
 name: Recorded sales
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["sales/**", ".github/workflows/sales.yml"]
+    paths: ["sales/update.py", ".github/workflows/sales.yml"]
 permissions:
   contents: write
 concurrency:
