@@ -93,7 +93,7 @@ const dashOfStage = (st) => (st === "analyzing" ? "leads" : st === "sold" ? "por
 const PROJECT_MENU = [
   ["Project", [["overview", "Overview", "home"], ["activity", "Activity log", "pulse"]]],
   ["Property", [["property", "Property data", "building"]]],
-  ["Deal analysis", [["underwrite", "Flip analysis", "calc"], ["forecast", "Forecast", "chart"]]],
+  ["Deal analysis", [["underwrite", "Flip analysis", "calc"], ["comps", "Comps", "trend"], ["forecast", "Forecast", "chart"]]],
   ["Project management", [["tasks", "Tasks", "list"], ["schedule", "Schedule", "gantt"], ["progress", "Progress check", "video"]]],
   ["Accounting", [["expenses", "Expenses", "receipt"], ["liens", "Lien waivers", "shield"], ["profit", "Profit statement", "dollar"]]],
   ["Files", [["docs", "Documents", "folder"], ["photos", "Photo log", "camera"]]],
@@ -1286,7 +1286,7 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
     return [
       ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, deal.tier, "underwrite"],
       ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, "", "underwrite"],
-      ["Max allowable offer", mao.target == null ? "—" : fmt(mao.target), T.teal, mao.walk != null ? `walk away above ${fmt(mao.walk)}` : "", "underwrite"],
+      ["Max allowable offer", deal.incomplete || mao.target == null ? "—" : fmt(mao.target), T.teal, deal.incomplete ? "add rehab and hold time" : mao.walk != null ? `walk away above ${fmt(mao.walk)}` : "", "underwrite"],
       ["Last offer", lo ? fmt(num(lo.amount)) : "—", T.blue, lo ? `${lo.status}, ${fmtDateShort(lo.date)}` : "none sent", "stage:analyzing"],
     ];
   }
@@ -1519,7 +1519,14 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
         })}
       </div>
       <div className="ov-ops">
-        <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
+        {mgmt.found && (stage === "analyzing" || stage === "dead") ? (
+          <div className="ov-main">
+            <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
+            <FoundCard found={mgmt.found} onGo={onGo} />
+          </div>
+        ) : (
+          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
+        )}
         <div className="ov-side">
           {photosCard}
           {health && (

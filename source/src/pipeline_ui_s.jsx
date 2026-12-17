@@ -177,7 +177,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
   const q = encodeURIComponent(a);
   const [street, city] = splitAddress(a);
   const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
-  const comps = (mgmt.docs || []).filter((d) => d.kind === "Comps").length;
+  const comps = cmpCount(mgmt);
   const savePhotos = () => {
     const t = (photoEdit || "").trim();
     setPhotosUrl(t ? (/^https?:\/\//i.test(t) ? t : "https://" + t) : "");
@@ -239,8 +239,8 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
                 </a>
               ))}
               {comps > 0 && (
-                <button className="ov-link-btn" onClick={() => (onOpenFolder ? onOpenFolder("comps") : onGo("docs"))}>
-                  <Icon name="file" size={13} /> Comps ({comps})
+                <button className="ov-link-btn" onClick={() => onGo("comps")}>
+                  <Icon name="trend" size={13} /> Comps ({comps})
                 </button>
               )}
               {photoEdit === null && (

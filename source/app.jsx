@@ -5738,7 +5738,7 @@ function App() {
                   mode,
                   dirty,
                   hide: projectHidden(stage),
-                  counts: { tasks: ownTasks.open.filter((t) => !t.from || t.from <= todayISO()).length },
+                  counts: { tasks: ownTasks.open.filter((t) => !t.from || t.from <= todayISO()).length, comps: cmpCount(mgmt) },
                   backLabel: DASH_META[dashOfStage(stage)].title,
                   onBack: () => {
                     setDrawer(false);
@@ -5810,7 +5810,7 @@ function App() {
             onBack={navIndex > 0 ? goBack : null}
             finder={{ files: driveFiles, summaries, onOpen: (f) => loadDeal(f), onDelete: deleteDeal, onRefresh: () => refreshFiles() }}
             bell={accessToken ? <TaskBell tasks={allTasks} seenAt={tasksSeen} onSeen={markTasksSeen} onOpenTask={openTasksScreen} onOpenAll={() => openTasksScreen(null)} /> : null}
-            tabs={view === "deal" ? <ProjectTabs mode={mode} go={goProject} counts={{ expenses: actuals.length }} hide={projectHidden(stage)} /> : null}
+            tabs={view === "deal" ? <ProjectTabs mode={mode} go={goProject} counts={{ expenses: actuals.length, comps: cmpCount(mgmt) }} hide={projectHidden(stage)} /> : null}
           />
           <div className={"app-main-inner" + (view === "deal" && mode === "schedule" ? " wide" : "")}>
         {view === "portfolio" && normDash(pfFilter) === "tasks" ? (
@@ -6050,6 +6050,18 @@ function App() {
             onGo={goProject}
             folder={docFolderSel}
             setFolder={setDocFolderSel}
+          />
+        ) : mode === "comps" ? (
+          <CompsScreen
+            key={(loadedRef.current && loadedRef.current.id) || "new"}
+            mgmt={mgmt}
+            upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
+            sqft={sqft}
+            arv={arv}
+            onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
+            openAttachment={openAttachment}
+            connected={!!accessToken && !!settings.folderId}
+            uploading={docUploading}
           />
         ) : mode === "progress" && GT_STAGES.includes(stage) ? (
           <ProgressCheck photosUrl={photosUrl} mgmt={mgmt} setMgmt={setMgmt} api={photoApi} vc={vcApi} connected={!!accessToken && !!settings.folderId} address={address} userEmail={userEmail} addLog={addLogEntry} onGo={goProject} />

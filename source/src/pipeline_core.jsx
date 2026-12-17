@@ -607,7 +607,8 @@ function summarizeDeal(d) {
     v: 2,
     st: inferStage(d),
     gr: g.grade,
-    np: R0(m.netProfit),
+    // v132: a deal still being analyzed with no price, ARV or hold time has no projected profit yet (it has no grade either)
+    np: g.incomplete && inferStage(d) === "analyzing" ? undefined : R0(m.netProfit),
     bnp: base && base.m ? R0(base.m.netProfit) : undefined,
     bgr: base ? base.grade : undefined,
     arv: R0(inp.arv),
@@ -1874,6 +1875,7 @@ function dealChanges(a, b) {
     mb = b.mgmt || {};
   out.push(...chList("contacts", "Contacts", ma.contacts, mb.contacts));
   out.push(...chList("docs", "Documents", ma.docs, mb.docs, (x) => x.name || "a document"));
+  out.push(...chList("comps", "Comps", ma.comps, mb.comps, (x) => x.address || "a sold house"));
   const ra = ma.rehab || {},
     rb = mb.rehab || {};
   out.push(...chList("ms", "Rehab", ra.milestones, rb.milestones, (x) => x.label || "a milestone"));

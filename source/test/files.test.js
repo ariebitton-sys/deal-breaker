@@ -272,7 +272,7 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await click(nav(/^Property data$/));
   await click(btn(/Comps \(1\)/, doc.querySelector(".pd-links")));
   await wait(4);
-  assert(/Documents/.test(doc.querySelector(".sidebar .on").textContent) && /^Comps/.test(doc.querySelector(".pt-li.on").textContent), "Comps on Property data opens the Comps folder");
+  assert(/^Comps/.test(doc.querySelector(".sidebar .on .sb-label").textContent) && doc.querySelectorAll(".cmp .dtile").length === 1, "Comps on Property data opens Deal analysis › Comps, with the file (v132)");
 
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));
   console.log("\nALL FILES TESTS PASSED");

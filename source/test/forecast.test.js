@@ -82,7 +82,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   // v95: the Overview's "Budget used" number (was the Accounting card's rehab budget)
   const ovTile = (k) => [...doc.querySelectorAll(".ov-now .pf-tile")].find((x) => x.querySelector(".pf-tile-b > span").textContent === k);
   assert(/\$20,000 of \$100,000$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget: the Flip analysis while there is no forecast");
-  assert(ptab("Forecast") && ptab("Flip analysis").nextElementSibling === ptab("Forecast"), "a Forecast tab, after Flip analysis");
+  assert(ptab("Forecast") && ptab("Flip analysis").nextElementSibling === ptab("Comps") && ptab("Comps").nextElementSibling === ptab("Forecast"), "a Forecast tab, after Flip analysis and Comps (v132)");
   await click(ptab("Forecast"));
   assert(cards().length === 1 && /Expected/.test(cards()[0].querySelector(".fc-name").value) && cards()[0].querySelector(".fc-main"), "one scenario to start: Expected, the forecast");
   assert(field(0, "Sale price").value === "425,000" && field(0, "Sale date").value === saleDate && field(0, "Rehab, total").value === "100,000" && field(0, "Project management").value === "10,000", "its numbers come from the analysis and the deal's dates");
