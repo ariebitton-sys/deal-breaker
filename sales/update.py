@@ -640,6 +640,9 @@ def main():
                 cities[s[6]][s[7]] += 1
             if s[8]:
                 names[p[:2], s[8]].add(p)
+            # a county's map can call a plat of one lot after a person, so there a name needs two lots
+            if p in lots and lots[p] and lots[p][6]:
+                names[p[:2], "map", lots[p][6]].add(p)
     for pin in pins:
         l = lots.get(pin)
         if not l:
@@ -655,8 +658,8 @@ def main():
                 continue
             prev = next(((x[1], x[0]) for x in reversed(v[:i]) if x[1] >= 10000 and 20 < (s[0] - x[0]).days <= 900), None)
             nxt = next(((x[1], x[0]) for x in v[i + 1 :] if x[2] and x[1] >= s[1] * 1.25 and 20 < (x[0] - s[0]).days <= 730), None)
-            sub = l[6] or (s[8] if len(names[pin[:2], s[8]]) >= 3 else "")
-            recs.append({"pin": pin, "county": pin[:2], "addr": addr, "zip": l[4] or s[6], "at": (l[0], l[1]), "price": s[1], "date": s[0], "dom": s[3], "lot": l[2], "sub": sub, "school": l[7], "wft": l[8], "wac": l[9], "water": 0 <= l[8] <= 50, "house": l[10], "before": prev, "later": nxt, "flip": bool(prev and s[1] >= prev[0] * 1.35 and (s[0] - prev[1]).days <= 550)})
+            sub = l[6] if len(names[pin[:2], "map", l[6]]) >= 2 else (s[8] if len(names[pin[:2], s[8]]) >= 3 else "")
+            recs.append({"pin": pin, "county": pin[:2], "addr": addr, "zip": re.sub("^0+$", "", l[4] or s[6]), "at": (l[0], l[1]), "price": s[1], "date": s[0], "dom": s[3], "lot": l[2], "sub": sub, "school": l[7], "wft": l[8], "wac": l[9], "water": 0 <= l[8] <= 50, "house": l[10], "before": prev, "later": nxt, "flip": bool(prev and s[1] >= prev[0] * 1.35 and (s[0] - prev[1]).days <= 550)})
     log("sales kept", len(recs), "| left out", dict(skip))
     last = [r for r in recs if (TODAY - r["date"]).days <= 365]
     info = {}
@@ -695,7 +698,7 @@ def main():
     dump = lambda p, j: open(os.path.join(OUT, p), "w").write(json.dumps(j, separators=(",", ":"), ensure_ascii=False))
     for (a, b), v in tiles.items():
         dump(f"t/{a}_{b}.json", v)
-    dump("index.json", {"v": 1, "made": iso(TODAY), "file": "%d-%02d-%02d" % fresh, "last": info["Marion"]["last"], "from": iso(since), "county": "Marion", "state": "IN", "counties": codes, "info": info, "zips": {z: v.most_common(1)[0][0] for z, v in sorted(cities.items()) if sum(v.values()) >= 5}, "tile": TILE, "fields": FIELDS, "schools": schools, "tiles": sorted(f"{a}_{b}" for a, b in tiles), "sales": len(recs), "year": len(last), "rules": stats})
+    dump("index.json", {"v": 1, "made": iso(TODAY), "file": "%d-%02d-%02d" % fresh, "last": info["Marion"]["last"], "from": iso(since), "county": "Marion", "state": "IN", "counties": codes, "info": info, "zips": {z: v.most_common(1)[0][0] for z, v in sorted(cities.items()) if sum(v.values()) >= 5 and z[:2] == "46"}, "tile": TILE, "fields": FIELDS, "schools": schools, "tiles": sorted(f"{a}_{b}" for a, b in tiles), "sales": len(recs), "year": len(last), "rules": stats})
     write_cache(os.path.join(OUT, "lots.json.gz"), lots)
     open(os.path.join(OUT, "README.md"), "w").write("# Recorded house sales around Indianapolis (Marion, Hamilton, Hendricks, Johnson)\n\nWritten weekly by `sales/update.py` on the main branch. Don't edit by hand: every run replaces everything here.\nNo names of buyers, sellers or owners are read or kept.\n\n```\n" + "\n".join(LOG) + "\n```\n")
     log("squares", len(tiles), "| biggest", max(len(v) for v in tiles.values()))
