@@ -462,6 +462,36 @@ def measure(recs):
     return out
 
 
+def fixed_up(recs, k):
+    """Where fixed-up houses (bought and sold for much more within a year and a half) sold among the similar sales around
+    them in the year before, each at the house's size: the quarter, the middle and the three quarters of their places."""
+    g = Grid()
+    use = [r for r in recs if r["house"] and r["house"][1] >= 500 and not r["later"]]
+    for r in use:
+        x, y = (r["at"][1] - LON0) * KX, (r["at"][0] - LAT0) * KY
+        r["xy"] = (x, y)
+        g.add((x, y, x, y), r, 805)
+    at, near_by = [], []
+    for h in use:
+        if not h["flip"] or h["price"] < 120000 or (TODAY - h["date"]).days > 730:
+            continue
+        x, y = h["xy"]
+        v = []
+        for r in g.near((x, y, x, y)):
+            if r["pin"] == h["pin"] or not 0 < (h["date"] - r["date"]).days <= 365 or math.hypot(r["xy"][0] - x, r["xy"][1] - y) > 805:
+                continue
+            if abs(r["house"][1] / h["house"][1] - 1) > 0.3 or (r["house"][0] and h["house"][0] and abs(r["house"][0] - h["house"][0]) > 25):
+                continue
+            v.append(r["price"] * (h["house"][1] / r["house"][1]) ** k)
+        if len(v) >= 8:
+            at.append(sum(1 for q in v if q <= h["price"]) / len(v))
+            near_by.append(len(v))
+    if len(at) < 100:
+        return None
+    q = statistics.quantiles(at, n=4)
+    return {"at": [round(x, 2) for x in q], "n": len(at), "sales": round(statistics.median(near_by))}
+
+
 # ---------- all together ----------
 FIELDS = ["address", "zip", "lat", "lon", "price", "date", "dom", "lot", "sub", "school", "water_ft", "water_acres", "year", "sqft", "lev1", "lev2", "half", "base", "base_fin", "gar_kind", "gar_sqft", "before_price", "before_date", "resold_price", "resold_date"]
 
@@ -496,6 +526,7 @@ def main():
     log("last 12 months", len(last), "| with house facts", sum(1 for r in last if r["house"]), "| with a subdivision", sum(1 for r in last if r["sub"]), "| with a school district", sum(1 for r in last if r["school"]), "| days on market", sum(1 for r in last if r["dom"]), "| bought shortly before", sum(1 for r in last if r["before"]), "| resold for more", sum(1 for r in last if r["later"]))
     log("feet to water", dict(collections.Counter((r["wft"] // 10 * 10) for r in recs if r["wft"] >= 0)))
     stats = measure(recs)
+    stats["fixed_up"] = fixed_up(recs, stats.get("size") or 0.4)
     log("rules", json.dumps(stats))
     if len(last) < 4000 or (TODAY - max(r["date"] for r in recs)).days > 75:
         raise RuntimeError("the sales look incomplete: last week's files stay")
