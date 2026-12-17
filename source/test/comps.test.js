@@ -1,4 +1,5 @@
-// v134: how well each comp matches (half a mile, a year, school district, roads between, the house itself), what is
+// v135: the sales the state recorded around the house, each comp's price moved to this house's size (smaller houses sell
+// for more per square foot), and houses on the water against houses that aren't. v134: how well each comp matches (half a mile, a year, school district, roads between, the house itself), what is
 // around the house, and which comps make the average. v133: the map of this house and the sold houses, with distances. v132: Deal analysis › Comps (the sold houses behind the ARV, with their files), and a deal added by n8n from the
 // wholesalers' emails: it opens with its data, has no grade or profit until rehab and hold time are in, and can be
 // marked dead.
@@ -6,6 +7,9 @@ const { boot, makeDrive } = require("./harness");
 const assert = (c, msg) => {
   if (!c) throw new Error("ASSERT: " + msg);
   console.log("  ✓ " + msg);
+};
+const assert1 = (c, msg) => {
+  if (!c) throw new Error("ASSERT: " + msg);
 };
 
 (async () => {
@@ -34,6 +38,46 @@ const assert = (c, msg) => {
   // Leaflet stands in for the real one (unpkg)
   const PLACES = { "5116 Sample": [39.7, -86.25], "5244 Sample": [39.7, -86.2416], "3113 Sample": [39.7289, -86.25], "5301 Sample": [39.70002, -86.25002], "8 Other": [39.7012, -86.2515] };
   const SCHOOL = { "3113 Sample": "Other Township Schools" };
+  // the weekly file of recorded sales, as sales/update.py writes it (made-up houses)
+  const F = ["address", "zip", "lat", "lon", "price", "date", "dom", "lot", "sub", "school", "water_ft", "water_acres", "year", "sqft", "lev1", "lev2", "half", "base", "base_fin", "gar_kind", "gar_sqft", "before_price", "before_date", "resold_price", "resold_date"];
+  const sale = (address, at, price, date, sqft, o = {}) => {
+    const r = { address, zip: "46241", lat: at[0], lon: at[1], price, date, dom: 0, lot: 7200, sub: "Sample Trails", school: 0, water_ft: -1, water_acres: 0, year: sqft ? 2001 : 0, sqft, lev1: sqft, lev2: 0, half: 0, base: 0, base_fin: 0, gar_kind: sqft ? "a" : "", gar_sqft: sqft ? 440 : 0, before_price: 0, before_date: "", resold_price: 0, resold_date: "", ...o };
+    return F.map((k) => r[k]);
+  };
+  const wet = { water_ft: 12, water_acres: 2.4 };
+  const SALES = [
+    sale("5244 Sample Dr", [39.7, -86.2416], 213900, "2026-10-14", 1212, { sub: "Other Estates" }),
+    sale("5301 Sample Dr", [39.70002, -86.25002], 232000, "2026-11-20", 1500),
+    sale("5120 Sample Dr", [39.7004, -86.2504], 236000, "2026-09-10", 1500, { before_price: 120000, before_date: "2026-03-02" }),
+    sale("5130 Sample Dr", [39.7006, -86.2506], 130000, "2026-05-10", 1520, { resold_price: 245000, resold_date: "2026-11-05" }),
+    sale("5140 Sample Dr", [39.7007, -86.2507], 310000, "2026-08-10", 0),
+    sale("5150 Sample Dr", [39.7008, -86.2508], 720000, "2026-08-11", 1500),
+    sale("5160 Sample Dr", [39.7009, -86.2509], 232000, "2026-07-11", 1584, wet),
+    sale("5162 Sample Dr", [39.7010, -86.2509], 238000, "2025-08-11", 1584, wet),
+    sale("5164 Sample Dr", [39.7011, -86.2509], 229000, "2025-06-11", 1584, wet),
+    sale("5170 Sample Dr", [39.7012, -86.2502], 231000, "2025-05-11", 1584),
+    sale("5172 Sample Dr", [39.7012, -86.2503], 235000, "2026-02-11", 1584),
+    sale("5116 Sample Dr", [39.7, -86.25], 141000, "2024-05-01", 1584),
+    sale("77 Far Rd", [39.712, -86.25], 200000, "2026-05-11", 1584, { sub: "Elsewhere" }),
+  ];
+  const tiles = {};
+  SALES.forEach((r) => {
+    const k = `${Math.floor(r[2] / 0.02)}_${Math.floor(r[3] / 0.025)}`;
+    (tiles[k] = tiles[k] || []).push(r);
+  });
+  const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  const INDEX = { v: 1, made: day(2), file: day(8), last: "2026-11-30", from: "2023-12-17", county: "Marion", state: "IN", tile: [0.02, 0.025], fields: F, schools: ["Sample Township Schools"], tiles: Object.keys(tiles), sales: SALES.length, year: 9, rules: { pairs: 184804, smaller_higher: 0.746, size: 0.4, water: { "1_to_5_acres": [0.009, 0.016, 569], over_5_acres: [0.15, 0.04, 169] } } };
+  const read = [];
+  let salesDown = true;
+  const fetch0 = t.win.fetch;
+  t.win.fetch = async (u, o) => {
+    const m = String(u).match(/(raw\.githubusercontent\.com|cdn\.jsdelivr\.net).*sales-data\/(.+)$/);
+    if (!m) return fetch0(u, o);
+    read.push(m[2]);
+    if (salesDown) throw new TypeError("Failed to fetch");
+    const j = m[2] === "index.json" ? INDEX : tiles[m[2].slice(2, -5)];
+    return { ok: !!j, status: j ? 200 : 404, json: async () => JSON.parse(JSON.stringify(j)) };
+  };
   const asked = [];
   let roadsDown = true;
   const box = ([y, x], d = 0.00018) => ({ rings: [[[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d], [x - d, y - d]]] });
@@ -49,8 +93,14 @@ const assert = (c, msg) => {
       if (/PROPERTY_SUB_CLASS>=300/.test(u)) return { features: [{ attributes: { STNUMBER: "900", FULL_STNAME: "YARD RD", PROPERTY_SUB_CLASS_DESCRIPTION: "IND SCRAP YARD-399" }, geometry: box([39.703, -86.25]) }] };
       const no = (u.match(/STNUMBER='(\d+)'/) || [])[1];
       const k = Object.keys(PLACES).find((x) => x.startsWith(no + " "));
-      return { features: k ? [{ attributes: { STNUMBER: no, PRE_DIR: " ", STREET_NAME: k.split(" ")[1].toUpperCase(), ZIPCODE: "46241", ESTSQFT: 7200, PROPERTY_SUB_CLASS: no === "8" ? 550 : 510, LEGAL_DESCRIPTION_: "SAMPLE TRAILS SEC 1 L 40" }, geometry: box(PLACES[k]) }] : [] };
+      return { features: k ? [{ attributes: { PARCEL_C: "90" + no, STNUMBER: no, PRE_DIR: " ", STREET_NAME: k.split(" ")[1].toUpperCase(), ZIPCODE: "46241", ESTSQFT: 7200, PROPERTY_SUB_CLASS: no === "8" ? 550 : 510, LEGAL_DESCRIPTION_: "SAMPLE TRAILS SEC 1 L 40" }, geometry: box(PLACES[k]) }] : [] };
     }
+    // the county's house records of 2009, and its ponds: one behind 5244
+    if (/IndyBrownfields\/MapServer\/31/.test(url)) {
+      assert1(!/ONAME|OWNER|MAIL|OLDAGE|outFields=\*/.test(u), "the house record is asked without owners");
+      return { features: /'905116'/.test(u) ? [{ attributes: { PARCCARD: "1", YEARBUILT: "2002", LIVINGAR: 1584, LEV1AREA: 1584, BSMTAREA: 0, GAR1: "Garage- Attached- Fr", GAR1A: 440 } }] : [] };
+    }
+    if (/OpenData_Hydro\/MapServer\/1/.test(url)) return { features: /-86\.2416/.test(u) ? [{ attributes: { OBJECTID: 1 }, geometry: box([39.7005, -86.2416], 0.0003) }] : [] };
     if (/MapIndyProperty\/MapServer\/19/.test(url)) return { features: [{ attributes: { DEVELOPMENT_NAME: /-86\.2416/.test(u) ? "Other Estates" : "Sample Trails", RECORDED_NAME: "SAMPLE TRAILS SEC 1" } }] };
     if (/OpenData_Transportation\/MapServer\/21/.test(url)) {
       if (roadsDown) throw new Error("down");
@@ -131,14 +181,54 @@ const assert = (c, msg) => {
   assert(/basemap=satellite/.test(doc.querySelector(".cmp-look a").href) && /39\.7%2C-86\.25/.test(doc.querySelector(".cmp-look a").href), "a link to the satellite view of the lot");
   const z = JSON.parse(decodeURIComponent(doc.querySelector(".cmp-find").href.split("searchQueryState=")[1]));
   assert(Math.abs((z.mapBounds.north - z.mapBounds.south) * 69 - 1) < 0.02 && z.filterState.doz.value === "12m" && z.filterState.con.value === false && z.filterState.sqft.min === 1200, "Zillow's sold houses in the half mile around it, last 12 months, houses about its size");
-  assert(/\$176/.test(kpi(0)) && /1 of 2 houses/.test(kpi(0)) && /\$280,000/.test(kpi(1)) && /18% below the comps/.test(kpi(2)), "the average leaves the weak one out");
+  assert(/\$176/.test(kpi(0)) && /1 of 2 houses/.test(kpi(0)) && /\$238,000/.test(kpi(1)) && /\$150 per sq ft at its 1,584 sq ft/.test(kpi(1)) && /3% below the comps/.test(kpi(2)), "the average leaves the weak one out, and the value is at this house's size: a 1,212 sq ft house at $213,900 comes to $238,000 at 1,584");
   const use = (a) => rowOf(a).querySelector(".cmp-use");
   assert(use("5244").checked && !use("3113").checked, "ticked by the match");
   await click(use("3113"));
-  assert(/\$164/.test(kpi(0)) && /2 houses, \$151 to \$176/.test(kpi(0)) && /\$259,000/.test(kpi(1)), "ticking it in counts it");
+  assert(/\$164/.test(kpi(0)) && /2 houses, \$151 to \$176/.test(kpi(0)) && /\$232,000/.test(kpi(1)), "ticking it in counts it");
   await click(use("3113"));
   assert(/1 of 2 houses/.test(kpi(0)), "and out again");
 
+  console.log("3a. The recorded sales");
+  const rec = () => doc.querySelector(".cmp-rec");
+  assert(/The recorded sales didn't load/.test(rec().textContent) && read.filter((x) => x === "index.json").length >= 2, "both addresses of the file tried, and a file that doesn't load says so");
+  assert(/Smaller houses sell for more per sq ft\. So each comp's price is moved/.test(doc.querySelector(".cmp-rule").textContent), "the size rule is told without its numbers");
+  salesDown = false;
+  await click(btn(/Try again/, rec()));
+  await until(() => rec().querySelector("[data-sale]"));
+  const sold = () => [...rec().querySelectorAll("[data-sale]")];
+  const saleOf = (a) => sold().find((r) => r.textContent.includes(a));
+  assert(/7 more sales in the last 12 months/.test(rec().textContent) && !saleOf("5244") && !saleOf("5116") && !saleOf("77 Far") && !saleOf("5162"), "within half a mile and a year, without this house and the comps already here");
+  assert(/75% of the time, in 184,804 pairs/.test(doc.querySelector(".cmp-rule").textContent), "the size rule with what was measured");
+  assert(/Recorded/.test(rowOf("5244").querySelector(".cmp-ok").textContent) && !/Found online/.test(rowOf("5244").textContent) && /Found online/.test(rowOf("3113").textContent), "a comp found online that the state recorded at the same price says so");
+  assert(/23% smaller, so its price per sq ft runs high/.test(rowOf("5244").textContent) && /\$238,000 at this size/.test(rowOf("5244").textContent) && /on a pond/.test(rowOf("5244").textContent), "its size, its price at this house's size, and the pond behind it");
+  assert(/Bought 03\/02\/2026 for \$120,000, likely renovated/.test(saleOf("5120").textContent) && /\$241,000/.test(saleOf("5120").textContent), "a house bought cheap half a year before: likely renovated");
+  assert(/Resold 11\/05\/2026 for \$245,000/.test(saleOf("5130").textContent) && /likely before a rehab/.test(saleOf("5130").textContent) && sold().indexOf(saleOf("5130")) > sold().indexOf(saleOf("5120")), "one resold for much more: sold before its rehab, and lower in the list");
+  assert(/Not in the county's 2009 records/.test(saleOf("5140").textContent) && /doesn't fit its 2009 size/.test(saleOf("5150").textContent) && !/sq ft,/.test(saleOf("5150").textContent), "a newer house, and one whose price can't fit its old size, without a size");
+  assert(!/Fixed up, this house/.test(rec().textContent), "four similar sales are too few to say what it would sell for");
+  const near6 = [200, 210, 220, 230, 240, 250, 260, 270, 280].map((v) => ({ g: { v: "fair" }, worth: v * 1000, s: { sqft: 1500, year: 2000 } }));
+  const R = t.win.slRange([...near6, { g: { v: "weak" }, worth: 9e5, s: { sqft: 1500 } }, { g: { v: "fair" }, worth: 9e5, s: { sqft: 1500, later: {} } }, { g: { v: "fair" }, worth: 9e5, s: { sqft: 3000 } }], { sqft: 1500, year: 2001 }, { rules: { fixed_up: { at: [0.5, 0.75, 0.9], n: 1604 } } });
+  assert(R.n === 9 && R.lo === 240000 && R.mid === 260000 && R.hi === 272000, "enough of them: a fixed-up house is put where fixed-up houses landed, not in the middle, and without weak, far bigger or unrenovated ones");
+  assert(/Last recorded sale\$141,000, 05\/01\/2024/.test(doc.querySelector(".cmp-home").textContent) && /Levels12009 record/.test(doc.querySelector(".cmp-home").textContent) && /BasementNone2009 record/.test(doc.querySelector(".cmp-home").textContent), "this house: its last recorded sale, and the county's old record where nothing newer is known");
+  assert(/WaterNo pond or lake within 650 ft/.test(doc.querySelector(".cmp-around").textContent), "no water next to it");
+  const water = () => doc.querySelector(".cmp-water");
+  assert(/In Sample Trails, no clear difference in the last 2 years/.test(water().textContent) && /On the water \(3\)/.test(water().textContent) && /Not on the water \(4\)/.test(water().textContent) && /ponds up to 5 acres made no clear difference, lakes over 5 acres added about 15%/.test(water().textContent), "the water: one sale in a year is too few, so two years are compared, in the same subdivision");
+  await click(saleOf("5120").querySelector(".cmp-add"));
+  assert(rows().length === 3 && !saleOf("5120") && /likely renovated/.test(rowOf("5120").textContent) && /1,500 sq ft/.test(rowOf("5120").textContent) && /— \/ —|—/.test(rowOf("5120").textContent), "one click adds it to the comps, and takes it off the list");
+  await click(rowOf("5120").querySelector('[aria-label^="Remove"]'));
+  await wait(4);
+  // the same house or not
+  const M = (a, price, date) => t.win.slMatch({ address: a, price, date }, [{ address: "1230 S Pine St", price: 200000, date: "2026-05-10" }]);
+  assert(M("1230 South Pine Street, Indianapolis", 201000, "2026-05").same && !M("1230 N Pine St", 200000, "2026-05") && !M("1230 S Pine Ct", 200000, "2026-05") && !M("1230 S Pine St", 200000, "2024-05") && M("1230 S Pine St", 250000, "2026-05").same === false, "South Pine Street is S Pine St; north, a court, or two years apart aren't the same sale");
+  const H = t.win.slHouse([1948, 1400, 1000, 0, 400, 500, 0, "d", 280]);
+  assert(H.levels === "1.5" && H.base === "half" && H.fin === "no" && H.gar === "1" && H.garKind === "detached", "the county's areas read as a story and a half, half an unfinished basement and a detached one-car garage");
+  const lake = [200, 210, 205, 208].map((v, i) => ({ address: i + " A", price: v * 1000, sqft: 1500, date: "2026-06-01", mi: 0.2, sub: "X", water: i < 2 ? { ft: 5, ac: 9 } : 0 }));
+  assert(t.win.slWaterTest({ sqft: 1500, sub: "X" }, lake, 0.4, "2026-12-17").diff === null, "two houses on the water say nothing yet");
+  const many = [260, 270, 265, 268, 200, 205, 202, 208].map((v, i) => ({ address: i + " A", price: v * 1000, sqft: 1500, date: "2026-06-01", mi: 0.2, sub: "X", water: i < 4 ? { ft: 5, ac: 9 } : 0 }));
+  const w = t.win.slWaterTest({ sqft: 1500, sub: "X" }, many, 0.4, "2026-12-17");
+  assert(w.clear && Math.round(w.diff * 100) === 30 && w.months === 12, "four on a lake at 30% more, in one year: clear");
+
+  console.log("3b. This house, and a comp by hand");
   const homeCard = () => doc.querySelector(".cmp-home");
   assert(/Bedrooms3/.test(homeCard().textContent) && /SubdivisionSample Trails/.test(homeCard().textContent) && /School districtSample Township Schools/.test(homeCard().textContent) && /Lot7,200 sq ft/.test(homeCard().textContent) && /StyleNot known/.test(homeCard().textContent) && /Garage2 cars/.test(homeCard().textContent), "this house: what the email and the county know, and what's missing");
   await click(btn(/^Edit$/, homeCard()));
@@ -172,7 +262,7 @@ const assert = (c, msg) => {
   await setVal(field("Notes", form()), "Same street");
   await click(btn(/^Save$/, form()));
   await until(() => rowOf("5301") && match("5301") === "Strong" && !/Checking/.test(doc.querySelector(".cmp-houses").textContent));
-  assert(!form() && rows().length === 3 && rows()[0] === rowOf("5301") && /1-car garage.*Same street.*Strong18 of 18 checked.*under 0\.1 mi.*\$240,000.*11\/20\/2026.*1,500 sq ft.*\$160.*3 \/ 2.*built 2003/.test(rows()[0].textContent) && !/Found online/.test(rows()[0].textContent), "a house added by hand: a strong match, first in the table");
+  assert(!form() && rows().length === 3 && rows()[0] === rowOf("5301") && /1-car garage.*Same street.*Strong19 of 19 checked.*under 0\.1 mi.*\$240,000.*11\/20\/2026.*1,500 sq ft.*\$160.*3 \/ 2.*built 2003/.test(rows()[0].textContent) && !/Found online/.test(rows()[0].textContent), "a house added by hand: a strong match, first in the table");
   await click(rows()[0].querySelector(".cmp-v"));
   const ck = doc.querySelector(".cmp-ck").textContent;
   assert(/Garage1 car, attachedthis house: 2 cars, attached/.test(ck) && /SubdivisionSample Trailsthis house: Sample Trails/.test(ck) && /Road between themNone/.test(ck) && /Days on market12/.test(ck), "every check, next to this house");
@@ -208,7 +298,7 @@ const assert = (c, msg) => {
   assert(Math.round(last(L.rings, 1)[0].o.radius) === 805 && L.fit.length === 4 && Math.abs((L.fit[1][0] - L.fit[0][0]) * 69 - 1) < 0.01, "half a mile around this house, and the map fits it and them");
   assert(L.lines.some((x) => x.o.color === "#EA580C") && L.lines.some((x) => x.o.dashArray), "the main roads and the tracks are drawn");
   assert(/5301 Sample.*Strong match: 1-car garage.*\$240,000, sold 11\/20\/2026.*1,500 sq ft, \$160 per sq ft.*under 0.1 mi from this house/.test(pins[1].pop.textContent) && pins[1].pop.querySelector("a").href === "https://www.zillow.com/x", "a pin's details and link");
-  assert(asked.filter((a) => a.startsWith("5244")).length === 1 && JSON.parse(t.win.localStorage.getItem("kappa_place_v1"))["5244 Sample Dr, Indianapolis, IN 46241"].sub === "Other Estates", "each address looked up once, and kept in the browser");
+  assert(asked.filter((a) => a.startsWith("5244")).length === 1 && JSON.parse(t.win.localStorage.getItem("kappa_place_v2"))["5244 Sample Dr, Indianapolis, IN 46241"].sub === "Other Estates", "each address looked up once, and kept in the browser");
   await click(btn(/Add a sold house/));
   await setVal(field("Address", form()), "9 Nowhere St");
   await setVal(field("Sold price", form()), 200000);

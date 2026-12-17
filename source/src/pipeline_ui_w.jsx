@@ -16,11 +16,14 @@ const cmpUrl = (c, where) => (/^https?:\/\//i.test(c.url || "") ? c.url : c.addr
 const cmpFiles = (mgmt) => (mgmt.docs || []).filter((d) => docFolderOf(d.kind) === "comps");
 const cmpCount = (mgmt) => (mgmt.comps || []).length + cmpFiles(mgmt).length;
 // the average sale per square foot, and what it makes this house at its size
-function cmpStats(comps, sqft) {
-  const per = (comps || []).filter((c) => num(c.price) > 0 && num(c.sqft) > 0).map((c) => num(c.price) / num(c.sqft));
-  if (!per.length) return null;
-  const avg = per.reduce((a, b) => a + b, 0) / per.length;
-  return { n: per.length, avg, lo: Math.min(...per), hi: Math.max(...per), value: num(sqft) > 0 ? Math.round((avg * num(sqft)) / 1000) * 1000 : null };
+// v135: the smaller the house, the more it sells for per square foot, so the value is the average of the prices after
+// each one is moved to this house's size (slAt; k is how much of a size difference shows up in the price).
+function cmpStats(comps, sqft, k = SL_SIZE) {
+  const v = (comps || []).filter((c) => num(c.price) > 0 && num(c.sqft) > 0);
+  if (!v.length) return null;
+  const per = v.map((c) => num(c.price) / num(c.sqft));
+  const mean = (x) => x.reduce((a, b) => a + b, 0) / x.length;
+  return { n: per.length, avg: mean(per), lo: Math.min(...per), hi: Math.max(...per), value: num(sqft) > 0 ? Math.round(mean(v.map((c) => slAt(c.price, c.sqft, sqft, k))) / 1000) * 1000 : null };
 }
 // ---------- v133: where they are ----------
 // Each address is looked up once (cmpPlace: the Census geocoder, then the county's lot) and kept in this browser.
@@ -133,13 +136,13 @@ function cmpSpread(items, size) {
 // rows: the comps in the table's order, each { c, n, at, mi }; the pins carry the table's numbers
 const CMP_NEAR_MI = 1;
 const CMP_V_COLOR = { strong: "#0F766E", fair: "#B45309", weak: "#64748B" };
-function CompsMap({ home, homeAt, rows, busy, missing, area }) {
+function CompsMap({ home, homeAt, rows, busy, missing, area, sales }) {
   const box = useRef(null);
   const mapRef = useRef(null);
   const [err, setErr] = useState("");
   const placed = rows.filter((r) => r.at);
   const far = homeAt ? placed.filter((r) => r.mi > CMP_NEAR_MI).length : 0;
-  const key = JSON.stringify([home, homeAt, placed.map((r) => [r.n, r.at, r.c.address, r.c.price, r.c.date, r.c.sqft, r.c.url, r.g.v, r.g.why]), area ? [area.when, (area.roads || []).length, (area.rail || []).length] : 0]);
+  const key = JSON.stringify([home, homeAt, placed.map((r) => [r.n, r.at, r.c.address, r.c.price, r.c.date, r.c.sqft, r.c.url, r.g.v, r.g.why]), area ? [area.when, (area.roads || []).length, (area.rail || []).length] : 0, (sales || []).map((r) => r.s.id + r.g.v)]);
   useEffect(() => {
     let alive = true;
     loadLeaflet()
@@ -167,6 +170,17 @@ function CompsMap({ home, homeAt, rows, busy, missing, area }) {
           draw((area.roads || []).filter((r) => r.c !== "busy"), { color: "#EA580C", weight: 5, opacity: 0.45 });
           draw(area.rail, { color: "#334155", weight: 2.5, opacity: 0.8, dashArray: "3 5" });
         }
+        // the recorded sales that aren't in the comps: dots, under the pins
+        (sales || []).forEach(({ s, g, worth }) => {
+          const body = el("div", "", "map-pop");
+          const a = el("a", s.address);
+          a.href = cmpUrl({ address: `${s.address}, Indianapolis, IN ${s.zip}` });
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          body.appendChild(a);
+          [`${fmt(s.price)}, sold ${cmpDate(s.date)}`, s.sqft ? `${s.sqft.toLocaleString("en-US")} sq ft, ${fmt(s.price / s.sqft)} per sq ft` : "", worth ? `${fmt(Math.round(worth / 1000) * 1000)} at this house's size` : "", g.why.slice(0, 2).join(", "), slStory(s)].filter(Boolean).forEach((t) => body.appendChild(el("span", t)));
+          L.circleMarker(s.at, { radius: g.v === "weak" ? 4 : 5.5, color: CMP_V_COLOR[g.v], weight: 1.5, fillColor: CMP_V_COLOR[g.v], fillOpacity: g.v === "weak" ? 0.15 : 0.35 }).bindPopup(body).addTo(layer);
+        });
         const pin = (at, label, cls, title, lines, href, color) => {
           const p = [at[0], at[1]];
           const body = el("div", "", "map-pop");
@@ -186,7 +200,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area }) {
           L.circle([homeAt[0], homeAt[1]], { radius: CMP_MILE * CMP_MAX_MI, color: "#0B1F3A", weight: 1.5, dashArray: "5 6", fillColor: "#0B1F3A", fillOpacity: 0.04, interactive: false }).addTo(layer);
           pin(homeAt, "<b>This house</b>", "home", splitAddress(home)[0], ["The house you're checking", homeAt[2] ? "Its street was found, not the exact house" : ""], "", "#0B1F3A");
         }
-        placed.forEach(({ c, n, at, mi, g, where }) =>
+        placed.forEach(({ c, f, n, at, mi, g, where }) =>
           pin(
             at,
             `<i>${n}</i><b>${fmtK(num(c.price))}</b>`,
@@ -195,7 +209,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area }) {
             [
               `${CMP_V[g.v]} match${g.why.length ? `: ${g.why.slice(0, 3).join(", ")}` : ""}`,
               `${fmt(num(c.price))}${c.date ? `, sold ${cmpDate(c.date)}` : ""}`,
-              num(c.sqft) > 0 ? `${num(c.sqft).toLocaleString("en-US")} sq ft, ${fmt(num(c.price) / num(c.sqft))} per sq ft` : "",
+              num(f.sqft) > 0 ? `${num(f.sqft).toLocaleString("en-US")} sq ft, ${fmt(num(c.price) / num(f.sqft))} per sq ft` : "",
               mi != null ? `${cmpMi(mi)} from this house` : "",
               at[2] ? "Its street was found, not the exact house" : "",
             ],
@@ -260,6 +274,11 @@ function CompsMap({ home, homeAt, rows, busy, missing, area }) {
             <i className={"sold v-" + v} /> {CMP_V[v]} match
           </span>
         ))}
+        {(sales || []).length > 0 && (
+          <span>
+            <i className="rec" /> Recorded sales, not in the comps
+          </span>
+        )}
         {homeAt && (
           <span>
             <i className="ring" /> Half a mile
@@ -343,7 +362,7 @@ function CompForm({ start, onSave, onCancel }) {
 }
 
 // ---------- v134: this house, as the comps are matched to it ----------
-function CompHome({ home, own, onSave, onGo, researched }) {
+function CompHome({ home, own, onSave, onGo, researched, last }) {
   const [f, setF] = useState(null);
   const h = home.facts;
   const rows = [
@@ -358,7 +377,11 @@ function CompHome({ home, own, onSave, onGo, researched }) {
     ["Lot", num(h.lot) ? `${num(h.lot).toLocaleString("en-US")} sq ft` : ""],
     ["Subdivision", h.sub],
     ["School district", h.school],
+    ...(h.water === undefined ? [] : [["On the water", slOn(h.water) === "yes" ? `On a ${slAcres(h.water)} ${slWhat(h.water)}` : "No"]]),
+    ...(last ? [["Last recorded sale", `${fmt(last.price)}, ${fmtDate(last.date)}`]] : []),
   ];
+  const by = { Levels: "levels", Basement: "base", Garage: "gar", "Year built": "year", "Square feet": "sqft" };
+  const is09 = (l) => (home.from09 || []).includes(by[l]);
   const miss = rows.filter((r) => !r[1]).length;
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const start = () => setF({ style: "", levels: "", base: "", fin: "", gar: "", garKind: "", beds: 0, baths: 0, lot: 0, sub: "", ...own });
@@ -407,7 +430,10 @@ function CompHome({ home, own, onSave, onGo, researched }) {
             {rows.map(([l, v]) => (
               <div key={l}>
                 <dt>{l}</dt>
-                <dd className={v ? "" : "none"}>{v || "Not known"}</dd>
+                <dd className={v ? "" : "none"}>
+                  {v || "Not known"}
+                  {v && is09(l) && <small title="From the county's house records of June 2009. Check it if the house was changed since.">2009 record</small>}
+                </dd>
               </div>
             ))}
           </dl>
@@ -448,6 +474,8 @@ function CompAround({ place, area, busy, retry, address, look, onLook }) {
       const t = cmpNearest(at, area.rail);
       rows.push(["Railroad tracks", t && t.m < 250 ? "warn" : "ok", t ? `${t.n ? `${t.n}, ` : ""}${mi(t.m)} away${t.m < 90 ? ", next to the lot" : ""}` : "None within 0.9 mi"]);
     } else rows.push(["Railroad tracks", "na", "The railroad map didn't answer"]);
+    const w = place.water;
+    if (w !== undefined) rows.push(["Water", "ok", slOn(w) === "yes" ? `The lot is on a ${slAcres(w)} ${slWhat(w)}` : w ? `Not on it. A ${slAcres(w)} ${slWhat(w)} is ${w.ft < 300 ? `${w.ft} ft` : cmpMi(w.ft / 5280)} away` : "No pond or lake within 650 ft"]);
     if (area.ind) rows.push(["Industrial property", area.ind.length ? "warn" : "ok", area.ind.length ? `${area.ind.length === 12 ? "12 or more" : area.ind.length} within 0.3 mi. The nearest is ${area.ind[0].n || "unnamed"}, ${cmpMi(area.ind[0].mi)} away` : "None within 0.3 mi"]);
     else if (area.ind === undefined) rows.push(["Industrial property", "na", "The county's records didn't answer"]);
   }
@@ -532,13 +560,17 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
   const home = cmpWhere(address, address);
   const where = (c) => cmpWhere(c.address, address);
   const places = useCompPlaces([home, ...comps.map(where)]);
-  const rec = mgmt.records && mgmt.records.geo;
+  const geo = mgmt.records && mgmt.records.geo;
   const homePlace = places.of(home);
-  const homeAt = homePlace ? homePlace.at : rec && rec.lat && rec.lon && mgmt.records.for === String(address || "").trim() ? [rec.lat, rec.lon] : null;
+  const homeAt = homePlace ? homePlace.at : geo && geo.lat && geo.lon && mgmt.records.for === String(address || "").trim() ? [geo.lat, geo.lon] : null;
   const around = useCompArea(homePlace);
   const area = around.area;
   const me = cmpHomeOf(mgmt, sqft, yearBuilt, homePlace);
+  const size = num(me.facts.sqft);
   const roads = area && area.roads;
+  // v135: every sale the state recorded around the house
+  const sales = useSales(homePlace);
+  const k = slSize(sales.index);
   const homeOn = homeAt && roads ? cmpOnRoad(homeAt, address, roads) : null;
   const busy = places.busy > 0 || around.busy;
   const graded = comps.map((c) => {
@@ -547,8 +579,10 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
     const at = pl ? pl.at : null;
     const mi = homeAt && at ? cmpMiles(homeAt, at) : null;
     const x = { mi, roads: !!roads, homeOn, between: homeAt && at && roads ? cmpBetween(homeAt, at, roads) : [], on: at && roads ? cmpOnRoad(at, c.address, roads) : null };
-    const g = cmpGrade(me.facts, cmpFactsOf(c, pl), x);
-    return { c, at, mi, g, where: w, used: cmpUsed(c, g) };
+    const hit = slMatch(c, sales.list);
+    const f = cmpFactsOf(hit ? { ...(hit.s.later ? { later: hit.s.later } : {}), ...(hit.s.before ? { before: hit.s.before } : {}), ...c } : c, pl);
+    const g = cmpGrade(me.facts, f, x);
+    return { c, f, hit, at, mi, g, where: w, used: cmpUsed(c, g) };
   });
   // the best matches first (by date alone until every house is checked, so rows don't jump)
   const rank = { strong: 0, fair: 1, weak: 2 };
@@ -556,7 +590,13 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
     .sort((a, b) => (busy ? 0 : rank[a.g.v] - rank[b.g.v] || b.g.score - a.g.score) || String(b.c.date || "").localeCompare(String(a.c.date || "")))
     .map((r, i) => ({ ...r, n: i + 1 }));
   const used = rows.filter((r) => r.used);
-  const st = cmpStats(used.map((r) => r.c), sqft);
+  const st = cmpStats(used.map((r) => r.f), size, k);
+  const rec = useMemo(
+    () => (homeAt && sales.list ? slRows({ list: sales.list, h: me.facts, homeAt, homeOn, roads, address, comps, k }) : []),
+    [sales.list, JSON.stringify(me.facts), homeAt && homeAt.join(), area, address, comps.map((c) => c.address).join("|"), k],
+  );
+  const lastSale = (sales.list || []).filter((s) => slSame(slStreet(address), slStreet(s.address))).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+  const rules = sales.index && sales.index.rules;
   const gap = st && st.value && num(arv) > 0 ? (num(arv) - st.value) / st.value : null;
   const missing = rows.filter((r) => !r.at).map((r) => r.c.address);
   const count = (v) => rows.filter((r) => r.g.v === v).length;
@@ -596,11 +636,11 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
         icon="trend"
         tone="teal"
         title="Comps"
-        sub="Similar houses that sold within half a mile in the last year, how well each one matches this house, and the files behind them."
+        sub="Similar houses that sold within half a mile in the last year, how well each one matches this house, and every sale the state recorded around it."
         right={
           <div className="dsc-acts">
             {homeAt && (
-              <a className="cmp-find" style={btnGhost()} href={cmpZillow(homeAt, sqft)} target="_blank" rel="noopener noreferrer" title="Houses about its size that sold within half a mile in the last 12 months">
+              <a className="cmp-find" style={btnGhost()} href={cmpZillow(homeAt, size)} target="_blank" rel="noopener noreferrer" title="Houses about its size that sold within half a mile in the last 12 months">
                 <Icon name="search" size={14} /> Sold nearby on Zillow
               </a>
             )}
@@ -616,7 +656,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
       {comps.length > 0 && (
         <div className="kpi-strip n3" role="list">
           {tile("teal", "trend", "Average sale per sq ft", st ? fmt(st.avg) : "—", st ? `${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}${st.n > 1 ? `, ${fmt(st.lo)} to ${fmt(st.hi)}` : ""}` : used.length ? "add their square feet" : "no house matches well enough yet", !st && !used.length ? "warn" : "")}
-          {tile("blue", "home", "This house at that rate", st && st.value ? fmt(st.value) : "—", st && st.value ? `${num(sqft).toLocaleString("en-US")} sq ft, a rough guide` : st ? "add its square feet" : "")}
+          {tile("blue", "home", "This house by the comps", st && st.value ? fmt(st.value) : "—", st && st.value ? `${fmt(st.value / size)} per sq ft at its ${size.toLocaleString("en-US")} sq ft` : st ? "add its square feet" : "")}
           {tile(
             "violet",
             "calc",
@@ -626,6 +666,11 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
             gap != null && gap > 0.05 ? "warn" : "",
           )}
         </div>
+      )}
+      {st && st.value && (
+        <p className="cmp-rule">
+          {`Smaller houses sell for more per sq ft${rules && rules.pairs ? `: ${Math.round(rules.smaller_higher * 100)}% of the time, in ${rules.pairs.toLocaleString("en-US")} pairs of sales from one subdivision` : ""}. So each comp's price is moved to this house's size before the average.`}
+        </p>
       )}
       <section
         className={"xd-drop cmp-drop no-print" + (drag ? " drag" : "")}
@@ -692,11 +737,11 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
       )}
       {prReady(address) && (
         <div className="cmp-two">
-          <CompHome home={me} own={mgmt.compHome || {}} onSave={(v) => upd("compHome", v)} onGo={onGo} researched={!!mgmt.research} />
+          <CompHome home={me} own={mgmt.compHome || {}} onSave={(v) => upd("compHome", v)} onGo={onGo} researched={!!mgmt.research} last={lastSale} />
           <CompAround place={homePlace} area={area} busy={busy} retry={around.retry} address={address} look={mgmt.compLook} onLook={(v) => upd("compLook", v)} />
         </div>
       )}
-      {comps.length > 0 && <CompsMap home={home || address} homeAt={homeAt} rows={rows} busy={places.busy} missing={missing} area={area} />}
+      {(comps.length > 0 || rec.length > 0) && <CompsMap home={home || address} homeAt={homeAt} rows={rows} busy={places.busy} missing={missing} area={area} sales={rec} />}
       <section className="dcard cmp-houses">
         <div className="dcard-h">
           <Icon name="home" size={18} />
@@ -706,7 +751,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
           )}
         </div>
         {edit === "new" && <CompForm start={{}} onSave={saveComp} onCancel={() => setEdit(null)} />}
-        {comps.length === 0 && edit !== "new" && <div className="dcard-empty">No sold houses yet. Add each one with its price, date and size, or just upload the files above.</div>}
+        {comps.length === 0 && edit !== "new" && <div className="dcard-empty">{rec.length ? "No sold houses yet. Add the ones that fit from the recorded sales below, or upload the files above." : "No sold houses yet. Add each one with its price, date and size, or just upload the files above."}</div>}
         {comps.length > 0 && (
           <div className="dt-wrap flush">
             <table className="dt cmp-t">
@@ -726,7 +771,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ c, n, at, mi, g, where, used: on }) =>
+                {rows.map(({ c, f, hit, n, at, mi, g, where, used: on }) =>
                   edit === c.id ? (
                     <tr key={c.id}>
                       <td colSpan={9} className="cmp-edit">
@@ -742,9 +787,20 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                             {c.address}
                           </a>
                           {g.why.length > 0 && <div className="cmp-why">{g.why.slice(0, 4).join(" · ")}</div>}
-                          {(c.src === "web" || c.note) && (
+                          {(c.src || c.note || hit || slStory(f)) && (
                             <div className="cmp-sub">
-                              {c.src === "web" && (
+                              {hit && hit.same && (
+                                <span className="cmp-ok" title="The state recorded this sale at this price">
+                                  Recorded
+                                </span>
+                              )}
+                              {hit && !hit.same && (
+                                <span className="cmp-no" title="The state's record of this sale is different from what's written here">
+                                  {`The state recorded ${fmt(hit.s.price)} on ${fmtDate(hit.s.date)}`}
+                                </span>
+                              )}
+                              {slStory(f) && <span className={slFlip(f) ? "cmp-flip" : ""}>{slStory(f)}</span>}
+                              {c.src === "web" && !(hit && hit.same) && (
                                 <span className="cmp-web" title="The daily deal search found this sale online. Check it before you rely on it.">
                                   Found online
                                 </span>
@@ -768,12 +824,13 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                           <span>{c.date ? cmpDate(c.date) : "date not known"}</span>
                         </td>
                         <td className="num">
-                          <b>{num(c.sqft) > 0 ? `${num(c.sqft).toLocaleString("en-US")} sq ft` : "—"}</b>
-                          <span>{num(c.price) > 0 && num(c.sqft) > 0 ? `${fmt(num(c.price) / num(c.sqft))} per sq ft` : ""}</span>
+                          <b>{num(f.sqft) > 0 ? `${num(f.sqft).toLocaleString("en-US")} sq ft` : "—"}</b>
+                          <span>{num(c.price) > 0 && num(f.sqft) > 0 ? `${fmt(num(c.price) / num(f.sqft))} per sq ft` : ""}</span>
+                          {size > 0 && num(c.price) > 0 && num(f.sqft) > 0 && Math.abs(num(f.sqft) / size - 1) > 0.03 && <span title="Its price moved to this house's size">{`${fmt(Math.round(slAt(c.price, f.sqft, size, k) / 1000) * 1000)} at this size`}</span>}
                         </td>
                         <td className="num">
                           <b>{num(c.beds) || num(c.baths) ? `${num(c.beds) || "—"} / ${num(c.baths) || "—"}` : "—"}</b>
-                          <span>{num(c.year) ? `built ${num(c.year)}` : ""}</span>
+                          <span>{num(f.year) ? `built ${num(f.year)}` : ""}</span>
                         </td>
                         <td className="num">
                           <input type="checkbox" className="cmp-use" checked={on} onChange={(e) => tick(c, e.target.checked, g)} aria-label={`Count ${c.address} in the average`} />
@@ -802,6 +859,8 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
           </div>
         )}
       </section>
+      {homeAt && !sales.off && homePlace && (sales.busy || sales.err || sales.index) && <RecordedSales sales={sales} rows={rec} k={k} h={me.facts} onAdd={(c) => upd("comps", [...kept, c])} />}
+      {sales.index && <WaterCheck h={me.facts} sales={sales} k={k} wetComps={rows.some((r) => slOn(r.f.water) === "yes")} />}
       {files.length > 0 && (
         <section className="dcard cmp-files">
           <div className="dcard-h">
@@ -831,7 +890,7 @@ function FoundCard({ found, onGo }) {
   const rows = [
     ["Asking price", n(f.ask) && fmt(num(f.ask))],
     ["Seller's ARV", n(f.arv) && fmt(num(f.arv))],
-    ["ARV check", n(f.hi) ? `${FOUND_ARV[f.check] || "Checked"}: ${fmt(num(f.lo))} to ${fmt(num(f.hi))}, ${num(f.sales)} sales` : "Not enough sales to check it"],
+    ["ARV check", n(f.hi) ? `${FOUND_ARV[f.check] || "Checked"}: ${n(f.mid) ? `about ${fmt(num(f.mid))} fixed up, ` : ""}${fmt(num(f.lo))} to ${fmt(num(f.hi))}, ${num(f.sales)} sales` : "Not enough sales to check it"],
     ["Online estimate", n(f.estimate) && fmt(num(f.estimate))],
     ["Beds / baths", (n(f.beds) || n(f.baths)) && `${num(f.beds) || "—"} / ${num(f.baths) || "—"}`],
     ["Days on market in the zip", n(f.dom) && `${num(f.dom)}${n(f.domArea) ? `, area median ${num(f.domArea)}` : ""}`],

@@ -3035,3 +3035,27 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 @media (max-width:1180px){.cmp-ck-g{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:980px){.cmp-two{grid-template-columns:minmax(0,1fr);gap:0}}
 @media (max-width:640px){.cmp-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.cmp-ar li{grid-template-columns:20px minmax(0,1fr)}.cmp-ar li span{grid-column:2}.cmp-ck-g{grid-template-columns:minmax(0,1fr)}}
+/* v135: recorded sales, the price by size, the water */
+.cmp-rule{margin:12px 2px 14px;font-size:12.5px;line-height:1.5;color:var(--mut)}
+.cmp-rec,.cmp-water{margin-top:16px}
+.cmp-rec-top{padding:0 18px 12px}
+.cmp-rec-top .cmp-hint{margin-top:6px}
+.cmp-rec-r{margin:0;font-size:14px;line-height:1.55;color:var(--ink)}
+.cmp-ok{font-weight:600;color:#0B5F58;background:#DDF3EE;border-radius:999px;padding:1px 8px}
+.cmp-no{font-weight:600;color:#92400E;background:#FEF3C7;border-radius:999px;padding:1px 8px}
+.cmp-flip{font-weight:600;color:#0B5F58}
+.cmp-acts button.cmp-add{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);background:#fff;color:var(--accent);font:600 12.5px/1 Inter,Heebo,sans-serif;padding:7px 10px;border-radius:8px;white-space:nowrap}
+.cmp-acts button.cmp-add:hover{background:var(--hover);color:var(--accent)}
+.cmp-more{display:block;margin:12px 18px 16px;font-size:13px}
+.cmp-facts dd small{display:block;font-size:11px;font-weight:400;color:var(--soft);margin-top:1px}
+.cmp-map .dmap-legend i.rec{background:rgba(15,118,110,.35);border:1.5px solid #0F766E;box-shadow:none;width:10px;height:10px;box-sizing:border-box}
+.cmp-water-a{margin:0;font-size:14px;line-height:1.55;color:var(--ink)}
+.cmp-water-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;margin-top:14px}
+.cmp-water-g h4{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--ink)}
+.cmp-water-g ul{list-style:none;margin:0;padding:0}
+.cmp-water-g li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 12px;padding:7px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.4}
+.cmp-water-g li a{color:var(--accent);font-weight:600;text-decoration:none}
+.cmp-water-g li a:hover{text-decoration:underline;text-underline-offset:3px}
+.cmp-water-g li span{grid-column:1;font-size:12px;color:var(--soft)}
+.cmp-water-g li b{grid-column:2;grid-row:1 / span 2;align-self:center;font-weight:600;font-variant-numeric:tabular-nums}
+@media (max-width:640px){.cmp-water-g{grid-template-columns:minmax(0,1fr)}}

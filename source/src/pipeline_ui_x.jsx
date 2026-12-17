@@ -80,8 +80,9 @@ const cmpSchool = (n) =>
 
 // ---------- where each house is, from the official maps ----------
 // Kept in this browser by address, so each is looked up once: { at: [lat, lon, 1 when only the street was found], st,
-// county, school, sub, lot, cls }. In Indiana the point is the middle of the lot itself.
-const CMP_PLACE_KEY = "kappa_place_v1";
+// county, school, sub, lot, cls, house, water }. In Indiana the point is the middle of the lot itself. house: the county's
+// record of June 2009 (slHouse); water: the nearest pond or lake, { ft, ac }, 0 for none near (Marion County only).
+const CMP_PLACE_KEY = "kappa_place_v2"; // v135: with the county's house record and the water
 const CMP_AREA_KEY = "kappa_area_v1";
 const cmpRead = (k) => {
   try {
@@ -139,7 +140,7 @@ async function cmpPlace(address) {
     if (!marion) return prUp(r.prop_add).startsWith(x.num + " ") && prUp(r.prop_add).includes(x.core);
     return String(r.STNUMBER || "").trim() === x.num && prCore(r.STREET_NAME).startsWith(x.core) && (!x.pre || !String(r.PRE_DIR || "").trim() || prDirs[prUp(r.PRE_DIR)] === x.pre) && (!x.zip || !String(r.ZIPCODE || "").trim() || String(r.ZIPCODE).trim().slice(0, 5) === x.zip);
   };
-  const shape = { returnGeometry: "true", outSR: "4326", geometryPrecision: "6", outFields: marion ? "STNUMBER,PRE_DIR,STREET_NAME,ZIPCODE,ESTSQFT,PROPERTY_SUB_CLASS,LEGAL_DESCRIPTION_" : "prop_add,dlgf_prop_class_code" };
+  const shape = { returnGeometry: "true", outSR: "4326", geometryPrecision: "6", outFields: marion ? "PARCEL_C,STNUMBER,PRE_DIR,STREET_NAME,ZIPCODE,ESTSQFT,PROPERTY_SUB_CLASS,LEGAL_DESCRIPTION_" : "prop_add,dlgf_prop_class_code" };
   let f = null;
   if (marion) f = (await prFeatures(url, { ...shape, where: `STNUMBER='${prSql(x.num)}' AND STREET_NAME LIKE '${prSql(x.core)}%'` })).find(ok);
   if (!f) f = (await prFeatures(url, { ...shape, ...cmpPt(p.at), distance: "60", units: "esriSRUnit_Meter" })).find(ok);
@@ -150,9 +151,16 @@ async function cmpPlace(address) {
   p.lot = num(r.ESTSQFT) > 0 ? Math.round(num(r.ESTSQFT)) : lot ? lot.sqft : 0;
   p.cls = String(r.PROPERTY_SUB_CLASS || r.dlgf_prop_class_code || "");
   if (marion) {
-    const s = (await prQuery(CMP_SUB_URL, { ...cmpPt(p.at), outFields: "DEVELOPMENT_NAME,RECORDED_NAME" }).catch(() => []))[0];
+    const [s, house, water] = await Promise.all([
+      prQuery(CMP_SUB_URL, { ...cmpPt(p.at), outFields: "DEVELOPMENT_NAME,RECORDED_NAME" }).then((v) => v[0], () => null),
+      slCounty(r.PARCEL_C).catch(() => undefined),
+      slWater(p.at, f.geometry && f.geometry.rings).catch(() => undefined),
+    ]);
     const name = s && (s.DEVELOPMENT_NAME || s.RECORDED_NAME);
     p.sub = prTitle(cmpSub(name || r.LEGAL_DESCRIPTION_) || name);
+    if (house) p.house = house;
+    if (water !== undefined) p.water = water;
+    if (house === undefined || water === undefined) p.part = 1; // one of them didn't answer: asked again next time
   }
   return p;
 }
@@ -323,14 +331,36 @@ function cmpHomeOf(mgmt, sqft, yearBuilt, place) {
     lot: num(pl.lot) || num(rec.lot) || rsNum(v("lot_sqft")) || num(fd.lot) || 0,
     sub: pl.sub || rec.subdivision || fd.subdivision || "",
     school: pl.school || rec.school || "",
+    water: pl.water,
   };
+  const from09 = cmpFill(auto, pl.house);
   const out = { ...auto };
   Object.keys(own).forEach((k) => {
     if (own[k] !== "" && own[k] != null && own[k] !== 0) out[k] = own[k];
   });
   out.sqft = num(sqft);
   out.year = num(yearBuilt);
-  return { facts: out, auto };
+  if (pl.house) {
+    ["sqft", "year"].forEach((f) => {
+      if (out[f] || !pl.house[f]) return;
+      out[f] = pl.house[f];
+      from09.push(f);
+    });
+  }
+  return { facts: out, auto, from09: from09.filter((k) => !own[k]) };
+}
+// the county's house record fills only what's missing; returns what it filled. A basement or a garage comes whole.
+function cmpFill(f, house) {
+  const got = [];
+  if (!house) return got;
+  [["levels"], ["base", "fin"], ["gar", "garKind"]].forEach((ks) => {
+    if (f[ks[0]] || !house[ks[0]]) return;
+    ks.forEach((k) => {
+      if (house[k]) f[k] = house[k];
+    });
+    got.push(ks[0]);
+  });
+  return got;
 }
 // a comp the daily deal search added keeps the page's own words (raw) for its style, levels, basement and garage
 function cmpComp(c) {
@@ -345,7 +375,13 @@ function cmpComp(c) {
 // a comp's facts, with what the official maps add
 const cmpFactsOf = (c, place) => {
   const pl = place || {};
-  return { ...c, type: c.type || cmpClass(pl.cls), lot: num(c.lot) || num(pl.lot) || 0, sub: pl.sub || c.sub || "", school: pl.school || "" };
+  const out = { ...c, type: c.type || cmpClass(pl.cls), lot: num(c.lot) || num(pl.lot) || 0, sub: pl.sub || c.sub || "", school: pl.school || c.school || "", water: pl.water !== undefined ? pl.water : c.water };
+  cmpFill(out, pl.house);
+  if (pl.house) {
+    out.sqft = num(c.sqft) || pl.house.sqft || 0;
+    out.year = num(c.year) || pl.house.year || 0;
+  }
+  return out;
 };
 
 // ---------- the grade ----------
@@ -387,6 +423,17 @@ function cmpGrade(h, c, x) {
   if (!x.roads || mi == null) add("on", "Stands on a main road", "", "", "na");
   else if (!!x.on === !!x.homeOn) add("on", "Stands on a main road", x.homeOn ? x.homeOn.n || "Yes" : "No", x.on ? x.on.n || "Yes" : "No", "ok");
   else add("on", "Stands on a main road", x.homeOn ? x.homeOn.n || "Yes" : "No", x.on ? x.on.n || "Yes" : "No", "warn", 12, x.on ? "it's on a main road" : "this house is on a main road, it isn't", true);
+  // v135: across the county a lake adds a lot and a pond nothing that shows, so a pond is pointed out and costs no points;
+  // the Water card checks it on the sales around this house
+  const wet = [slOn(h.water), slOn(c.water)];
+  const wetText = (w, o) => (o === "yes" ? `On a ${slWhat(w)}` : "No");
+  if (!wet[0] || !wet[1]) add("water", "On the water", wet[0] && wetText(h.water, wet[0]), wet[1] && wetText(c.water, wet[1]), "na");
+  else if (wet[0] === wet[1]) add("water", "On the water", wetText(h.water, wet[0]), wetText(c.water, wet[1]), "ok");
+  else {
+    const w = wet[1] === "yes" ? c.water : h.water;
+    const big = slWhat(w) === "lake";
+    add("water", "On the water", wetText(h.water, wet[0]), wetText(c.water, wet[1]), "warn", big ? 15 : 0, wet[1] === "yes" ? `on a ${slWhat(w)}` : "not on the water", big);
+  }
   const mo = cmpMonths(c.date);
   if (mo == null) add("date", "Sold", "", "", "na");
   else if (mo > CMP_MAX_MONTHS + 0.1) add("date", "Sold", "Up to a year back", cmpDate(c.date), "bad", 30, `sold ${mo >= 23 ? `${Math.floor(mo / 12)} years` : `${Math.floor(mo)} months`} ago`);
@@ -442,7 +489,7 @@ function cmpGrade(h, c, x) {
   else {
     const d = num(c.sqft) / num(h.sqft) - 1;
     const n = Math.round(Math.abs(d) * 100);
-    add("sqft", "Square feet", ft(h.sqft), ft(c.sqft), n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 6 : n <= 30 ? 12 : 22, n <= 10 ? "" : `${n}% ${d > 0 ? "bigger" : "smaller"}`, n > 25);
+    add("sqft", "Square feet", ft(h.sqft), ft(c.sqft), n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 6 : n <= 30 ? 12 : 22, n <= 10 ? "" : `${n}% ${d > 0 ? "bigger" : "smaller"}, so its price per sq ft runs ${d > 0 ? "low" : "high"}`, n > 25);
   }
   if (!both(num(h.lot), num(c.lot))) add("lot", "Lot", ft(h.lot), ft(c.lot), "na");
   else {
@@ -453,7 +500,11 @@ function cmpGrade(h, c, x) {
   const dom = num(c.dom);
   if (!dom) add("dom", "Days on market", "", "", "na");
   else add("dom", "Days on market", "", dom, dom <= 60 ? "ok" : "warn", dom <= 60 ? 0 : dom <= 120 ? 3 : 6, dom <= 60 ? "" : `${dom} days on market`);
-  if (!c.cond) add("cond", "Condition", "After rehab", "", "na");
+  // without a condition, the house's other recorded sale tells: bought cheap just before, or resold for much more just after
+  const soon = (d) => (/^\d{4}-\d{2}/.test(d) ? `${d.slice(5, 7)}/${d.slice(0, 4)}` : "");
+  if (!c.cond && c.later) add("cond", "Condition", "After rehab", `Resold for ${fmt(num(c.later.price))}`, "warn", 18, `resold ${soon(c.later.date)} for ${fmt(num(c.later.price))}, so this was likely before a rehab`, true);
+  else if (!c.cond && slFlip(c)) add("cond", "Condition", "After rehab", "Likely renovated", "ok");
+  else if (!c.cond) add("cond", "Condition", "After rehab", "", "na");
   else add("cond", "Condition", "After rehab", cmpLabel(CMP_COND, c.cond), c.cond === "reno" ? "ok" : "warn", c.cond === "reno" ? 0 : c.cond === "avg" ? 6 : 18, c.cond === "reno" ? "" : c.cond === "avg" ? "not renovated" : "needs work", c.cond === "poor");
   const score = Math.max(0, 100 - out.reduce((s, i) => s + i.p, 0));
   const na = out.filter((i) => i.s === "na");
