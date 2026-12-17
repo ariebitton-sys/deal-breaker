@@ -62,23 +62,29 @@ def lots(layer,key,pins,sh,fields):
         for f in r.get('features',[]):
             if (f.get('geometry') or {}).get('rings'): o[re.sub(r'\D','',f['attributes'][key])]=(f['attributes'],max(f['geometry']['rings'],key=len))
     return o
+
 def test():
-    random.seed(2)
+    random.seed(3)
     for c,fips in (('29','18057'),('32','18063'),('41','18081')):
-        pins=sorted({x[0] for x in S[(2025,c)] if len(x[0])==18}); w=random.sample(pins,1200); g=nsi(fips)
-        L=lots(PAR,'STPRCLNO_UNFORMATTED',w,lambda z:z,'STPRCLNO_UNFORMATTED,SUBDIVNAME,LOCADDRESS,LOCZIP,LOCCITY,sq_ft_res,year_built,num_floors') if c=='29' else lots(IN,'state_parcel_id',w,dash,'state_parcel_id,prop_add,dlgf_prop_address,prop_city,prop_zip,tax_school')
-        hit={k:within(g,v[1]) for k,v in L.items()}; n=sum(bool(x) for x in hit.values()); p(c,'lots',len(L),'with a house in NSI',n)
-        new=sum(1 for x in S[(2025,c)] if x[0] in L and not hit[x[0]]); 
+        pins=sorted({x[0] for x in S[(2025,c)] if len(x[0])==18}); w=random.sample(pins,900); g=nsi(fips)
         if c=='29':
-            r=[(v[0],hit[k]) for k,v in L.items() if hit[k] and (v[0]['sq_ft_res'] or 0)>300]; a=[abs(math.log(h['sqft']/x['sq_ft_res'])) for x,h in r]; y=[abs(h['med_yr_blt']-x['year_built']) for x,h in r if x['year_built']]
-            p('   NSI against the county: within 2%',round(sum(z<.02 for z in a)/len(a),3),'10%',round(sum(z<.1 for z in a)/len(a),3),'ratio',[round(sorted(h['sqft']/x['sq_ft_res'] for x,h in r)[int(len(r)*z)],2) for z in(.1,.25,.5,.75,.9)],'year within 5',round(sum(z<=5 for z in y)/len(y),3),'10',round(sum(z<=10 for z in y)/len(y),3),'| sub filled',sum(bool((v[0]['SUBDIVNAME'] or '').strip()) for v in L.values()),C((v[0]['SUBDIVNAME'] or '').strip() for v in L.values()).most_common(8))
-            p('   built after 2018, no NSI',sum(1 for k,v in L.items() if not hit[k] and (v[0]['year_built'] or 0)>2018),'of',sum(1 for k in L if not hit[k]))
-        else: p('   address',{f:sum(bool(re.match(r'\d',str(v[0][f]))) for v in L.values()) for f in('prop_add','dlgf_prop_address')},C(v[0]['prop_city'] for v in L.values()).most_common(6),C(v[0]['tax_school'] for v in L.values()).most_common(6))
-def adr():
-    j=json.loads(get(ADR+'?f=json')); p('address points',[f['name'] for f in j['fields']])
-    for c in ('HENDRICKS','JOHNSON','HAMILTON'):
-        for w in (f"upper(county) LIKE '{c}%'",f"upper(geocity)='X'"):
-            k=q(ADR,where=w,returnCountOnly='true'); p('  ',c,w[:20],k if 'error' not in k else str(k)[:120]); break
+            L=lots(PAR,'STPRCLNO_UNFORMATTED',w,lambda z:z,'STPRCLNO_UNFORMATTED,sq_ft_res,year_built,num_floors'); hit={k:within(g,v[1]) for k,v in L.items()}
+            for b in 'BSC':
+                for f in (1,2):
+                    r=[hit[k]['sqft']/v[0]['sq_ft_res'] for k,v in L.items() if hit[k] and (v[0]['sq_ft_res'] or 0)>300 and hit[k]['found_type']==b and hit[k]['num_story']==f]
+                    if len(r)>20: p('   found',b,'levels',f,len(r),'within 2%',round(sum(abs(z-1)<.02 for z in r)/len(r),2),'NSI bigger',round(sum(z>1.02 for z in r)/len(r),2),'ratio quartiles',[round(z,2) for z in st.quantiles(r,n=4)])
+            p('   levels right',round(sum((str(v[0]['num_floors'])[:1]=='1')==(hit[k]['num_story']==1) for k,v in L.items() if hit[k])/max(1,sum(bool(x) for x in hit.values())),3)); continue
+        L={}; dashed=0
+        for sh in (lambda z:z,dash):
+            o=lots(IN,'state_parcel_id',w,sh,'state_parcel_id,prop_add,dlgf_prop_address,prop_city,prop_zip,tax_school'); p(c,'ids','plain' if sh('4')=='4' else 'dashed',len(o)); L.update(o)
+            if sh is not dash and len(o)>800: break
+        hit={k:within(g,v[1]) for k,v in L.items()}; p(c,'lots',len(L),'with a house in NSI',sum(bool(x) for x in hit.values())); p('   address',{f:sum(bool(re.match(r'\d',str(v[0][f]))) for v in L.values()) for f in('prop_add','dlgf_prop_address')},C(v[0]['prop_city'] for v in L.values()).most_common(5),C(v[0]['tax_school'] for v in L.values()).most_common(6))
+        a={}
+        for k in range(0,300,50):
+            r=q(ADR,where='state_parcel_id IN ('+','.join("'"+z+"','"+dash(z)+"'" for z in w[k:k+50])+')',outFields='state_parcel_id,geohousenum,geostreetname,add_number,st_name,geofulladdress,geocity,geozip')
+            for f in r.get('features',[]): a[re.sub(r'\D','',f['attributes']['state_parcel_id'])]=f['attributes']
+            if r.get('error'): p('adr err',r['error']); break
+        p('   address points for 300 lots',len(a),'full',sum(bool(x['geofulladdress']) for x in a.values()),'number+name',sum(bool(x['geohousenum'] and x['geostreetname']) for x in a.values()),'add_number',sum(bool(x['add_number']) for x in a.values()),[re.sub(r'\d','9',str(x['geofulladdress'])) for x in list(a.values())[:3]],C(x['geocity'] for x in a.values()).most_common(4))
 def nhd():
     env={'geometry':'-86.33,39.63,-85.93,39.93','geometryType':'esriGeometryEnvelope','inSR':'4326'}
     def pages(l,**k):
@@ -100,6 +106,13 @@ def nhd():
             for j in range(int(min(ys)/.005),int(max(ys)/.005)+1): gB[i,j].append(r)
     for lo,hi in((.3,1),(1,5),(5,1e9)):
         t=[r for r in A if lo<=area(r)<hi]; f=sum(1 for r in t if any(ins(mid(r),b) for di in(-1,0,1) for dj in(-1,0,1) for b in gB.get((int(mid(r)[0]/.005)+di,int(mid(r)[1]/.005)+dj),()))); p('   county water',lo,hi,'acres:',len(t),'also in NHD',f)
-for f in (sales,test,adr,nhd):
+
+def hp():
+    B='https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer'
+    j=json.loads(get(B+'?f=json')); w=[l for l in j['layers'] if re.search('waterbody',l['name'],re.I)]; p('3DHP',[(l['id'],l['name']) for l in j['layers']][:14])
+    for nm,env in (('Marion','-86.33,39.63,-85.93,39.93'),('Johnson','-86.25,39.34,-85.95,39.64'),('Hendricks','-86.70,39.60,-86.33,39.93'),('Hamilton','-86.24,39.93,-85.86,40.22')):
+        for u in (B+'/'+str(w[0]['id']),NHD+'/12'):
+            r=q(u,where='1=1',geometry=env,geometryType='esriGeometryEnvelope',inSR='4326',returnCountOnly='true'); p('  ',nm,u[-30:],r.get('count'),r.get('error'))
+for f in (sales,test,hp):
     try: f()
     except Exception as e: p('ERROR',f.__name__,str(e)[:300])
