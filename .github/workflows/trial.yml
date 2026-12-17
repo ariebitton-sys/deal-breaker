@@ -8,10 +8,18 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix: { n: [1, 2, 3] }
     steps:
       - uses: actions/checkout@v4
-      - run: curl -sS -m 25 -o /dev/null -I https://www.stats.indiana.edu/ && python3 -u sales/diag.py
+      - run: curl -sS -m 25 -o /dev/null -I https://www.stats.indiana.edu/
+      - uses: actions/cache/restore@v4
+        with: { path: work, key: "lots-${{ github.run_id }}-${{ matrix.n }}", restore-keys: lots- }
+      - run: mkdir -p work && python3 -u sales/update.py out
+        env: { SALES_CACHE: work/lots.json.gz, SALES_KEEP: work }
+      - run: python3 -u sales/houses.py hout && du -sh hout out
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: work, key: "lots-${{ github.run_id }}-${{ matrix.n }}" }

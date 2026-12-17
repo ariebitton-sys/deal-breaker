@@ -224,6 +224,10 @@ def real_sale(r, price, av):
     )
 
 
+def pin_of(a):
+    return re.sub(r"\D", "", a["P2_1_Parcel_Num_Verified"] or "") or re.sub(r"\D", "", a["A1_Parcel_Number"] or "")
+
+
 def read_sales():
     sales, fresh = {}, []
     for y in range(TODAY.year, TODAY.year - 4, -1):
@@ -246,13 +250,16 @@ def read_sales():
             c = r["County_ID"].zfill(2)
             if c not in COUNTIES:
                 continue
+            # some months hold the same lot two or three times in one sale (all of Hendricks until mid 2025, Hamilton in early
+            # 2026): that is one lot, not several
             q = lots.get(r["SDF_ID"], [])
+            pins = {pin_of(a) for a in q} - {""}
             d = day(r["C7_Conveyance_Date"]) or day(r["P2_13_Date_Sale"])
-            if len(q) != 1 or num(r["C9_Num_Parcels"]) > 1 or not d or d > TODAY:
+            if len(pins) != 1 or num(r["C9_Num_Parcels"]) > 1 or not d or d > TODAY:
                 continue
-            a = q[0]
+            a = max(q, key=lambda x: num(x["P2_2_AV_Land"]) + num(x["P2_3_AV_Improvement"]))
             price = round(num(r["E1_Sales_Price"]) / 100)
-            pin = re.sub(r"\D", "", a["P2_1_Parcel_Num_Verified"] or "") or re.sub(r"\D", "", a["A1_Parcel_Number"] or "")
+            pin = pins.pop()
             if len(pin) != 18 or not pin.startswith(c):
                 continue
             n[COUNTIES[c][0]] += 1
@@ -660,13 +667,13 @@ def main():
             continue
         year = [r for r in mine if (TODAY - r["date"]).days <= 365]
         end = max(r["date"] for r in mine)
-        # how full the last year is: against the year before it, leaving out the newest six weeks, which are always partial
+        # how full the last year is: against the fuller of the two years before it, leaving out the newest six weeks, which are always partial
         cut = TODAY - dt.timedelta(days=45)
         a = sum(1 for r in mine if 0 <= (cut - r["date"]).days < 320)
-        b = sum(1 for r in mine if 365 <= (cut - r["date"]).days < 685)
+        b = max(sum(1 for r in mine if k <= (cut - r["date"]).days < k + 320) for k in (365, 730))
         months = collections.Counter(r["date"].strftime("%Y-%m") for r in mine)
         log(name, "| by month", dict(sorted(months.items())))
-        log(name, "| three years", len(mine), "| last 12 months", len(year), "| with house facts", sum(1 for r in year if r["house"]), "| with a subdivision", sum(1 for r in year if r["sub"]), "| school district", sum(1 for r in year if r["school"]), "| bought shortly before", sum(1 for r in year if r["before"]), "| on the water", sum(1 for r in year if r["water"]), "| last year against the one before", round(a / b, 2) if b else None)
+        log(name, "| three years", len(mine), "| last 12 months", len(year), "| with house facts", sum(1 for r in year if r["house"]), "| with a subdivision", sum(1 for r in year if r["sub"]), "| school district", sum(1 for r in year if r["school"]), "| bought shortly before", sum(1 for r in year if r["before"]), "| on the water", sum(1 for r in year if r["water"]), "| last year against the years before", round(a / b, 2) if b else None)
         rules = measure(mine)
         rules["fixed_up"] = fixed_up(mine, rules.get("size") or 0.4)
         log(name, "| rules", json.dumps(rules))
