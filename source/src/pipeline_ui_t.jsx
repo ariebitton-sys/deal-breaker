@@ -1073,7 +1073,8 @@ const PR_URL = {
   indiana: "https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_2025/FeatureServer/0",
 };
 // a query on a county's layer: a plain request first; JSONP when the browser can't read the answer (no CORS)
-async function prQuery(url, params) {
+const prQuery = async (url, params) => (await prFeatures(url, params)).map((f) => f.attributes || {});
+async function prFeatures(url, params) {
   const qs = Object.entries({ outFields: "*", returnGeometry: "false", f: "json", ...params })
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join("&");
@@ -1090,8 +1091,9 @@ async function prQuery(url, params) {
     if (e.http) throw e;
     j = await utilJsonp(full, "callback", 15000);
   }
-  if (!j || j.error) throw new Error((j && j.error && j.error.message) || "no answer");
-  return (j.features || []).map((f) => f.attributes || {});
+  // an answer without a list isn't "nothing there"
+  if (!j || j.error || !Array.isArray(j.features)) throw new Error((j && j.error && j.error.message) || "no answer");
+  return j.features;
 }
 const prUp = (v) => String(v == null ? "" : v).trim().toUpperCase();
 const prCore = (name) => prUp(name).replace(/^(\d+)(ST|ND|RD|TH)$/, "$1");

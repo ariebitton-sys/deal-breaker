@@ -6058,7 +6058,9 @@ function App() {
             mgmt={mgmt}
             upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
             sqft={sqft}
+            yearBuilt={yearBuilt}
             arv={arv}
+            onGo={goProject}
             onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
             openAttachment={openAttachment}
             connected={!!accessToken && !!settings.folderId}

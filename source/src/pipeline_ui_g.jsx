@@ -513,6 +513,8 @@ async function utilGeocode(address, warn) {
       };
       const place = first(/^Incorporated Places/i) || first(/Consolidated Cities/i);
       const county = first(/^Counties/i);
+      // v134: the school district, for matching comps
+      const school = first(/^Unified School Districts/i) || first(/^Secondary School Districts/i);
       return {
         lat: m.coordinates.y,
         lon: m.coordinates.x,
@@ -521,6 +523,7 @@ async function utilGeocode(address, warn) {
         city: titleCase((m.addressComponents && m.addressComponents.city) || ""),
         place: place ? place.NAME || place.BASENAME || "" : "",
         county: county ? county.NAME || county.BASENAME || "" : "",
+        school: school ? school.BASENAME || school.NAME || "" : "",
         // v98: the street in parts (direction, name, zip), for finding the parcel on the county's records
         parts: (() => {
           const c = m.addressComponents || {};

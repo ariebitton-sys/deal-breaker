@@ -1825,6 +1825,7 @@ const CH_SECTIONS = {
 const CH_MGMT = {
   closing: "Closing", listing: "Listing", sale: "Sale", buyer: "Buyer", contract: "Contract", offers: "Offers", prices: "Price changes",
   draws: "Draws", credits: "Credits", lessons: "Lessons learned", analyses: "AI readings", liens: "Lien waivers", tasks: "Tasks", pmPay: "Project manager pay",
+  compHome: "Comps: this house's details", compLook: "Comps: what was seen on the map",
 };
 const chName = (x) => (x && (x.label || x.name || x.company || x.title || x.text || x.kind)) || "an item";
 // one list of records: added, removed, edited — each { k, op, label, desc, text } (k: the record, so the same
