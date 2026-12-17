@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""Recorded house sales in Marion County, Indiana, for the Comps screen and the daily deal search.
+
+Runs weekly on GitHub (.github/workflows/sales.yml) and writes small files by map square into the branch "sales-data".
+Sources, all public and official:
+  - the state's sales disclosure files (STATS Indiana): date, price, how the sale was made, days on market
+  - the county's parcel map: where the lot is, its size and its address
+  - the county's house records of June 2009: year built, living area, levels, basement, garage
+  - the county's lakes and subdivisions, and the Census Bureau's school districts
+No names: the file of buyers and sellers is never opened, and the owner fields of the county's layers are never asked for.
+"""
+import bisect, collections, concurrent.futures as cf, csv, datetime as dt, gzip, io, json, math, os, re, statistics, sys, time
+import urllib.error, urllib.parse, urllib.request, zipfile
+
+csv.field_size_limit(10**9)
+OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
+COUNTY = "49"
+MONTHS = 36          # how far back the sales go: a year for comps, more for checking what the water is worth
+TILE = (0.02, 0.025) # a map square: degrees of latitude and longitude
+CACHE_V = 1          # raise it when what is kept about each lot changes
+SDF = "https://www.stats.indiana.edu/sdfdata/SDF_%d.zip"
+GIS = "https://gis.indy.gov/server/rest/services/"
+PARCELS = GIS + "MapIndy/MapIndyProperty/MapServer/10"
+SUBS = GIS + "MapIndy/MapIndyProperty/MapServer/19"
+HOUSES = GIS + "MapIndy/IndyBrownfields/MapServer/31"
+LAKES = GIS + "OpenData/OpenData_Hydro/MapServer/1"
+SCHOOLS = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/School/MapServer/0"
+UA = {"User-Agent": "Mozilla/5.0 (weekly sales data for ariebitton-sys/deal-breaker)"}
+TODAY = dt.date.today()
+LOG = []
+T0 = time.time()
+
+
+def log(*a):
+    s = " ".join(str(x) for x in a)
+    print(f"[{time.time() - T0:5.0f}s]", s, flush=True)
+    LOG.append(s)
+
+
+# ---------- asking ----------
+def fetch(url, data=None, timeout=90, tries=5):
+    for k in range(tries):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, data=data, headers=UA), timeout=timeout).read()
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                raise
+            err = e
+        except Exception as e:
+            err = e
+        time.sleep(4 * 2**k)
+    raise RuntimeError(f"{url[:90]}: {str(err)[:160]}")
+
+
+def query(layer, **q):
+    q = {"f": "json", "outSR": "4326", "returnGeometry": "false", **q}
+    for k in range(4):
+        j = json.loads(fetch(layer + "/query", urllib.parse.urlencode(q).encode()))
+        if "features" in j:
+            return j
+        time.sleep(3 * (k + 1))
+    raise RuntimeError(f"{layer[-40:]}: {str(j)[:200]}")
+
+
+def pages(layer, size=500, **q):
+    out, off = [], 0
+    while True:
+        j = query(layer, resultOffset=off, resultRecordCount=size, **q)
+        out += j["features"]
+        if len(j["features"]) < size and not j.get("exceededTransferLimit"):
+            return out
+        off += len(j["features"])
+        if not j["features"]:
+            return out
+
+
+def many(keys, size, job, workers=4):
+    """job(list of keys) -> dict, over all the keys; a batch that fails is tried key by key half at a time"""
+    out, lost = {}, 0
+
+    def one(ks):
+        try:
+            return job(ks), 0
+        except Exception as e:
+            if len(ks) == 1:
+                return {}, 1
+            m = len(ks) // 2
+            a, b = one(ks[:m]), one(ks[m:])
+            return {**a[0], **b[0]}, a[1] + b[1]
+
+    with cf.ThreadPoolExecutor(workers) as ex:
+        for d, n in ex.map(one, [keys[i : i + size] for i in range(0, len(keys), size)]):
+            out.update(d)
+            lost += n
+    return out, lost
+
+
+# ---------- shapes: meters on a flat map ----------
+LAT0, LON0 = 39.78, -86.14
+KX, KY = 111320 * math.cos(math.radians(LAT0)), 110574
+
+
+def flat(ring):
+    return [((x - LON0) * KX, (y - LAT0) * KY) for x, y in ring]
+
+
+def back(x, y):
+    return round(LAT0 + y / KY, 5), round(LON0 + x / KX, 5)
+
+
+def area_mid(r):
+    a = cx = cy = 0
+    for (x1, y1), (x2, y2) in zip(r, r[1:]):
+        c = x1 * y2 - x2 * y1
+        a += c
+        cx += (x1 + x2) * c
+        cy += (y1 + y2) * c
+    if abs(a) < 1:
+        return 0, r[0]
+    return abs(a / 2), (cx / (3 * a), cy / (3 * a))
+
+
+def inside(p, rings):
+    x, y = p
+    hit = False
+    for r in rings:
+        for (x1, y1), (x2, y2) in zip(r, r[1:]):
+            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                hit = not hit
+    return hit
+
+
+def to_seg(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    l = dx * dx + dy * dy
+    t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) if l else 0
+    return math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1])
+
+
+def gap(r1, r2):
+    """meters between two outlines, 0 when they touch or overlap"""
+    if inside(r1[0], [r2]) or inside(r2[0], [r1]):
+        return 0.0
+    d = 1e9
+    for a, b in ((r1, r2), (r2, r1)):
+        for p in a:
+            for s, t in zip(b, b[1:]):
+                d = min(d, to_seg(p, s, t))
+    return d
+
+
+def box(r):
+    xs, ys = [p[0] for p in r], [p[1] for p in r]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+class Grid:
+    """shapes by map square, so each lot is compared only with what is near it"""
+
+    def __init__(self, step=400):
+        self.s, self.c = step, collections.defaultdict(list)
+
+    def add(self, b, v, pad=0):
+        for i in range(int((b[0] - pad) // self.s), int((b[2] + pad) // self.s) + 1):
+            for j in range(int((b[1] - pad) // self.s), int((b[3] + pad) // self.s) + 1):
+                self.c[i, j].append(v)
+
+    def near(self, b):
+        seen, out = set(), []
+        for i in range(int(b[0] // self.s), int(b[2] // self.s) + 1):
+            for j in range(int(b[1] // self.s), int(b[3] // self.s) + 1):
+                for v in self.c.get((i, j), ()):
+                    if id(v) not in seen:
+                        seen.add(id(v))
+                        out.append(v)
+        return out
+
+
+# ---------- the state's sales ----------
+def rows(z, name):
+    n = next(i for i in z.namelist() if i.upper().endswith(name + ".TXT"))
+    h = z.open(n).read(4)
+    enc = "utf-16" if h[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    return csv.DictReader(io.TextIOWrapper(z.open(n), encoding=enc, errors="replace", newline=""), delimiter="\t")
+
+
+def num(v):
+    try:
+        return float(v or 0)
+    except ValueError:
+        return 0.0
+
+
+def day(v):
+    m = re.match(r"(\d{4})-(\d\d)-(\d\d)", v or "")
+    try:
+        return dt.date(int(m[1]), int(m[2]), int(m[3])) if m else None
+    except ValueError:
+        return None
+
+
+def real_sale(r, price):
+    """a sale between strangers at a real price: what can serve as a comp"""
+    yes = lambda k: (r.get(k) or "").strip().upper() == "Y"
+    return (
+        price >= 15000
+        and yes("P2_16_Valid_Trending")
+        and (r.get("B1_Valuable_Consider") or "Y").strip().upper() != "N"
+        and not any(yes(k) for k in ("B4_Trade", "B6_Partial_Interest", "B8_Court_Order", "B10_Charity", "C1_Sheriff_Sale", "C2_Short_Sale", "C3_Quitclaim", "C4_Auction", "G11_Special_Relationship"))
+    )
+
+
+def read_sales():
+    sales, fresh = {}, []
+    for y in range(TODAY.year, TODAY.year - 4, -1):
+        try:
+            b = fetch(SDF % y, timeout=900)
+        except urllib.error.HTTPError as e:
+            # a new year's file can be missing for its first weeks; the year before must be there
+            if y == TODAY.year and TODAY.month <= 2 or y < TODAY.year - 1:
+                log("sales file", y, "not there:", e.code)
+                continue
+            raise
+        z = zipfile.ZipFile(io.BytesIO(b))
+        fresh.append(max(i.date_time[:3] for i in z.infolist()))
+        pre = "C" + COUNTY + "-"
+        lots = collections.defaultdict(list)
+        for r in rows(z, "SALEPARCEL"):
+            if r["SDF_ID"].startswith(pre):
+                lots[r["SDF_ID"]].append((r["A1_Parcel_Number"], r["P2_1_Parcel_Num_Verified"], r["A5_Street1"], r["A5_ZipCode"], r["P2_6_Prop_Class_Code"]))
+        n = 0
+        for r in rows(z, "SALEDISC"):
+            if r["County_ID"].zfill(2) != COUNTY:
+                continue
+            q = lots.get(r["SDF_ID"], [])
+            d = day(r["C7_Conveyance_Date"]) or day(r["P2_13_Date_Sale"])
+            if len(q) != 1 or num(r["C9_Num_Parcels"]) > 1 or not d or d > TODAY:
+                continue
+            price = round(num(r["E1_Sales_Price"]) / 100)
+            pin = re.sub(r"\D", "", q[0][1] or "") or re.sub(r"\D", "", q[0][0] or "")
+            if len(pin) != 18 or not pin.startswith(COUNTY):
+                continue
+            n += 1
+            dom = int(num(r["C8_Market_Days"]))
+            sales[pin, d] = max(sales.get((pin, d), (0,)), (price, real_sale(r, price), dom if 0 < dom < 1500 else 0, q[0][4].strip(), q[0][2].strip(), q[0][3].strip()[:5]))
+        log("sales file", y, "written", "-".join(f"{x:02d}" for x in fresh[-1]), "| one-lot transfers", n)
+    by = collections.defaultdict(list)
+    for (pin, d), v in sales.items():
+        by[pin].append((d,) + v)
+    for v in by.values():
+        v.sort()
+    return by, max(fresh)
+
+
+# ---------- the county's maps ----------
+def title(s):
+    s = re.sub(r"\s+", " ", (s or "").strip())
+    return re.sub(r"\b(\d+)(St|Nd|Rd|Th)\b", lambda m: m[1] + m[2].lower(), s.title()) if s else ""
+
+
+def pin_dash(p):
+    return f"{p[0:2]}-{p[2:4]}-{p[4:6]}-{p[6:9]}-{p[9:12]}.{p[12:15]}-{p[15:18]}"
+
+
+def ask_lots(pins):
+    j = query(PARCELS, where="STATEPARCELNUMBER IN (" + ",".join(f"'{pin_dash(p)}'" for p in pins) + ")", returnGeometry="true", geometryPrecision="6",
+              outFields="STATEPARCELNUMBER,PARCEL_C,STNUMBER,FULL_STNAME,ZIPCODE,ESTSQFT,PROPERTY_SUB_CLASS")
+    if j.get("exceededTransferLimit"):
+        raise RuntimeError("too many")
+    out = {}
+    for f in j["features"]:
+        a = f["attributes"]
+        rings = sorted((flat(r) for r in (f.get("geometry") or {}).get("rings", [])), key=lambda r: -area_mid(r)[0])
+        if rings:
+            out[re.sub(r"\D", "", a["STATEPARCELNUMBER"])] = (a, rings[0])
+    return out
+
+
+HOUSE_F = "PARCEL_NUM,PARCCARD,YEARBUILT,LIVINGAR,LEV1AREA,LEV2AREA,LEV3AREA,HFSTRYFIN,ATICFINA,BSMTAREA,BSMTFINA,RECRMA,GAR1,GAR1A,INTGRLGAR,INTGRLGARA"
+
+
+def ask_houses(nums):
+    j = query(HOUSES, where="PUSECODE LIKE '51%' AND PARCEL_NUM IN (" + ",".join(f"'{n}'" for n in nums) + ")", outFields=HOUSE_F)
+    if j.get("exceededTransferLimit"):
+        raise RuntimeError("too many")
+    out = {}
+    for f in sorted(j["features"], key=lambda f: str(f["attributes"].get("PARCCARD") or "9"), reverse=True):
+        a = f["attributes"]
+        n = lambda k: int(a.get(k) or 0)
+        g, ga = (a.get("GAR1") or "").lower(), n("GAR1A")
+        if not ga and n("INTGRLGARA"):
+            g, ga = "attached", n("INTGRLGARA")
+        kind = "d" if "detached" in g else "a" if "attached" in g or "basement" in g or "integral" in g else ""
+        yr = int(re.sub(r"\D", "", a.get("YEARBUILT") or "") or 0)
+        if n("LIVINGAR") >= 300:
+            out[a["PARCEL_NUM"]] = [yr if 1800 <= yr <= 2010 else 0, n("LIVINGAR"), n("LEV1AREA"), n("LEV2AREA") + n("LEV3AREA"), n("HFSTRYFIN") + n("ATICFINA"), n("BSMTAREA"), n("BSMTFINA") + n("RECRMA"), kind, ga]
+    return out
+
+
+def read_cache():
+    p = os.environ.get("SALES_CACHE", "")
+    try:
+        j = json.loads(gzip.open(p, "rt").read())
+        if j.get("v") == CACHE_V:
+            return j["lots"]
+    except Exception:
+        pass
+    return {}
+
+
+def write_cache(path, lots):
+    with gzip.open(path, "wt") as f:
+        json.dump({"v": CACHE_V, "lots": lots}, f, separators=(",", ":"))
+
+
+def place_lots(pins):
+    """what is known about each lot: [lat, lon, lot sq ft, address, zip, class, subdivision, school, feet to water, acres of the water, house]"""
+    lots = {k: v for k, v in read_cache().items() if k in pins}
+    new = sorted(p for p in pins if p not in lots)
+    log("lots", len(pins), "| known from last time", len(lots), "| new", len(new))
+    if not new:
+        return lots, 0
+    water = Grid()
+    n = 0
+    for f in pages(LAKES, where="1=1", outFields="OBJECTID", returnGeometry="true", geometryPrecision="6"):
+        rs = [flat(r) for r in (f.get("geometry") or {}).get("rings", [])]
+        for r in rs[:1]:
+            a = area_mid(r)[0]
+            if a > 400:  # a tenth of an acre: smaller is a pool or a garden pond
+                n += 1
+                water.add(box(r), (r, a / 4046.86, box(r)), 70)
+    log("ponds and lakes", n)
+    subs = Grid()
+    n = 0
+    for f in pages(SUBS, where="1=1", outFields="DEVELOPMENT_NAME,RECORDED_NAME", returnGeometry="true", geometryPrecision="6", maxAllowableOffset="0.00001"):
+        a = f["attributes"]
+        name = (a.get("DEVELOPMENT_NAME") or a.get("RECORDED_NAME") or "").strip()
+        rs = [flat(r) for r in (f.get("geometry") or {}).get("rings", [])]
+        if name and rs:
+            n += 1
+            bs = [box(r) for r in rs]
+            subs.add((min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)), (rs, name))
+    log("subdivisions", n)
+    schools = []
+    for f in query(SCHOOLS, where="STATE='18'", geometry="-86.33,39.63,-85.93,39.93", geometryType="esriGeometryEnvelope", inSR="4326", outFields="BASENAME,NAME", returnGeometry="true", geometryPrecision="6", maxAllowableOffset="0.00002")["features"]:
+        schools.append(([flat(r) for r in f["geometry"]["rings"]], f["attributes"]["BASENAME"] or f["attributes"]["NAME"]))
+    log("school districts", len(schools))
+    lost = found = with_house = 0
+    for at in range(0, len(new), 4000):
+        part = new[at : at + 4000]
+        got, n1 = many(part, 60, ask_lots)
+        houses, n2 = many(sorted({a["PARCEL_C"].strip() for a, r in got.values() if (a.get("PARCEL_C") or "").strip()}), 150, ask_houses)
+        lost += n1 + n2
+        if n1 + n2 > max(50, len(part) * 0.1):
+            raise RuntimeError("the county's maps didn't answer for too many lots")
+        for pin, (a, ring) in got.items():
+            size, mid = area_mid(ring)
+            b = box(ring)
+            wet = [(gap(ring, w[0]), w[1]) for w in water.near(b) if w[2][0] - 60 < b[2] and w[2][2] + 60 > b[0] and w[2][1] - 60 < b[3] and w[2][3] + 60 > b[1]]
+            wet = min([w for w in wet if w[0] <= 60], default=None)
+            sub = next((v[1] for v in subs.near((mid[0], mid[1], mid[0], mid[1])) if inside(mid, v[0])), "")
+            sch = next((s[1] for s in schools if inside(mid, s[0])), "")
+            lat, lon = back(*mid)
+            lots[pin] = [lat, lon, int(a.get("ESTSQFT") or 0) or round(size * 10.7639), title(f"{a.get('STNUMBER') or ''} {a.get('FULL_STNAME') or ''}"), str(a.get("ZIPCODE") or "").strip()[:5], int(a.get("PROPERTY_SUB_CLASS") or 0),
+                         title(sub), sch, round(wet[0] * 3.28084) if wet else -1, round(wet[1], 1) if wet else 0, houses.get((a.get("PARCEL_C") or "").strip())]
+        found += len(got)
+        with_house += len(houses)
+        if os.environ.get("SALES_KEEP"):
+            write_cache(os.path.join(os.environ["SALES_KEEP"], "lots.json.gz"), lots)
+        log("lots looked up", at + len(part), "| on the county's map", found, "| with a house record", with_house, "| didn't answer", lost)
+    return lots, lost
+
+
+# ---------- Arie's two rules, measured on the sales ----------
+def solve(xs, y):
+    """least squares, no constant (the data comes with each subdivision's mean taken off)"""
+    k = len(xs[0])
+    A = [[sum(r[i] * r[j] for r in xs) for j in range(k)] + [sum(r[i] * v for r, v in zip(xs, y))] for i in range(k)]
+    for i in range(k):
+        p = max(range(i, k), key=lambda q: abs(A[q][i]))
+        A[i], A[p] = A[p], A[i]
+        for q in range(k):
+            if q != i and abs(A[i][i]) > 1e-9:
+                f = A[q][i] / A[i][i]
+                A[q] = [u - f * v for u, v in zip(A[q], A[i])]
+    return [A[i][k] / A[i][i] if abs(A[i][i]) > 1e-9 else 0.0 for i in range(k)]
+
+
+ACRES = ((0, 1), (1, 5), (5, 1e9))
+
+
+def measure(recs):
+    use = [r for r in recs if r["sub"] and r["house"] and r["house"][1] >= 600 and r["price"] >= 60000 and 30 < r["price"] / r["house"][1] < 400 and not r["later"]]
+    by = collections.defaultdict(list)
+    for r in use:
+        by[r["sub"]].append(r)
+    small = pairs = 0
+    bands = collections.defaultdict(lambda: [0, 0])
+    X, Y, X2, Y2 = [], [], [], []
+    slopes = []
+    near = 0
+    for s, v in by.items():
+        few = v[:: max(1, len(v) // 200)]
+        for i, a in enumerate(few):
+            for b in few[i + 1 :]:
+                if abs((a["date"] - b["date"]).days) > 365 or a["water"] != b["water"]:
+                    continue
+                lo, hi = sorted((a, b), key=lambda r: r["house"][1])
+                d = hi["house"][1] / lo["house"][1] - 1
+                if d < 0.1:
+                    continue
+                ok = lo["price"] / lo["house"][1] > hi["price"] / hi["house"][1]
+                k = "10-25%" if d < 0.25 else "25-50%" if d < 0.5 else "over 50%"
+                if d >= 0.25:
+                    slopes.append(math.log(hi["price"] / lo["price"]) / math.log(1 + d))
+                bands[k][0] += ok
+                bands[k][1] += 1
+                pairs += 1
+                small += ok
+        if len(v) >= 4:
+            f = [(math.log(r["house"][1]), (r["date"] - TODAY).days / 365, (r["house"][0] or 1980) / 10, 1.0 if r["water"] else 0.0) for r in v]
+            t = [math.log(r["price"]) for r in v]
+            m = [statistics.fmean(c) for c in zip(*f)]
+            mt = statistics.fmean(t)
+            X += [[a - b for a, b in zip(q, m)] for q in f]
+            Y += [a - mt for a in t]
+            if 0 < m[3] < 1:
+                # by the size of the water: up to an acre, up to five, bigger
+                near += sum(1 for r in v if r["water"])
+                g = [q[:3] + tuple(1.0 if r["water"] and lo <= r["wac"] < hi else 0.0 for lo, hi in ACRES) for q, r in zip(f, v)]
+                m = [statistics.fmean(c) for c in zip(*g)]
+                X2 += [[a - b for a, b in zip(q, m)] for q in g]
+                Y2 += [a - mt for a in t]
+    out = {"pairs": pairs, "smaller_higher": round(small / pairs, 3) if pairs else None, "bands": {k: [round(a / b, 3), b] for k, (a, b) in sorted(bands.items())}}
+    if len(X) > 100:
+        c = solve(X, Y)
+        out["size"] = round(c[0], 3)  # a house 10% bigger sells for this times 10% more
+        out["size_mid"] = round(statistics.median(slopes), 3)  # the same, as the middle of all pairs at least 25% apart
+        out["year"] = round(math.exp(c[1]) - 1, 3)
+        out["n"] = len(X)
+    if len(X2) > 100:
+        c = solve(X2, Y2)
+        sd = math.sqrt(sum((y - sum(a * b for a, b in zip(x, c))) ** 2 for x, y in zip(X2, Y2)) / len(X2))
+        out["water"] = {"all": round(math.exp(solve(X, Y)[3]) - 1, 3), "n": near, "of": len(X2)}
+        for i, k in enumerate(("under_1_acre", "1_to_5_acres", "over_5_acres")):
+            v = sum(x[3 + i] ** 2 for x in X2)
+            if v > 20:
+                out["water"][k] = [round(math.exp(c[3 + i]) - 1, 3), round(1.96 * sd / math.sqrt(v), 3), sum(1 for r in use if r["water"] and ACRES[i][0] <= r["wac"] < ACRES[i][1])]
+    return out
+
+
+# ---------- all together ----------
+FIELDS = ["address", "zip", "lat", "lon", "price", "date", "dom", "lot", "sub", "school", "water_ft", "water_acres", "year", "sqft", "lev1", "lev2", "half", "base", "base_fin", "gar_kind", "gar_sqft", "before_price", "before_date", "resold_price", "resold_date"]
+
+
+def main():
+    by, fresh = read_sales()
+    since = TODAY - dt.timedelta(days=round(MONTHS * 30.44))
+    house = lambda c: c.isdigit() and 510 <= int(c) < 520
+    pins = {p for p, v in by.items() if any(s[0] >= since and s[2] and house(s[4]) for s in v)}
+    lots, lost = place_lots(pins)
+    recs, skip = [], collections.Counter()
+    for pin in pins:
+        l = lots.get(pin)
+        if not l:
+            skip["not on the county's map"] += 1
+            continue
+        v = by[pin]
+        for i, s in enumerate(v):
+            if s[0] < since or not s[2] or not house(s[4]):
+                continue
+            addr = l[3] if re.match(r"\d", l[3]) else title(s[5])
+            if not re.match(r"\d", addr):
+                skip["no house number"] += 1
+                continue
+            prev = next(((x[1], x[0]) for x in reversed(v[:i]) if x[1] >= 10000 and 20 < (s[0] - x[0]).days <= 900), None)
+            nxt = next(((x[1], x[0]) for x in v[i + 1 :] if x[2] and x[1] >= s[1] * 1.25 and 20 < (x[0] - s[0]).days <= 730), None)
+            recs.append({"pin": pin, "addr": addr, "zip": l[4] or s[6], "at": (l[0], l[1]), "price": s[1], "date": s[0], "dom": s[3], "lot": l[2], "sub": l[6], "school": l[7], "wft": l[8], "wac": l[9], "water": 0 <= l[8] <= 50, "house": l[10], "before": prev, "later": nxt})
+    log("sales kept", len(recs), "| left out", dict(skip))
+    last = [r for r in recs if (TODAY - r["date"]).days <= 365]
+    months = collections.Counter(r["date"].strftime("%Y-%m") for r in recs)
+    log("by month", dict(sorted(months.items())))
+    log("last 12 months", len(last), "| with house facts", sum(1 for r in last if r["house"]), "| with a subdivision", sum(1 for r in last if r["sub"]), "| with a school district", sum(1 for r in last if r["school"]), "| days on market", sum(1 for r in last if r["dom"]), "| bought shortly before", sum(1 for r in last if r["before"]), "| resold for more", sum(1 for r in last if r["later"]))
+    log("feet to water", dict(collections.Counter((r["wft"] // 10 * 10) for r in recs if r["wft"] >= 0)))
+    stats = measure(recs)
+    log("rules", json.dumps(stats))
+    if len(last) < 4000 or (TODAY - max(r["date"] for r in recs)).days > 75:
+        raise RuntimeError("the sales look incomplete: last week's files stay")
+    names = {"sub": sorted({r["sub"] for r in recs}), "school": sorted({r["school"] for r in recs})}
+    at = {k: {n: i for i, n in enumerate(v)} for k, v in names.items()}
+    tiles = collections.defaultdict(list)
+    iso = lambda d: d.strftime("%Y-%m-%d")
+    for r in sorted(recs, key=lambda r: (r["date"], r["addr"]), reverse=True):
+        h = r["house"] or [0] * 7 + ["", 0]
+        tiles[math.floor(r["at"][0] / TILE[0]), math.floor(r["at"][1] / TILE[1])].append(
+            [r["addr"], r["zip"], *r["at"], r["price"], iso(r["date"]), r["dom"], r["lot"], r["sub"], at["school"][r["school"]], r["wft"], r["wac"], h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], *((r["before"][0], iso(r["before"][1])) if r["before"] else (0, "")), *((r["later"][0], iso(r["later"][1])) if r["later"] else (0, ""))])
+    os.makedirs(OUT + "/t", exist_ok=True)
+    dump = lambda p, j: open(os.path.join(OUT, p), "w").write(json.dumps(j, separators=(",", ":"), ensure_ascii=False))
+    for (a, b), v in tiles.items():
+        dump(f"t/{a}_{b}.json", v)
+    dump("index.json", {"v": 1, "made": iso(TODAY), "file": "%d-%02d-%02d" % fresh, "last": iso(max(r["date"] for r in recs)), "from": iso(since), "county": "Marion", "state": "IN", "tile": TILE, "fields": FIELDS, "schools": names["school"], "tiles": sorted(f"{a}_{b}" for a, b in tiles), "sales": len(recs), "year": len(last), "rules": stats})
+    write_cache(os.path.join(OUT, "lots.json.gz"), lots)
+    open(os.path.join(OUT, "README.md"), "w").write("# Recorded house sales, Marion County, Indiana\n\nWritten weekly by `sales/update.py` on the main branch. Don't edit by hand: every run replaces everything here.\nNo names of buyers, sellers or owners are read or kept.\n\n```\n" + "\n".join(LOG) + "\n```\n")
+    log("squares", len(tiles), "| biggest", max(len(v) for v in tiles.values()))
+
+
+if __name__ == "__main__":
+    main()
