@@ -14,11 +14,6 @@ C=collections.Counter
 IN='https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_Current/FeatureServer/0'
 HAM='https://gis1.hamiltoncounty.in.gov/arcgis/rest/services/HamCoParcelLabels/MapServer/0'
 NHD='https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer'
-def cors():
-    for u in ('https://nsi.sec.usace.army.mil/nsiapi/structures?bbox=-86.2,39.60,-86.2,39.602,-86.198,39.602,-86.198,39.60,-86.2,39.60',HAM+'?f=json',IN+'?f=json',NHD+'?f=json','https://gis1.hamiltoncounty.in.gov/arcgis/rest/services/HamCoHydro/FeatureServer/17?f=json'):
-        try:
-            r=urllib.request.urlopen(urllib.request.Request(u,headers={**UA,'Origin':'https://ariebitton-sys.github.io'}),timeout=60); b=r.read(); p('cors',u[:75],r.status,r.headers.get('Access-Control-Allow-Origin'),len(b),b[:60])
-        except Exception as e: p('cors',u[:75],'ERR',str(e)[:100])
 S={}
 def sales():
     for y in (2026,2025):
@@ -38,35 +33,73 @@ def sales():
         for f in 'YN':
             w=[x for x in v if x[3]==f]; ok=[x for x in w if not x[4]]; t=sorted(x[1]/x[2] for x in ok if x[2]>20000)
             p(k,'valid',f,len(w),'| otherwise fine',len(ok),'| price to assessed value',[round(t[int(len(t)*z)],2) for z in(.05,.25,.5,.75,.95)] if len(t)>9 else t,'| changed since',C(x[8] for x in ok).most_common(3))
-def legal():
-    v=S[(2025,'41')]; p('johnson legal filled',sum(bool(x[6]) for x in v),len(v))
-    shape=C(re.sub(r'[A-Za-z]+','a',re.sub(r'\d+','9',x[6]))[:40] for x in v); p('shapes',shape.most_common(14))
-    n=C(); 
-    for x in v:
-        t=x[6].upper(); t=re.sub(r'\b(LOTS?|L|NUMBER|NO|#|UNIT|BLOCK|BLK|PT|PART|OF|IN)\b|[#.,()]',' ',t); t=re.sub(r'\b(SEC(TION)?|PH(ASE)?|S|SUB(DIVISION)?|ADD(ITION)?|REPLAT|AMENDED|PLAT)\b.*$','',t); t=re.sub(r'\b\w*\d\w*\b',' ',t); t=re.sub(r'\s+',' ',t).strip(); n[t]+=1
-    p('names',len(n),n.most_common(40)); p('hendricks sub',C(x[5].upper() for x in S[(2025,'32')]).most_common(12))
 def dash(x): return f'{x[0:2]}-{x[2:4]}-{x[4:6]}-{x[6:9]}-{x[9:12]}.{x[12:15]}-{x[15:18]}'
-def place():
-    import random; random.seed(1)
-    for c in('29','32','41'):
-        s=q(IN,where=f"county_id='{int(c):02d}' AND dlgf_prop_class_code='510'",outFields='state_parcel_id,prop_add,dlgf_prop_address,prop_city,prop_zip,tax_school,latitude',resultRecordCount='300'); a=[f['attributes'] for f in s.get('features',[])]
-        p(c,'statewide',len(a),s.get('error'),'| id shapes',C(re.sub(r'\d','9',str(x['state_parcel_id'])) for x in a).most_common(2),'| address shapes',C(bool(re.match(r'\d',str(x['prop_add']))) for x in a),C(bool(re.match(r'\d',str(x['dlgf_prop_address']))) for x in a),'| school',C(x['tax_school'] for x in a).most_common(3),'| city',C(x['prop_city'] for x in a).most_common(3),'| lat',sum(bool(x['latitude']) for x in a))
-        pins=sorted({x[0] for x in S[(2025,c)]+S[(2026,c)] if len(x[0])==18 and not x[4]}); w=random.sample(pins,min(300,len(pins))); got=set(); adr=0
-        for i in range(0,len(w),60):
-            for sh in (dash,lambda z:z):
-                j=q(IN,where='state_parcel_id IN ('+','.join("'"+sh(z)+"'" for z in w[i:i+60])+')',outFields='state_parcel_id,prop_add',resultRecordCount='2000')
-                for f in j.get('features',[]):
-                    got.add(re.sub(r'\D','',f['attributes']['state_parcel_id'])); adr+=bool(re.match(r'\d',str(f['attributes']['prop_add'])))
-        p('   sold lots found on the statewide map',len(got&set(w)),'of',len(w),'with address',adr)
+
+PAR='https://gis1.hamiltoncounty.in.gov/arcgis/rest/services/HamCoParcelsPublic/MapServer/0'
+ADR='https://gisdata.in.gov/server/rest/services/Hosted/Address_Points_of_Indiana_Current/FeatureServer/0'
+KX,KY=111320*math.cos(math.radians(39.8)),110574
+def ins(p0,r):
+    x,y=p0; h=False
+    for (x1,y1),(x2,y2) in zip(r,r[1:]):
+        if (y1>y)!=(y2>y) and x<(x2-x1)*(y-y1)/(y2-y1)+x1: h=not h
+    return h
+def nsi(f):
+    g=collections.defaultdict(list)
+    for x in json.loads(get('https://nsi.sec.usace.army.mil/nsiapi/structures?fips='+f,900))['features']:
+        a=x['properties']
+        if str(a.get('occtype','')).startswith('RES1'): g[int(a['x']/.002),int(a['y']/.002)].append(a)
+    return g
+def within(g,r):
+    xs=[a for a,b in r]; ys=[b for a,b in r]; o=[]
+    for i in range(int(min(xs)/.002)-1,int(max(xs)/.002)+2):
+        for j in range(int(min(ys)/.002)-1,int(max(ys)/.002)+2): o+=[a for a in g.get((i,j),()) if ins((a['x'],a['y']),r)]
+    return max(o,key=lambda a:a['sqft']) if o else None
+import random
+def lots(layer,key,pins,sh,fields):
+    o={}
+    for i in range(0,len(pins),60):
+        r=q(layer,where=key+' IN ('+','.join("'"+sh(z)+"'" for z in pins[i:i+60])+')',outFields=fields,returnGeometry='true',geometryPrecision='6')
+        for f in r.get('features',[]):
+            if (f.get('geometry') or {}).get('rings'): o[re.sub(r'\D','',f['attributes'][key])]=(f['attributes'],max(f['geometry']['rings'],key=len))
+    return o
+def test():
+    random.seed(2)
+    for c,fips in (('29','18057'),('32','18063'),('41','18081')):
+        pins=sorted({x[0] for x in S[(2025,c)] if len(x[0])==18}); w=random.sample(pins,1200); g=nsi(fips)
+        L=lots(PAR,'STPRCLNO_UNFORMATTED',w,lambda z:z,'STPRCLNO_UNFORMATTED,SUBDIVNAME,LOCADDRESS,LOCZIP,LOCCITY,sq_ft_res,year_built,num_floors') if c=='29' else lots(IN,'state_parcel_id',w,dash,'state_parcel_id,prop_add,dlgf_prop_address,prop_city,prop_zip,tax_school')
+        hit={k:within(g,v[1]) for k,v in L.items()}; n=sum(bool(x) for x in hit.values()); p(c,'lots',len(L),'with a house in NSI',n)
+        new=sum(1 for x in S[(2025,c)] if x[0] in L and not hit[x[0]]); 
         if c=='29':
-            f2={}
-            for i in range(0,len(w),60):
-                j=q(HAM,where='STPRCLNO_UNFORMATTED IN ('+','.join("'"+z+"'" for z in w[i:i+60])+')',outFields='STPRCLNO_UNFORMATTED,LOCADDRESS,LOCZIP,sq_ft_res,year_built,num_floors')
-                for f in j.get('features',[]): f2[f['attributes']['STPRCLNO_UNFORMATTED']]=f['attributes']
-                if j.get('error'): p('ham err',j['error'])
-            p('   hamilton layer',len(f2),'of',len(w),'size',sum((x['sq_ft_res'] or 0)>300 for x in f2.values()),'year',sum((x['year_built'] or 0)>1800 for x in f2.values()),'floors',C(x['num_floors'] for x in f2.values()).most_common(8),'addr',[re.sub(r'\d','9',str(x['LOCADDRESS'])) for x in list(f2.values())[:4]])
-def water():
-    j=json.loads(get(NHD+'?f=json')); p('nhd layers',[(l['id'],l['name']) for l in j['layers'] if re.search('water ?bod|area',l['name'],re.I)])
-for f in (cors,sales,legal,place,water):
+            r=[(v[0],hit[k]) for k,v in L.items() if hit[k] and (v[0]['sq_ft_res'] or 0)>300]; a=[abs(math.log(h['sqft']/x['sq_ft_res'])) for x,h in r]; y=[abs(h['med_yr_blt']-x['year_built']) for x,h in r if x['year_built']]
+            p('   NSI against the county: within 2%',round(sum(z<.02 for z in a)/len(a),3),'10%',round(sum(z<.1 for z in a)/len(a),3),'ratio',[round(sorted(h['sqft']/x['sq_ft_res'] for x,h in r)[int(len(r)*z)],2) for z in(.1,.25,.5,.75,.9)],'year within 5',round(sum(z<=5 for z in y)/len(y),3),'10',round(sum(z<=10 for z in y)/len(y),3),'| sub filled',sum(bool((v[0]['SUBDIVNAME'] or '').strip()) for v in L.values()),C((v[0]['SUBDIVNAME'] or '').strip() for v in L.values()).most_common(8))
+            p('   built after 2018, no NSI',sum(1 for k,v in L.items() if not hit[k] and (v[0]['year_built'] or 0)>2018),'of',sum(1 for k in L if not hit[k]))
+        else: p('   address',{f:sum(bool(re.match(r'\d',str(v[0][f]))) for v in L.values()) for f in('prop_add','dlgf_prop_address')},C(v[0]['prop_city'] for v in L.values()).most_common(6),C(v[0]['tax_school'] for v in L.values()).most_common(6))
+def adr():
+    j=json.loads(get(ADR+'?f=json')); p('address points',[f['name'] for f in j['fields']])
+    for c in ('HENDRICKS','JOHNSON','HAMILTON'):
+        for w in (f"upper(county) LIKE '{c}%'",f"upper(geocity)='X'"):
+            k=q(ADR,where=w,returnCountOnly='true'); p('  ',c,w[:20],k if 'error' not in k else str(k)[:120]); break
+def nhd():
+    env={'geometry':'-86.33,39.63,-85.93,39.93','geometryType':'esriGeometryEnvelope','inSR':'4326'}
+    def pages(l,**k):
+        o=[];off=0
+        while 1:
+            j=q(l,resultOffset=off,resultRecordCount=500,returnGeometry='true',geometryPrecision='6',**k); f=j.get('features',[])
+            if j.get('error'): p('err',j['error']); return o
+            o+=f; off+=len(f)
+            if not f or (len(f)<500 and not j.get('exceededTransferLimit')): return o
+    def area(r): 
+        a=sum((x1-r[0][0])*(y2-r[0][1])-(x2-r[0][0])*(y1-r[0][1]) for (x1,y1),(x2,y2) in zip(r,r[1:])); return abs(a/2)*KX*KY/4046.86
+    A=[f['geometry']['rings'][0] for f in pages('https://gis.indy.gov/server/rest/services/OpenData/OpenData_Hydro/MapServer/1',where='1=1',outFields='OBJECTID') if (f.get('geometry') or {}).get('rings')]
+    n=pages(NHD+'/12',where='1=1',outFields='FTYPE',**env); p('nhd types',C(str(f['attributes'].get('FTYPE') or f['attributes'].get('ftype')) for f in n).most_common(6)); B=[f['geometry']['rings'][0] for f in n if (f.get('geometry') or {}).get('rings')]
+    for nm,X in(('county',A),('nhd',B)): p(nm,len(X),'acres',C('<.1' if a<.1 else '<.5' if a<.5 else '<1' if a<1 else '<5' if a<5 else '5+' for a in map(area,X)).most_common())
+    mid=lambda r:(sum(x for x,y in r)/len(r),sum(y for x,y in r)/len(r)); gB=collections.defaultdict(list)
+    for r in B:
+        xs=[a for a,b in r]; ys=[b for a,b in r]
+        for i in range(int(min(xs)/.005),int(max(xs)/.005)-0+(-1 if 0 else 1)):
+            for j in range(int(min(ys)/.005),int(max(ys)/.005)+1): gB[i,j].append(r)
+    for lo,hi in((.3,1),(1,5),(5,1e9)):
+        t=[r for r in A if lo<=area(r)<hi]; f=sum(1 for r in t if any(ins(mid(r),b) for di in(-1,0,1) for dj in(-1,0,1) for b in gB.get((int(mid(r)[0]/.005)+di,int(mid(r)[1]/.005)+dj),()))); p('   county water',lo,hi,'acres:',len(t),'also in NHD',f)
+for f in (sales,test,adr,nhd):
     try: f()
     except Exception as e: p('ERROR',f.__name__,str(e)[:300])
