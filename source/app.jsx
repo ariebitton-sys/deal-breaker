@@ -6054,6 +6054,7 @@ function App() {
         ) : mode === "comps" ? (
           <CompsScreen
             key={(loadedRef.current && loadedRef.current.id) || "new"}
+            address={address}
             mgmt={mgmt}
             upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
             sqft={sqft}

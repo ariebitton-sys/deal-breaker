@@ -1,4 +1,4 @@
-// v132: Deal analysis › Comps (the sold houses behind the ARV, with their files), and a deal added by n8n from the
+// v133: the map of this house and the sold houses, with distances. v132: Deal analysis › Comps (the sold houses behind the ARV, with their files), and a deal added by n8n from the
 // wholesalers' emails: it opens with its data, has no grade or profit until rehab and hold time are in, and can be
 // marked dead.
 const { boot, makeDrive } = require("./harness");
@@ -29,6 +29,34 @@ const assert = (c, msg) => {
   drive.add("2245 Elmwood Ave, Lakewood, OH 44107.json", { address: "2245 Elmwood Ave, Lakewood, OH 44107", sqft: 1300, holdMonths: 5, arv: 232000, purchase: 118000, useRepairBuilder: false, manualRepair: 42000, stage: "analyzing", mgmt: { source: "MLS" } });
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   t.win.confirm = () => true;
+  // where each address is, as the Census geocoder answers; Leaflet stands in for the real one (unpkg)
+  const PLACES = { "5116 Sample": [39.7, -86.25], "5244 Sample": [39.7, -86.2406], "3113 Sample": [39.7289, -86.25], "5301 Sample": [39.70002, -86.25002] };
+  const asked = [];
+  t.win.__jsonpMock = async (url) => {
+    const a = decodeURIComponent((url.match(/address=([^&]+)/) || [])[1] || "");
+    asked.push(a);
+    const k = Object.keys(PLACES).find((x) => a.startsWith(x));
+    return { result: { addressMatches: k ? [{ matchedAddress: a, coordinates: { y: PLACES[k][0], x: PLACES[k][1] } }] : [] } };
+  };
+  const L = { dots: [], pins: [], rings: [], fit: null };
+  const thing = (o, list) => {
+    const me = { ...o, bindPopup: (el) => ((me.pop = el), me), addTo: () => (list && list.push(me), me), getElement: () => me.el };
+    return me;
+  };
+  const fakeMap = { setView: () => fakeMap, fitBounds: (b) => ((L.fit = b), fakeMap), invalidateSize() {}, remove() {}, on() {}, off() {}, getSize: () => ({ x: 1100, y: 420 }), latLngToContainerPoint: (p) => ({ x: 550 + (p[1] + 86.25) * 10000, y: 210 - (p[0] - 39.7) * 10000 }), containerPointToLatLng: (p) => p };
+  t.win.L = {
+    map: () => fakeMap,
+    tileLayer: () => ({ addTo() {} }),
+    layerGroup: () => {
+      const g = { addTo: () => g, clearLayers: () => g };
+      return g;
+    },
+    circle: (c, o) => thing({ c, o }, L.rings),
+    circleMarker: (c, o) => thing({ c, o }, L.dots),
+    polyline: (c, o) => thing({ c, o }),
+    divIcon: (o) => o,
+    marker: (c, o) => thing({ c, o, el: t.win.document.createElement("div") }, L.pins),
+  };
   const { doc, click, btn, setVal, field, settle, sleep, nav } = t;
   const wait = async (n = 10) => {
     await sleep(60);
@@ -88,7 +116,25 @@ const assert = (c, msg) => {
   await click(rows()[2].querySelector('[aria-label^="Remove"]'));
   assert(rows().length === 2, "removed");
 
-  console.log("4. Files");
+  console.log("4. The map");
+  await until(() => rows()[0].children[2].textContent !== "—" && rows()[1].children[2].textContent !== "—");
+  assert(rows().map((r) => r.children[0].textContent + " " + r.children[2].textContent).join("|") === "1 under 0.1 mi|2 0.5 mi", "each sold house's number and distance in the table");
+  await until(() => L.pins.length >= 3);
+  const last = (list, n) => list.slice(-n);
+  const pins = last(L.pins, 3);
+  assert(pins[0].o.icon.html === "<b>This house</b>" && pins[0].c[0] === 39.7 && pins[1].o.icon.html === "<i>1</i><b>$240K</b>" && pins[2].o.icon.html === "<i>2</i><b>$214K</b>", "this house and the sold ones, with the table's numbers and their prices");
+  assert(last(L.rings, 1)[0].o.radius > 1600 && L.fit.length === 3, "a mile around this house, and the map fits them all");
+  assert(/5301 Sample.*\$240,000, sold 11\/20\/2026.*1,500 sq ft, \$160 per sq ft.*under 0.1 mi from this house/.test(pins[1].pop.textContent) && pins[1].pop.querySelector("a").href === "https://www.zillow.com/x", "a pin's details and link");
+  assert(asked.filter((a) => a.startsWith("5244")).length === 1 && JSON.parse(t.win.localStorage.getItem("kappa_geo_v1"))["5244 Sample Dr, Indianapolis, IN 46241"][0] === 39.7, "each address looked up once, and kept in the browser");
+  await click(btn(/Add a sold house/));
+  await setVal(field("Address", form()), "9 Nowhere St");
+  await setVal(field("Sold price", form()), 200000);
+  await click(btn(/^Save$/, form()));
+  await until(() => /wasn't found/.test(doc.querySelector(".cmp-map").textContent));
+  assert(/9 Nowhere St wasn't found on the map/.test(doc.querySelector(".cmp-map").textContent) && asked.includes("9 Nowhere St, Indianapolis, IN"), "a street alone is looked for in this house's city; one that isn't found says so");
+  await click(rows().find((r) => /9 Nowhere/.test(r.textContent)).querySelector('[aria-label^="Remove"]'));
+
+  console.log("5. Files");
   const fin = doc.querySelector('.cmp input[type="file"]');
   Object.defineProperty(fin, "files", { value: [new t.win.File(["%PDF a"], "MLS sheet.pdf", { type: "application/pdf" }), new t.win.File(["x"], "zillow shot.png", { type: "image/png" })], configurable: true });
   fin.dispatchEvent(new t.win.Event("change", { bubbles: true }));
@@ -102,7 +148,7 @@ const assert = (c, msg) => {
   await click(doc.querySelector('[data-folder="comps"]'));
   assert(doc.querySelectorAll(".dsc .dtile").length === 3, "the same files in Documents › Comps");
 
-  console.log("5. Rehab and hold time in: a grade");
+  console.log("6. Rehab and hold time in: a grade");
   await click(nav(/^Flip analysis/));
   await setVal(field("Hold time"), 5);
   await click([...doc.querySelectorAll(".grp-head")].find((x) => /Rehab estimate/.test(x.textContent)).querySelector("button:not(.grp-btn)") || [...doc.querySelectorAll(".grp-head")].find((x) => /Rehab estimate/.test(x.textContent)));
@@ -110,7 +156,7 @@ const assert = (c, msg) => {
   await click(nav(/^Overview/));
   assert(!/^—$/.test(tile("Deal grade")) && /\$/.test(tile("Max allowable offer")), "the deal is graded");
 
-  console.log("6. It doesn't make sense: dead");
+  console.log("7. It doesn't make sense: dead");
   await click(btn(/^\s*More/, doc.querySelector(".dh-actions") || doc));
   await click(btn(/Mark dead/));
   await click([...t.modal().querySelectorAll("button")].pop());

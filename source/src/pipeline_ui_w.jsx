@@ -18,6 +18,215 @@ function cmpStats(comps, sqft) {
   const avg = per.reduce((a, b) => a + b, 0) / per.length;
   return { n: per.length, avg, lo: Math.min(...per), hi: Math.max(...per), value: num(sqft) > 0 ? Math.round((avg * num(sqft)) / 1000) * 1000 : null };
 }
+// ---------- v133: where they are ----------
+// Each address is placed once with the Census geocoder (OpenStreetMap when it doesn't know it) and kept in this
+// browser with the dashboards' Map's (readGeo): [lat, lon], with a third value of 1 when only the street was found.
+// The house itself comes from its county records when they have its point.
+const CMP_MILE = 1609.344;
+// straight-line miles between two points
+function cmpMiles(a, b) {
+  if (!a || !b) return null;
+  const r = Math.PI / 180;
+  const h = Math.sin(((b[0] - a[0]) * r) / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(((b[1] - a[1]) * r) / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+const cmpMi = (d) => (d < 0.1 ? "under 0.1 mi" : `${d < 10 ? d.toFixed(1) : Math.round(d)} mi`);
+// a comp typed with the street only is looked for in this house's city
+const cmpWhere = (addr, home) => {
+  const a = String(addr || "").trim();
+  if (!/^\d+\S*\s+\S/.test(a)) return "";
+  const city = splitAddress(String(home || "").trim())[1].replace(/\s*\b\d{5}(-\d{4})?\s*$/, "").trim();
+  return a.includes(",") || !city ? a : `${a}, ${city}`;
+};
+const cmpTried = new Set(); // not found in this session: not asked again until the app is opened again
+function useCompPlaces(list) {
+  const [geo, setGeo] = useState(readGeo);
+  const [busy, setBusy] = useState(0);
+  const todoKey = list.join("|");
+  useEffect(() => {
+    let stop = false;
+    const todo = [...new Set(list)].filter((a) => a && !Array.isArray(readGeo()[a]) && !cmpTried.has(a));
+    setBusy(todo.length);
+    if (!todo.length) return;
+    const timer = setTimeout(async () => {
+      for (const a of todo) {
+        if (stop) return;
+        let at = null;
+        try {
+          const r = await utilGeocode(a, []);
+          const no = a.match(/^\d+/)[0];
+          if (r && r.lat) at = r.source === "OpenStreetMap" && !new RegExp(`(^|\\D)${no}(\\D|$)`).test(r.matched) ? [r.lat, r.lon, 1] : [r.lat, r.lon];
+        } catch (e) {}
+        if (at) writeGeo({ ...readGeo(), [a]: at });
+        else cmpTried.add(a);
+        if (!stop) {
+          setGeo(readGeo());
+          setBusy((n) => Math.max(0, n - 1));
+        }
+      }
+    }, 500);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [todoKey]);
+  return { at: (a) => (a && Array.isArray(geo[a]) ? geo[a] : null), busy };
+}
+// Labels that don't cover each other (houses on one street are a few pixels apart): each takes the nearest free spot
+// around its point, the first ones first. items: [{ x, y, w }] in pixels; returns each label's center from its point
+// and whether it moved away far enough to need a line back to it. size: the map's, so no label leaves it or covers the
+// zoom buttons or the credit line at the bottom.
+const CMP_PIN_H = 24;
+function cmpSpread(items, size) {
+  const taken = size ? [{ x: 26, y: 42, w: 36, h: 68 }] : [];
+  const inside = (b) => !size || (b.x - b.w / 2 >= 4 && b.x + b.w / 2 <= size.x - 4 && b.y - b.h / 2 >= 4 && b.y + b.h / 2 <= size.y - 20);
+  const hit = (a, b, pad) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + pad && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + pad;
+  return items.map((it) => {
+    let best = null;
+    for (const d of [22, 50, 78, 106, 134, 162]) {
+      for (const deg of [90, 0, 180, 270, 45, 135, 315, 225]) {
+        const r = (deg * Math.PI) / 180;
+        const dx = Math.round(Math.cos(r) * (d + it.w / 2 - 8)),
+          dy = Math.round(-Math.sin(r) * d);
+        const box = { x: it.x + dx, y: it.y + dy, w: it.w, h: CMP_PIN_H };
+        if (!best) best = { box, dx, dy, line: false };
+        if (inside({ x: it.x, y: it.y, w: 1, h: 1 }) && !inside(box)) continue;
+        if (taken.some((t) => hit(box, t, 3)) || items.some((o) => hit(box, { x: o.x, y: o.y, w: 12, h: 12 }, 1))) continue;
+        taken.push(box);
+        return { dx, dy, line: d > 22 };
+      }
+    }
+    taken.push(best.box);
+    return { dx: best.dx, dy: best.dy, line: false };
+  });
+}
+// rows: the comps in the table's order, each { c, n, at, mi }; the pins carry the table's numbers
+function CompsMap({ home, homeAt, rows, busy, missing }) {
+  const box = useRef(null);
+  const mapRef = useRef(null);
+  const [err, setErr] = useState("");
+  const placed = rows.filter((r) => r.at);
+  const key = JSON.stringify([home, homeAt, placed.map((r) => [r.n, r.at, r.c.address, r.c.price, r.c.date, r.c.sqft, r.c.url])]);
+  useEffect(() => {
+    let alive = true;
+    loadLeaflet()
+      .then((L) => {
+        if (!alive || !box.current) return;
+        if (!mapRef.current) {
+          mapRef.current = L.map(box.current, { scrollWheelZoom: false });
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(mapRef.current);
+          mapRef.current._dbLayer = L.layerGroup().addTo(mapRef.current);
+        }
+        const map = mapRef.current;
+        const layer = map._dbLayer;
+        layer.clearLayers();
+        const pts = [];
+        const pins = [];
+        // everything typed goes in as text
+        const el = (tag, text, cls) => {
+          const x = document.createElement(tag);
+          if (cls) x.className = cls;
+          x.textContent = text;
+          return x;
+        };
+        const pin = (at, label, cls, title, lines, href, top) => {
+          const p = [at[0], at[1]];
+          const body = el("div", "", "map-pop");
+          if (href) {
+            const a = el("a", title);
+            a.href = href;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            body.appendChild(a);
+          } else body.appendChild(el("b", title));
+          lines.filter(Boolean).forEach((t) => body.appendChild(el("span", t)));
+          L.circleMarker(p, { radius: 6, color: "#fff", weight: 2, fillColor: top ? "#0B1F3A" : "#0F766E", fillOpacity: 1 }).bindPopup(body).addTo(layer);
+          const mk = L.marker(p, { icon: L.divIcon({ className: "cmp-pin " + cls, html: label, iconSize: null }), title, alt: title, riseOnHover: true, zIndexOffset: top ? 1000 : 0 }).bindPopup(body).addTo(layer);
+          pins.push({ p, mk, color: top ? "#0B1F3A" : "#0F766E" });
+          pts.push(p);
+        };
+        if (homeAt) {
+          L.circle([homeAt[0], homeAt[1]], { radius: CMP_MILE, color: "#0B1F3A", weight: 1.5, dashArray: "5 6", fillColor: "#0B1F3A", fillOpacity: 0.04, interactive: false }).addTo(layer);
+          pin(homeAt, "<b>This house</b>", "home", splitAddress(home)[0], ["The house you're checking", homeAt[2] ? "Its street was found, not the exact house" : ""], "", true);
+        }
+        placed.forEach(({ c, n, at, mi }) =>
+          pin(
+            at,
+            `<i>${n}</i><b>${fmtK(num(c.price))}</b>`,
+            "sold",
+            c.address,
+            [
+              `${fmt(num(c.price))}${c.date ? `, sold ${cmpDate(c.date)}` : ""}`,
+              num(c.sqft) > 0 ? `${num(c.sqft).toLocaleString("en-US")} sq ft, ${fmt(num(c.price) / num(c.sqft))} per sq ft` : "",
+              mi != null ? `${cmpMi(mi)} from this house` : "",
+              at[2] ? "Its street was found, not the exact house" : "",
+            ],
+            cmpUrl(c),
+          ),
+        );
+        if (pts.length === 1) map.setView(pts[0], 14);
+        else if (pts.length > 1) map.fitBounds(pts, { paddingTopLeft: [56, 56], paddingBottomRight: [56, 28], maxZoom: 16 });
+        else map.setView([41.0, -84.0], 6);
+        // the labels take their places again at every zoom
+        const lines = L.layerGroup().addTo(layer);
+        const place = () => {
+          if (mapRef.current !== map) return;
+          lines.clearLayers();
+          const at = pins.map((x) => map.latLngToContainerPoint(x.p));
+          const els = pins.map((x) => x.mk.getElement());
+          cmpSpread(at.map((q, i) => ({ x: q.x, y: q.y, w: (els[i] && els[i].offsetWidth) || 72 })), map.getSize()).forEach((s, i) => {
+            if (els[i]) els[i].style.translate = `calc(-50% + ${s.dx}px) calc(-50% + ${s.dy}px)`;
+            if (s.line) L.polyline([pins[i].p, map.containerPointToLatLng([at[i].x + s.dx, at[i].y + s.dy])], { color: pins[i].color, weight: 1.5, interactive: false }).addTo(lines);
+          });
+        };
+        if (map._dbPlace) map.off("zoomend", map._dbPlace);
+        map._dbPlace = place;
+        map.on("zoomend", place);
+        place();
+        setTimeout(() => {
+          if (mapRef.current !== map) return;
+          map.invalidateSize();
+          place();
+        }, 60);
+      })
+      .catch((e) => alive && setErr(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  useEffect(
+    () => () => {
+      if (mapRef.current) mapRef.current.remove();
+      mapRef.current = null;
+    },
+    [],
+  );
+  return (
+    <section className="dcard dmap cmp-map no-print">
+      <div className="dcard-h">
+        <Icon name="map" size={18} />
+        Where they are
+        {busy > 0 && <span className="dcard-r">{`Finding ${busy} address${busy === 1 ? "" : "es"}…`}</span>}
+      </div>
+      <div className="dmap-legend">
+        <span>
+          <i className="home" /> This house
+        </span>
+        <span>
+          <i className="sold" /> Sold houses, numbered as in the table
+        </span>
+        {homeAt && (
+          <span>
+            <i className="ring" /> 1 mile around this house
+          </span>
+        )}
+        {!busy && !homeAt && <em>This house wasn't found on the map</em>}
+        {!busy && missing.length > 0 && <em title={missing.join("\n")}>{missing.length === 1 ? `${splitAddress(missing[0])[0]} wasn't found on the map` : `${missing.length} houses weren't found on the map`}</em>}
+      </div>
+      {err ? <div className="pt-empty">{err}</div> : <div className="dmap-box" ref={box} aria-label="Map of this house and the sold houses" />}
+    </section>
+  );
+}
 const CMP_BLANK = { address: "", price: 0, date: "", sqft: 0, beds: 0, baths: 0, year: 0, url: "", note: "" };
 
 function CompForm({ start, onSave, onCancel }) {
@@ -56,7 +265,7 @@ function CompForm({ start, onSave, onCancel }) {
   );
 }
 
-function CompsScreen({ mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connected, uploading }) {
+function CompsScreen({ address, mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connected, uploading }) {
   const [edit, setEdit] = useState(null); // "new" or a comp's id
   const [drag, setDrag] = useState(false);
   const [link, setLink] = useState(null); // { name, url } while adding
@@ -66,6 +275,17 @@ function CompsScreen({ mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connec
   const st = cmpStats(comps, sqft);
   const gap = st && st.value && num(arv) > 0 ? (num(arv) - st.value) / st.value : null;
   const sorted = comps.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  // where this house and each comp are, and how far
+  const home = cmpWhere(address, address);
+  const spots = sorted.map((c) => cmpWhere(c.address, address));
+  const places = useCompPlaces([home, ...spots]);
+  const rec = mgmt.records && mgmt.records.geo;
+  const homeAt = rec && rec.lat && rec.lon && mgmt.records.for === String(address || "").trim() ? [rec.lat, rec.lon] : places.at(home);
+  const rows = sorted.map((c, i) => {
+    const at = places.at(spots[i]);
+    return { c, n: i + 1, at, mi: homeAt && at ? cmpMiles(homeAt, at) : null };
+  });
+  const missing = rows.filter((r) => !r.at).map((r) => r.c.address);
   const take = async (list) => {
     if (!connected || uploading) return;
     for (const f of Array.from(list || [])) await onUploadDoc(f, "Comps");
@@ -190,6 +410,7 @@ function CompsScreen({ mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connec
           </div>
         </section>
       )}
+      {comps.length > 0 && <CompsMap home={home || address} homeAt={homeAt} rows={rows} busy={places.busy} missing={missing} />}
       <section className="dcard cmp-houses">
         <div className="dcard-h">
           <Icon name="home" size={18} />
@@ -203,7 +424,9 @@ function CompsScreen({ mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connec
             <table className="dt cmp-t">
               <thead>
                 <tr>
+                  <th className="cmp-n">#</th>
                   <th>House</th>
+                  <th className="num">Distance</th>
                   <th className="num">Sold price</th>
                   <th className="num">Sold on</th>
                   <th className="num">Sq ft</th>
@@ -214,15 +437,16 @@ function CompsScreen({ mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connec
                 </tr>
               </thead>
               <tbody>
-                {sorted.map((c) =>
+                {rows.map(({ c, n, at, mi }) =>
                   edit === c.id ? (
                     <tr key={c.id}>
-                      <td colSpan={8} className="cmp-edit">
+                      <td colSpan={10} className="cmp-edit">
                         <CompForm start={c} onSave={saveComp} onCancel={() => setEdit(null)} />
                       </td>
                     </tr>
                   ) : (
                     <tr key={c.id} data-comp={c.id}>
+                      <td className="cmp-n">{n}</td>
                       <td>
                         <a href={cmpUrl(c)} target="_blank" rel="noopener noreferrer">
                           {c.address}
@@ -237,6 +461,9 @@ function CompsScreen({ mgmt, upd, sqft, arv, onUploadDoc, openAttachment, connec
                             {c.note && <span dir="auto">{c.note}</span>}
                           </div>
                         )}
+                      </td>
+                      <td className="num" title={at && at[2] ? "Its street was found, not the exact house" : "In a straight line"}>
+                        {mi == null ? "—" : `${at[2] ? "about " : ""}${cmpMi(mi)}`}
                       </td>
                       <td className="num">
                         <b>{fmt(num(c.price))}</b>

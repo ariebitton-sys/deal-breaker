@@ -2959,3 +2959,17 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .fnd-a a,.fnd-a button{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:500;text-decoration:none}
 @media (max-width:820px){.cmp-form-g{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){.fnd-g{grid-template-columns:minmax(0,1fr)}}
+/* v133: the comps on a map */
+.dmap-box{isolation:isolate}
+.cmp-map .dmap-legend{padding:2px 18px 12px}
+.cmp-map .dmap-box{height:420px}
+.cmp-map .dmap-legend i.home{background:#0B1F3A;box-shadow:none}
+.cmp-map .dmap-legend i.sold{background:#0F766E;box-shadow:none}
+.cmp-map .dmap-legend i.ring{background:none;border:1.5px dashed #0B1F3A;box-shadow:none;width:12px;height:12px;box-sizing:border-box}
+.leaflet-marker-icon.cmp-pin{display:flex;align-items:center;gap:5px;width:max-content;height:24px;padding:0 9px 0 3px;border-radius:999px;border:2px solid #fff;box-sizing:border-box;box-shadow:0 2px 8px rgba(11,31,58,.35);color:#fff;font:700 12px/1 Inter,Heebo,sans-serif;white-space:nowrap}
+.cmp-pin.sold{background:#0F766E}
+.cmp-pin.sold i{font-style:normal;display:flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:999px;background:#fff;color:#0F766E;font-size:11px}
+.leaflet-marker-icon.cmp-pin.home{background:#0B1F3A;padding:0 10px}
+.cmp-map .map-pop a{font-weight:700;font-size:13.5px;color:#1D4ED8}
+.dt .cmp-n{width:1%;padding-right:0;color:var(--soft);font-weight:600;font-variant-numeric:tabular-nums}
+@media (max-width:640px){.cmp-map .dmap-box{height:340px}}
