@@ -1,0 +1,13 @@
+name: Sales trial
+on:
+  push:
+    branches: [sales-dev]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u probe.py
