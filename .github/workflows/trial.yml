@@ -1,3 +1,4 @@
+# A trial: counts only, nothing is published
 name: Sales trial
 on:
   push:
@@ -7,7 +8,14 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -u probe.py
+      - uses: actions/cache/restore@v4
+        with: { path: work, key: "lots-${{ github.run_id }}", restore-keys: lots- }
+      - run: mkdir -p work && python3 -u sales/update.py out
+        env: { SALES_CACHE: work/lots.json.gz, SALES_KEEP: work }
+      - run: python3 -u sales/houses.py hout && du -sh hout out
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: work, key: "lots-${{ github.run_id }}" }
