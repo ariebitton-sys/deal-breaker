@@ -17,7 +17,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
 COUNTY = "49"
 MONTHS = 36          # how far back the sales go: a year for comps, more for checking what the water is worth
 TILE = (0.02, 0.025) # a map square: degrees of latitude and longitude
-CACHE_V = 1          # raise it when what is kept about each lot changes
+CACHE_V = 2          # raise it when what is kept about each lot changes
 SDF = "https://www.stats.indiana.edu/sdfdata/SDF_%d.zip"
 GIS = "https://gis.indy.gov/server/rest/services/"
 PARCELS = GIS + "MapIndy/MapIndyProperty/MapServer/10"
@@ -258,13 +258,24 @@ def title(s):
     return re.sub(r"\b(\d+)(St|Nd|Rd|Th)\b", lambda m: m[1] + m[2].lower(), s.title()) if s else ""
 
 
+def street(a):
+    """5530 + W + 62ND ST -> 5530 W 62nd St"""
+    g = lambda k: re.sub(r"\s+", " ", str(a.get(k) or "").strip())
+    name, pre, suf = g("FULL_STNAME"), g("PRE_DIR").upper(), g("SUF_DIR").upper()
+    if pre and name.upper().split(" ")[0] != pre:
+        name = f"{pre} {name}"
+    if suf and name.upper().split(" ")[-1] != suf:
+        name = f"{name} {suf}"
+    return title(f"{g('STNUMBER')} {name}") if name else ""
+
+
 def pin_dash(p):
     return f"{p[0:2]}-{p[2:4]}-{p[4:6]}-{p[6:9]}-{p[9:12]}.{p[12:15]}-{p[15:18]}"
 
 
 def ask_lots(pins):
     j = query(PARCELS, where="STATEPARCELNUMBER IN (" + ",".join(f"'{pin_dash(p)}'" for p in pins) + ")", returnGeometry="true", geometryPrecision="6",
-              outFields="STATEPARCELNUMBER,PARCEL_C,STNUMBER,FULL_STNAME,ZIPCODE,ESTSQFT,PROPERTY_SUB_CLASS")
+              outFields="STATEPARCELNUMBER,PARCEL_C,STNUMBER,PRE_DIR,FULL_STNAME,SUF_DIR,ZIPCODE,ESTSQFT,PROPERTY_SUB_CLASS")
     if j.get("exceededTransferLimit"):
         raise RuntimeError("too many")
     out = {}
@@ -361,7 +372,7 @@ def place_lots(pins):
             sub = next((v[1] for v in subs.near((mid[0], mid[1], mid[0], mid[1])) if inside(mid, v[0])), "")
             sch = next((s[1] for s in schools if inside(mid, s[0])), "")
             lat, lon = back(*mid)
-            lots[pin] = [lat, lon, int(a.get("ESTSQFT") or 0) or round(size * 10.7639), title(f"{a.get('STNUMBER') or ''} {a.get('FULL_STNAME') or ''}"), str(a.get("ZIPCODE") or "").strip()[:5], int(a.get("PROPERTY_SUB_CLASS") or 0),
+            lots[pin] = [lat, lon, int(a.get("ESTSQFT") or 0) or round(size * 10.7639), street(a), str(a.get("ZIPCODE") or "").strip()[:5], int(a.get("PROPERTY_SUB_CLASS") or 0),
                          title(sub), sch, round(wet[0] * 3.28084) if wet else -1, round(wet[1], 1) if wet else 0, houses.get((a.get("PARCEL_C") or "").strip())]
         found += len(got)
         with_house += len(houses)
@@ -418,34 +429,36 @@ def measure(recs):
                 pairs += 1
                 small += ok
         if len(v) >= 4:
-            f = [(math.log(r["house"][1]), (r["date"] - TODAY).days / 365, (r["house"][0] or 1980) / 10, 1.0 if r["water"] else 0.0) for r in v]
+            f = [(math.log(r["house"][1]), (r["date"] - TODAY).days / 365, 1.0 if r["flip"] else 0.0, (r["house"][0] or 1980) / 10, r["house"][5] / 1000, r["house"][6] / 1000, r["house"][8] / 400 if r["house"][7] == "a" else 0.0, r["house"][8] / 400 if r["house"][7] == "d" else 0.0, 1.0 if r["water"] else 0.0) for r in v]
             t = [math.log(r["price"]) for r in v]
             m = [statistics.fmean(c) for c in zip(*f)]
             mt = statistics.fmean(t)
             X += [[a - b for a, b in zip(q, m)] for q in f]
             Y += [a - mt for a in t]
-            if 0 < m[3] < 1:
+            if 0 < m[-1] < 1:
                 # by the size of the water: up to an acre, up to five, bigger
                 near += sum(1 for r in v if r["water"])
-                g = [q[:3] + tuple(1.0 if r["water"] and lo <= r["wac"] < hi else 0.0 for lo, hi in ACRES) for q, r in zip(f, v)]
+                g = [q[:-1] + tuple(1.0 if r["water"] and lo <= r["wac"] < hi else 0.0 for lo, hi in ACRES) for q, r in zip(f, v)]
                 m = [statistics.fmean(c) for c in zip(*g)]
                 X2 += [[a - b for a, b in zip(q, m)] for q in g]
                 Y2 += [a - mt for a in t]
     out = {"pairs": pairs, "smaller_higher": round(small / pairs, 3) if pairs else None, "bands": {k: [round(a / b, 3), b] for k, (a, b) in sorted(bands.items())}}
     if len(X) > 100:
-        c = solve(X, Y)
+        c = c1 = solve(X, Y)
         out["size"] = round(c[0], 3)  # a house 10% bigger sells for this times 10% more
         out["size_mid"] = round(statistics.median(slopes), 3)  # the same, as the middle of all pairs at least 25% apart
         out["year"] = round(math.exp(c[1]) - 1, 3)
+        out["flip"] = [round(math.exp(c[2]) - 1, 3), sum(1 for r in use if r["flip"])]  # bought and sold for much more within a year and a half
         out["n"] = len(X)
     if len(X2) > 100:
         c = solve(X2, Y2)
         sd = math.sqrt(sum((y - sum(a * b for a, b in zip(x, c))) ** 2 for x, y in zip(X2, Y2)) / len(X2))
-        out["water"] = {"all": round(math.exp(solve(X, Y)[3]) - 1, 3), "n": near, "of": len(X2)}
+        out["water"] = {"all": round(math.exp(c1[-1]) - 1, 3), "n": near, "of": len(X2)}
         for i, k in enumerate(("under_1_acre", "1_to_5_acres", "over_5_acres")):
-            v = sum(x[3 + i] ** 2 for x in X2)
+            w = len(c) - 3 + i
+            v = sum(x[w] ** 2 for x in X2)
             if v > 20:
-                out["water"][k] = [round(math.exp(c[3 + i]) - 1, 3), round(1.96 * sd / math.sqrt(v), 3), sum(1 for r in use if r["water"] and ACRES[i][0] <= r["wac"] < ACRES[i][1])]
+                out["water"][k] = [round(math.exp(c[w]) - 1, 3), round(1.96 * sd / math.sqrt(v), 3), sum(1 for r in use if r["water"] and ACRES[i][0] <= r["wac"] < ACRES[i][1])]
     return out
 
 
@@ -475,7 +488,7 @@ def main():
                 continue
             prev = next(((x[1], x[0]) for x in reversed(v[:i]) if x[1] >= 10000 and 20 < (s[0] - x[0]).days <= 900), None)
             nxt = next(((x[1], x[0]) for x in v[i + 1 :] if x[2] and x[1] >= s[1] * 1.25 and 20 < (x[0] - s[0]).days <= 730), None)
-            recs.append({"pin": pin, "addr": addr, "zip": l[4] or s[6], "at": (l[0], l[1]), "price": s[1], "date": s[0], "dom": s[3], "lot": l[2], "sub": l[6], "school": l[7], "wft": l[8], "wac": l[9], "water": 0 <= l[8] <= 50, "house": l[10], "before": prev, "later": nxt})
+            recs.append({"pin": pin, "addr": addr, "zip": l[4] or s[6], "at": (l[0], l[1]), "price": s[1], "date": s[0], "dom": s[3], "lot": l[2], "sub": l[6], "school": l[7], "wft": l[8], "wac": l[9], "water": 0 <= l[8] <= 50, "house": l[10], "before": prev, "later": nxt, "flip": bool(prev and s[1] >= prev[0] * 1.35 and (s[0] - prev[1]).days <= 550)})
     log("sales kept", len(recs), "| left out", dict(skip))
     last = [r for r in recs if (TODAY - r["date"]).days <= 365]
     months = collections.Counter(r["date"].strftime("%Y-%m") for r in recs)
