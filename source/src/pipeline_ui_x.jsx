@@ -81,8 +81,9 @@ const cmpSchool = (n) =>
 // ---------- where each house is, from the official maps ----------
 // Kept in this browser by address, so each is looked up once: { at: [lat, lon, 1 when only the street was found], st,
 // county, school, sub, lot, cls, house, water }. In Indiana the point is the middle of the lot itself. house: the county's
-// record of June 2009 (slHouse); water: the nearest pond or lake, { ft, ac }, 0 for none near (Marion County only).
-const CMP_PLACE_KEY = "kappa_place_v2"; // v135: with the county's house record and the water
+// record or the federal inventory's (slHouse); water: the nearest pond or lake, { ft, ac }, 0 for none near. Both only in
+// the four counties around Indianapolis (slCovered).
+const CMP_PLACE_KEY = "kappa_place_v3"; // v136: the same for Hamilton, Hendricks and Johnson
 const CMP_AREA_KEY = "kappa_area_v1";
 const cmpRead = (k) => {
   try {
@@ -133,6 +134,7 @@ async function cmpPlace(address) {
   const p = { at: street ? [g.lat, g.lon, 1] : [g.lat, g.lon], st: g.state || "", county: String(g.county || "").replace(/\s+County$/i, "").trim(), school: cmpSchool(g.school) };
   if (p.st !== "IN" || street) return p;
   const x = prParts(address, g);
+  if (slCovered(p) && prUp(p.county) !== "MARION") return slPlace(p, x, address);
   const marion = prUp(p.county) === "MARION";
   const url = marion ? PR_URL.indy : PR_URL.indiana;
   const ok = (f) => {
@@ -154,7 +156,7 @@ async function cmpPlace(address) {
     const [s, house, water] = await Promise.all([
       prQuery(CMP_SUB_URL, { ...cmpPt(p.at), outFields: "DEVELOPMENT_NAME,RECORDED_NAME" }).then((v) => v[0], () => null),
       slCounty(r.PARCEL_C).catch(() => undefined),
-      slWater(p.at, f.geometry && f.geometry.rings).catch(() => undefined),
+      slWater(p.at, f.geometry && f.geometry.rings, "MARION").catch(() => undefined),
     ]);
     const name = s && (s.DEVELOPMENT_NAME || s.RECORDED_NAME);
     p.sub = prTitle(cmpSub(name || r.LEGAL_DESCRIPTION_) || name);
@@ -346,8 +348,11 @@ function cmpHomeOf(mgmt, sqft, yearBuilt, place) {
       out[f] = pl.house[f];
       from09.push(f);
     });
+    if (from09.includes("year")) out.yearAbout = pl.house.yearAbout;
+    if (pl.house.yearAbout) out.block = pl.house.year; // the middle year of its block, to set against the same of a sale
+    if (from09.includes("sqft")) out.sqftBase = pl.house.sqftBase;
   }
-  return { facts: out, auto, from09: from09.filter((k) => !own[k]) };
+  return { facts: out, auto, from09: from09.filter((k) => !own[k]), src: pl.house ? pl.house.src : 0 };
 }
 // the county's house record fills only what's missing; returns what it filled. A basement or a garage comes whole.
 function cmpFill(f, house) {
@@ -380,6 +385,8 @@ const cmpFactsOf = (c, place) => {
   if (pl.house) {
     out.sqft = num(c.sqft) || pl.house.sqft || 0;
     out.year = num(c.year) || pl.house.year || 0;
+    if (out.year === pl.house.year) out.yearAbout = pl.house.yearAbout;
+    if (out.sqft === pl.house.sqft) out.sqftBase = pl.house.sqftBase;
   }
   return out;
 };
@@ -398,6 +405,12 @@ const cmpN = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // h: this house's facts, c: the comp's; x: { mi, between, on, homeOn, roads: whether the roads are known }
 // Each check: { k, l, h, c, s: "ok" | "warn" | "bad" | "na", p: points off, t: what's different }. "bad" is outside the
 // rules (weak whatever else fits); big marks a difference a strong comp can't have.
+// Years between two houses. The federal list knows only the middle year of a block, which can be far from the house's own
+// year, so it is set only against the middle year of this house's block; without that, null: not known.
+function cmpYears(h, c) {
+  const a = c.yearAbout ? num(h.yearAbout ? h.year : h.block) : h.yearAbout ? 0 : num(h.year);
+  return a && num(c.year) ? num(c.year) - a : null;
+}
 function cmpGrade(h, c, x) {
   const out = [];
   const add = (k, l, hv, cv, s, p = 0, t = "", big = false) => out.push({ k, l, h: hv || "—", c: cv || "—", s, p, t, big });
@@ -436,7 +449,7 @@ function cmpGrade(h, c, x) {
   }
   const mo = cmpMonths(c.date);
   if (mo == null) add("date", "Sold", "", "", "na");
-  else if (mo > CMP_MAX_MONTHS + 0.1) add("date", "Sold", "Up to a year back", cmpDate(c.date), "bad", 30, `sold ${mo >= 23 ? `${Math.floor(mo / 12)} years` : `${Math.floor(mo)} months`} ago`);
+  else if (mo > CMP_MAX_MONTHS + 0.1) add("date", "Sold", "Up to a year back", cmpDate(c.date), "bad", 30, `sold ${mo >= 23 ? `${Math.round(mo / 12)} years` : `${Math.floor(mo)} months`} ago`);
   else if (mo > 9) add("date", "Sold", "", cmpDate(c.date), "warn", 8, `sold ${Math.floor(mo)} months ago`);
   else if (mo > 6) add("date", "Sold", "", cmpDate(c.date), "ok", 4);
   else add("date", "Sold", "", cmpDate(c.date), "ok");
@@ -480,16 +493,21 @@ function cmpGrade(h, c, x) {
   }
   if (!both(h.year, c.year)) add("year", "Year built", num(h.year) || "", num(c.year) || "", "na");
   else {
-    const d = num(c.year) - num(h.year);
+    const about = h.yearAbout || c.yearAbout;
+    const yr = (f) => (f.yearAbout ? `about ${f.year}` : f.year);
+    const d = cmpYears(h, c);
     const n = Math.abs(d);
-    add("year", "Year built", h.year, c.year, n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 5 : n <= 30 ? 10 : 18, n <= 10 ? "" : `${n} years ${d > 0 ? "newer" : "older"}`, n > 30);
+    if (d === null) add("year", "Year built", yr(h), yr(c), "na");
+    else if (about) add("year", "Year built", yr(h), yr(c), n <= 20 ? "ok" : "warn", n <= 20 ? 0 : 5, n <= 20 ? "" : `on a block about ${n} years ${d > 0 ? "newer" : "older"}`);
+    else add("year", "Year built", h.year, c.year, n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 5 : n <= 30 ? 10 : 18, n <= 10 ? "" : `${n} years ${d > 0 ? "newer" : "older"}`, n > 30);
   }
   const ft = (v) => (num(v) > 0 ? num(v).toLocaleString("en-US") : "");
   if (!both(num(h.sqft), num(c.sqft))) add("sqft", "Square feet", ft(h.sqft), ft(c.sqft), "na");
   else {
     const d = num(c.sqft) / num(h.sqft) - 1;
     const n = Math.round(Math.abs(d) * 100);
-    add("sqft", "Square feet", ft(h.sqft), ft(c.sqft), n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 6 : n <= 30 ? 12 : 22, n <= 10 ? "" : `${n}% ${d > 0 ? "bigger" : "smaller"}, so its price per sq ft runs ${d > 0 ? "low" : "high"}`, n > 25);
+    const sz = (f) => `${ft(f.sqft)}${f.sqftBase ? ", may include the basement" : ""}`;
+    add("sqft", "Square feet", sz(h), sz(c), n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 6 : n <= 30 ? 12 : 22, n <= 10 ? "" : `${n}% ${d > 0 ? "bigger" : "smaller"}, so its price per sq ft runs ${d > 0 ? "low" : "high"}`, n > 25);
   }
   if (!both(num(h.lot), num(c.lot))) add("lot", "Lot", ft(h.lot), ft(c.lot), "na");
   else {
