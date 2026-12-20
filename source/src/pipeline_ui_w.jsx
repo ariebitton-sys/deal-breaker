@@ -686,7 +686,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
           {tile(
             "blue",
             "home",
-            "By your comps",
+            "By Selected Comps",
             st && st.value ? fmt(st.value) : "—",
             st && st.value
               ? `${fmt(st.value / size)} per sq ft at its ${size.toLocaleString("en-US")} sq ft, ${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}`
@@ -712,7 +712,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
             "calc",
             "ARV in Flip analysis",
             num(arv) > 0 ? fmt(num(arv)) : "—",
-            num(arv) > 0 ? [vs(gap, "your comps"), vs(recGap, "the recorded sales")].filter(Boolean).join(", ") : "not entered yet",
+            num(arv) > 0 ? [vs(gap, "the selected comps"), vs(recGap, "the recorded sales")].filter(Boolean).join(", ") : "not entered yet",
             (gap != null && gap > 0.05) || (recR && num(arv) > recR.hi) ? "warn" : "",
           )}
         </div>
