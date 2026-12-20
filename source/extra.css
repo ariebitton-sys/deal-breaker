@@ -3100,3 +3100,14 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 
 /* v142: a rehab line priced per square foot or as a percent says how */
 .rp-per{display:block;font-size:calc(11px*var(--fs,1));color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* v143: the rehab drafted from the seller's photos */
+.rp-likely{display:inline-block;margin-inline-start:6px;padding:0 6px;border-radius:6px;background:#FFF4DC;color:#8A5A00;font-style:normal;font-weight:600;font-size:calc(10.5px*var(--fs,1));vertical-align:1px}
+.rp-note{display:block;font-size:calc(11px*var(--fs,1));color:var(--soft);white-space:normal;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.uw-ph{margin-top:10px;padding-top:10px;border-top:1px solid #E3E8EF}
+.uw-ph p .mute,.uw-found-b p.mute{color:var(--soft)}
+.uw-ph-more{margin-top:6px;font-size:calc(14px*var(--fs,1));color:var(--ink2)}
+.uw-ph-more p{margin:6px 0 0}
+.uw-ph-more summary{cursor:pointer;color:var(--navy2);font-weight:600}
+.uw-ph-more ul{margin:6px 0 0;padding-inline-start:18px}
+.uw-ph-more li{margin:2px 0;line-height:1.4}

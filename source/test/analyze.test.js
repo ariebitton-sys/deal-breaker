@@ -11,6 +11,13 @@ const assert = (c, msg) => {
   const A = "100 Sample St, Indianapolis, IN 46201";
   const B = "200 Example Ave, Indianapolis, IN 46219";
   drive.add(A + ".json", { address: A, sqft: 1300, yearBuilt: 1960, holdMonths: 0, arv: 230000, purchase: 120000, repairs: [], useRepairBuilder: false, manualRepair: 0, stage: "analyzing", photosUrl: "https://photos.example.com/album/1", mgmt: { found: { at: "2026-12-20T08:00:00Z", by: "Sample Wholesale", sent: "2026-12-19", ask: 120000, arv: 230000, condition: "Roof 5 yrs, water heater 5 yrs, furnace 10 yrs, AC 23 yrs" } } });
+  // v143: a deal the daily email workflow drafted: its rehab lines from the seller's photos, our ARV and the hold time
+  const C = "300 Model Rd, Indianapolis, IN 46227";
+  const R = (label, qty, note, likely) => ({ group: "Interior", label, price: label === "Flooring" ? 5 : label === "Contingency" ? 10 : label === "Furnace and A/C" ? 8500 : 12000, lump: true, qty, ...(label === "Flooring" ? { per: "sqft" } : label === "Contingency" ? { per: "pct" } : {}), ...(note ? { note } : {}), ...(likely ? { likely: true } : {}) });
+  drive.add(C + ".json", { address: C, sqft: 1200, yearBuilt: 1997, holdMonths: 5, arv: 240000, purchase: 140000, useRepairBuilder: true, manualRepair: 0, stage: "analyzing", photosUrl: "https://photos.example.com/album/3", savedBy: "automation",
+    repairs: [R("Kitchen", 1, "Dated oak cabinets and laminate counters (photo 9)"), R("Flooring", 1, "Worn carpet in the bedrooms"), R("Furnace and A/C", 1, "Likely: the age of the furnace and the AC is not known, and the house is from 1997 (29 years). Check at the inspection.", true), R("Tile work", 0, "not used"), R("Contingency", 1)],
+    mgmt: { found: { at: "2026-12-21T08:00:00Z", by: "Sample Wholesale", sent: "2026-12-20", ask: 140000, arv: 250000, ours: 240000, rehabFrom: "photos", hold: { months: 5, rehab: 2.5, dom: 30 },
+      photos: { total: 29150, n: 30, of: 64, overall: "moderate", finish: "standard_flip", basis: "Two renovated sales nearby had white cabinets and LVP.", notSeen: ["Roof from above", "Electrical panel"], risks: ["A stain in the hall bath ceiling", "The water heater has no label"], summary: "A dated 1997 ranch in sound shape." } } } });
   drive.add(B + ".json", { address: B, sqft: 1400, yearBuilt: 1975, holdMonths: 5, arv: 240000, purchase: 110000, repairs: [], useRepairBuilder: false, manualRepair: 40000, stage: "analyzing" });
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   const { doc, click, btn, settle, sleep, nav } = t;
@@ -75,6 +82,33 @@ const assert = (c, msg) => {
   const L = t.win.eval("DEFAULT_REPAIRS");
   const price = (re) => (L.find((r) => re.test(r.label)) || {}).price;
   assert(price(/^Furnace and A\/C$/) === 8500 && price(/^New hot water tank$/) === 1500 && price(/^Full bathroom/) === 5000 && price(/^Flooring$/) === 5 && price(/^Interior paint$/) === 2.75 && price(/^Roof$/) === 6 && price(/^Contingency$/) === 10 && !L.some((r) => /^Miscellaneous/.test(r.label)), "the price list as checked in December 2026");
+
+  console.log("3c. A deal drafted from the seller's photos: every number is in, and the lines say why");
+  await t.dash(/^Properties/);
+  const rc = row(/300 Model/);
+  const rcText = rc.textContent.replace(/\s+/g, " ");
+  assert(/\$140K \/ \$240K/.test(rcText) && /\$29K/.test(rcText) && /(A|B|C)[+-]?/.test(rcText) && !/Reject/.test(rcText), "Properties shows the grade, price, our ARV and the rehab, so the profit is there too: " + rcText.slice(0, 90));
+  await click(rc.querySelector(".dt-go"));
+  await wait();
+  const rehabHead = [...doc.querySelectorAll(".grp-head")].find((h) => /Rehab estimate/.test(h.textContent));
+  if (rehabHead && !doc.querySelector(".rp-per")) {
+    await click(rehabHead);
+    await wait();
+  }
+  const notes = [...doc.querySelectorAll(".rp-note")].map((n) => n.textContent);
+  assert(notes.includes("Dated oak cabinets and laminate counters (photo 9)") && notes.includes("Worn carpet in the bedrooms"), "each line in use says what the photos showed");
+  assert(!notes.includes("not used"), "a line not in use shows no note");
+  const lk = doc.querySelector(".rp-likely");
+  assert(lk && /Likely/.test(lk.textContent) && /Furnace and A\/C/.test(lk.parentNode.textContent), "the furnace and A/C line is marked as likely");
+  const ph2 = doc.querySelector(".uw-found .uw-ph");
+  assert(ph2 && /\$29,150 with a 10% contingency, a moderate rehab, from 30 photos of 64/.test(ph2.textContent), "the card says the total, the level and how many photos: " + (ph2 ? ph2.textContent.slice(0, 140) : ""));
+  assert(/Finish: a standard flip/.test(ph2.textContent) && /Not in the photos: Roof from above; Electrical panel/.test(ph2.textContent) && /and 2 things that could add cost/.test(ph2.textContent), "the finish, what was not seen and the risks");
+  await click(nav(/^Overview$/));
+  await wait();
+  const fc = doc.querySelector(".fnd").textContent;
+  assert(/Our ARV\$240,000, from the recorded sales, entered in the analysis/.test(fc) && /Rehab from the photos\$29,150, a moderate rehab, entered in the analysis/.test(fc) && /Hold time5 months: about 2.5 for the rehab, 30 days on the market here and a month to close/.test(fc), "the deal email card: our ARV, the rehab from the photos and the hold time");
+  assert(/estimated for you: check them in the Flip analysis/.test(fc), "it says the numbers were estimated, to be checked");
+  assert(doc.querySelector(".nx-uw") && /Check the numbers/.test(doc.querySelector(".nx-uw").textContent), "nothing missing: Next up only asks to check the numbers");
 
   console.log("4. Settings › Text size, on this device");
   const root = () => t.win.document.documentElement.style.getPropertyValue("--fs");

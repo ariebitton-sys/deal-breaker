@@ -933,7 +933,9 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
 function UwFound({ found, photosUrl }) {
   const f = found || {};
   const photos = /^https?:\/\//i.test(String(photosUrl || "")) ? photosUrl : "";
-  if (!f.condition && !photos && !(num(f.rehab) > 0)) return null;
+  const ph = f.photos && num(f.photos.total) > 0 ? f.photos : null;
+  if (!f.condition && !photos && !(num(f.rehab) > 0) && !ph) return null;
+  const list = (a) => (Array.isArray(a) ? a.filter(Boolean) : []);
   return (
     <section className="uw-found">
       <span className="dp-ico t-violet">
@@ -942,7 +944,36 @@ function UwFound({ found, photosUrl }) {
       <div className="uw-found-b">
         <b>For the rehab estimate, from the deal email</b>
         {f.condition ? <p dir="auto">{f.condition}</p> : <p className="mute">The email says nothing about the condition.</p>}
-        {num(f.rehab) > 0 && <p>{`The seller's rehab estimate: ${fmt(num(f.rehab))}`}</p>}
+        {num(f.rehab) > 0 && <p>{`The seller's rehab estimate: ${fmt(num(f.rehab))}${f.rehabFrom === "seller" ? ", entered below" : ""}`}</p>}
+        {/* v143: the estimate from the seller's photos, which filled the lines below */}
+        {ph && (
+          <div className="uw-ph">
+            <b>From the seller's photos</b>
+            <p>
+              {`${fmt(num(ph.total))} with a 10% contingency, ${UW_LEVEL[ph.overall] || "a rehab"}, from ${num(ph.n) || "the"} photos${num(ph.of) > num(ph.n) ? ` of ${num(ph.of)}` : ""}. The lines below are its draft: change any of them.`}
+            </p>
+            {ph.summary && <p className="mute">{ph.summary}</p>}
+            {(ph.finish || list(ph.notSeen).length > 0 || list(ph.risks).length > 0) && (
+              <details className="uw-ph-more">
+                <summary>{`The finish, what the photos miss${list(ph.risks).length ? ` and ${list(ph.risks).length} things that could add cost` : ""}`}</summary>
+                {ph.finish && (
+                  <p>
+                    {`Finish: ${UW_FINISH[ph.finish] || ph.finish}. `}
+                    <span className="mute">{ph.basis}</span>
+                  </p>
+                )}
+                {list(ph.notSeen).length > 0 && <p>{`Not in the photos: ${list(ph.notSeen).join("; ")}.`}</p>}
+                {list(ph.risks).length > 0 && (
+                  <ul>
+                    {list(ph.risks).map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                )}
+              </details>
+            )}
+          </div>
+        )}
       </div>
       {photos && (
         <a className="fnd-photos" href={photos} target="_blank" rel="noopener noreferrer" title="The seller's photos of the house">
@@ -952,6 +983,8 @@ function UwFound({ found, photosUrl }) {
     </section>
   );
 }
+const UW_LEVEL = { move_in_ready: "almost move-in ready", cosmetic: "a cosmetic rehab", moderate: "a moderate rehab", heavy: "a heavy rehab", gut: "a gut rehab" };
+const UW_FINISH = { rental: "rental grade", standard_flip: "a standard flip", upgraded: "upgraded" };
 
 // ---------- what the deal email said ----------
 // mgmt.found is written once, by Kappa's n8n workflow "Kappa · Indianapolis flip deals daily email", when it adds a
@@ -969,7 +1002,10 @@ function FoundCard({ found, onGo, photosUrl }) {
     ["Online estimate", n(f.estimate) && fmt(num(f.estimate))],
     ["Beds / baths", (n(f.beds) || n(f.baths)) && `${num(f.beds) || "—"} / ${num(f.baths) || "—"}`],
     ["Days on market in the zip", n(f.dom) && `${num(f.dom)}${n(f.domArea) ? `, area median ${num(f.domArea)}` : ""}`],
-    ["Seller's rehab estimate", n(f.rehab) && `${fmt(num(f.rehab))}, not entered in the analysis`],
+    ["Our ARV", n(f.ours) && `${fmt(num(f.ours))}, from the recorded sales${n(f.arv) && num(f.arv) < num(f.ours) ? "; the seller's lower ARV is the one entered" : ", entered in the analysis"}`],
+    ["Rehab from the photos", f.photos && n(f.photos.total) && `${fmt(num(f.photos.total))}, ${UW_LEVEL[f.photos.overall] || "a rehab"}, entered in the analysis`],
+    ["Seller's rehab estimate", n(f.rehab) && `${fmt(num(f.rehab))}, ${f.rehabFrom === "seller" ? "entered in the analysis" : "not entered in the analysis"}`],
+    ["Hold time", f.hold && n(f.hold.months) && `${num(f.hold.months)} months: about ${num(f.hold.rehab)} for the rehab, ${num(f.hold.dom)} days on the market here and a month to close`],
     ["Rent", n(f.rent) && `${fmt(num(f.rent))} a month`],
     ["Offers due", f.due && fmtDate(f.due)],
     ["Showing", f.showing],
@@ -986,7 +1022,7 @@ function FoundCard({ found, onGo, photosUrl }) {
       </div>
       <div className="dcard-b">
         <p className="fnd-by">
-          {f.by ? `${f.by} sent it on ${fmtDate(f.sent)}.` : `Sent on ${fmtDate(f.sent)}.`} Rehab and hold time are yours to fill in.
+          {f.by ? `${f.by} sent it on ${fmtDate(f.sent)}.` : `Sent on ${fmtDate(f.sent)}.`} {f.hold ? (f.rehabFrom ? "The rehab and hold time were estimated for you: check them in the Flip analysis." : "The hold time was estimated for you. The rehab is yours to fill in.") : "Rehab and hold time are yours to fill in."}
         </p>
         <dl className="fnd-g">
           {rows.map(([l, v]) => (

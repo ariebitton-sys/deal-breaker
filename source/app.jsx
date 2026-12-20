@@ -6162,9 +6162,10 @@ function App() {
                                       textOverflow: "ellipsis",
                                       whiteSpace: "nowrap",
                                     }}
-                                    title={r.label}
+                                    title={r.note ? `${r.label}: ${r.likely ? "likely. " : ""}${r.note}` : r.label}
                                   >
                                     {r.label}
+                                    {r.likely && <em className="rp-likely">Likely</em>}
                                     {r.per && (
                                       <small className="rp-per">
                                         {r.per === "pct"
@@ -6172,6 +6173,8 @@ function App() {
                                           : `$${num(r.price)} a sq ft × ${repairArea(r, sqft, repairLevelsNow) ? repairArea(r, sqft, repairLevelsNow).toLocaleString("en-US") : "?"} sq ft${r.per === "roof" ? (repairLevelsNow > 1 ? `, the house over ${repairLevelsNow} levels` : ", one level") : ""}`}
                                       </small>
                                     )}
+                                    {/* v143: why the line is in, from the seller's photos (the daily deal email workflow) */}
+                                    {r.note && num(r.qty) > 0 && <small className="rp-note">{r.note}</small>}
                                   </span>
                                   <div
                                     style={{
