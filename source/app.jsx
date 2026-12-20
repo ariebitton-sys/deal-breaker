@@ -71,161 +71,39 @@ const fmtK = (n) => {
   if (a >= 1000) return s + "$" + (a / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
   return s + "$" + Math.round(a);
 };
+// v142: Kappa's price list, checked in Dec 2026 against two Indianapolis contractor quotes (J and M for 7555 Haven Ct,
+// Your Choice Remodels for 4623 Carrollton Ave) and published Indianapolis prices. per "sqft": the price is per square foot
+// of the house; per "roof": per square foot of the house over its levels; per "pct": a percent of the other lines.
 const DEFAULT_REPAIRS = [
-  {
-    group: "Exterior",
-    label: "Clean Landscape",
-    price: 500,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Exterior",
-    label: "All new landscape",
-    price: 2000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Exterior",
-    label: "Windows ($600 ea)",
-    price: 600,
-    lump: false,
-    qty: 0,
-  },
-  {
-    group: "Exterior",
-    label: "New Garage Door",
-    price: 1700,
-    lump: false,
-    qty: 0,
-  },
-  {
-    group: "Interior",
-    label: "Kitchen",
-    price: 12000,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Interior",
-    label: "Light Kitchen Update",
-    price: 6000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Interior",
-    label: "Full Bathroom ($4k ea)",
-    price: 4000,
-    lump: false,
-    qty: 1,
-  },
-  {
-    group: "Interior",
-    label: "Half Bathroom ($3k ea)",
-    price: 3000,
-    lump: false,
-    qty: 0,
-  },
-  {
-    group: "Interior",
-    label: "Flooring",
-    price: 5000,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Interior",
-    label: "Tile Work",
-    price: 3500,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Interior",
-    label: "Interior Paint",
-    price: 5000,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Interior",
-    label: "Exterior Paint",
-    price: 4000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Interior",
-    label: "New doors and trim",
-    price: 3000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Mechanicals",
-    label: "Furnace and A/C",
-    price: 7000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Mechanicals",
-    label: "Roof",
-    price: 6000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Mechanicals",
-    label: "All new lighting",
-    price: 1500,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Mechanicals",
-    label: "New Panel",
-    price: 3000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Mechanicals",
-    label: "New Hot Water Tank",
-    price: 1000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Other",
-    label: "Finish Basement",
-    price: 8000,
-    lump: true,
-    qty: 0,
-  },
-  {
-    group: "Other",
-    label: "Cosmetic Demo",
-    price: 2500,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Other",
-    label: "Cleaning",
-    price: 350,
-    lump: true,
-    qty: 1,
-  },
-  {
-    group: "Other",
-    label: "Miscellaneous",
-    price: 5000,
-    lump: true,
-    qty: 1,
-  },
+  { group: "Exterior", label: "Clean landscape", price: 1000, lump: true, qty: 1 },
+  { group: "Exterior", label: "All new landscape", price: 2000, lump: true, qty: 0 },
+  { group: "Exterior", label: "Windows ($600 ea)", price: 600, lump: false, qty: 0 },
+  { group: "Exterior", label: "New garage door", price: 1700, lump: false, qty: 0 },
+  { group: "Exterior", label: "Siding and trim", price: 7500, lump: true, qty: 0 },
+  { group: "Exterior", label: "Exterior paint", price: 4000, lump: true, qty: 0 },
+  { group: "Interior", label: "Kitchen", price: 12000, lump: true, qty: 1 },
+  { group: "Interior", label: "Light kitchen update", price: 6000, lump: true, qty: 0 },
+  { group: "Interior", label: "Full bathroom ($5k ea)", price: 5000, lump: false, qty: 1 },
+  { group: "Interior", label: "Tile shower bath ($6.5k ea)", price: 6500, lump: false, qty: 0 },
+  { group: "Interior", label: "Half bathroom ($3k ea)", price: 3000, lump: false, qty: 0 },
+  { group: "Interior", label: "Flooring", price: 5, per: "sqft", lump: true, qty: 1 },
+  { group: "Interior", label: "Tile work", price: 3500, lump: true, qty: 0 },
+  { group: "Interior", label: "Drywall repair and finish", price: 5000, lump: true, qty: 0 },
+  { group: "Interior", label: "Interior paint", price: 2.75, per: "sqft", lump: true, qty: 1 },
+  { group: "Interior", label: "New doors and trim", price: 3000, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "Furnace and A/C", price: 8500, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "Roof", price: 6, per: "roof", lump: true, qty: 0 },
+  { group: "Mechanicals", label: "All new lighting", price: 2500, lump: true, qty: 1 },
+  { group: "Mechanicals", label: "New panel", price: 3000, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "Rewire with 200A panel", price: 9000, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "Plumbing relocation", price: 3000, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "New PEX lines and drains", price: 8900, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "New hot water tank", price: 1500, lump: true, qty: 0 },
+  { group: "Other", label: "Finish basement", price: 8000, lump: true, qty: 0 },
+  { group: "Other", label: "Cosmetic demo", price: 3000, lump: true, qty: 1 },
+  { group: "Other", label: "Cleaning", price: 350, lump: true, qty: 1 },
+  { group: "Other", label: "Permits (allowance)", price: 2000, lump: true, qty: 0 },
+  { group: "Other", label: "Contingency", price: 10, per: "pct", lump: true, qty: 1 },
 ];
 const DARK_T = {
   teal: "#21b0bf",
@@ -3885,10 +3763,14 @@ function App() {
       setDriveMsg("❌ " + e.message);
     }
   };
+  // v142: lines priced per square foot or as a percent need the house's size and levels
+  const repairLevelsNow = repairLevels(mgmt);
+  const priced = useMemo(() => repairPriced(repairs, sqft, repairLevelsNow), [repairs, sqft, repairLevelsNow]);
   const repairTotal = useMemo(() => {
     if (!useRepairBuilder) return manualRepair;
-    return repairs.reduce((s, r) => s + (r.lump ? (r.qty > 0 ? r.price : 0) : r.qty * r.price), 0);
-  }, [repairs, useRepairBuilder, manualRepair]);
+    return priced.total;
+  }, [priced, useRepairBuilder, manualRepair]);
+  const repairsPriced = useMemo(() => repairs.map((r) => ({ ...r, amount: priced.cost(r) })), [repairs, priced]);
   const dealInputs = {
     rehabFunding,
     purchaseLender,
@@ -5323,7 +5205,7 @@ function App() {
         return [labelOv[t.key] || t.label, typ === "pct" ? val + "%" : "flat", n(typ === "pct" ? (val / 100) * basis : val)];
       });
     const repairRows = useRepairBuilder
-      ? repairs.filter((r) => r.qty > 0).map((r) => [r.group, r.label, r.lump ? "lump" : r.qty, n(r.price), n(r.lump ? r.price : r.qty * r.price)])
+      ? repairs.filter((r) => r.qty > 0).map((r) => [r.group, r.label, r.per ? repairUnit(r) : r.lump ? "lump" : r.qty, n(r.price), n(priced.cost(r))])
       : [["Manual total", "", "", "", n(manualRepair)]];
     const zillow = address.trim() ? `https://www.zillow.com/homes/${encodeURIComponent(address.trim())}_rb/` : "";
     const rows = [
@@ -5710,7 +5592,7 @@ function App() {
           initialSource={aiModal.source || null}
           driveApi={driveApi}
           ctx={{ connected: !!accessToken && !!settings.folderId, dealDocs: mgmt.docs }}
-          budgetLines={rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs, useRepairBuilder, repairTotal }).lines}
+          budgetLines={rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs: repairsPriced, useRepairBuilder, repairTotal }).lines}
           onApply={applyInvoice}
           onClose={() => setAiModal(null)}
           onOpenSettings={() => {
@@ -6280,8 +6162,16 @@ function App() {
                                       textOverflow: "ellipsis",
                                       whiteSpace: "nowrap",
                                     }}
+                                    title={r.label}
                                   >
                                     {r.label}
+                                    {r.per && (
+                                      <small className="rp-per">
+                                        {r.per === "pct"
+                                          ? `${num(r.price)}% of the other lines`
+                                          : `$${num(r.price)} a sq ft × ${repairArea(r, sqft, repairLevelsNow) ? repairArea(r, sqft, repairLevelsNow).toLocaleString("en-US") : "?"} sq ft${r.per === "roof" ? (repairLevelsNow > 1 ? `, the house over ${repairLevelsNow} levels` : ", one level") : ""}`}
+                                      </small>
+                                    )}
                                   </span>
                                   <div
                                     style={{
@@ -6290,7 +6180,7 @@ function App() {
                                       gap: 1,
                                       flexShrink: 0,
                                     }}
-                                    title="Unit price — click to edit"
+                                    title={r.per === "pct" ? "Percent of the other lines — click to edit" : r.per ? "Price per square foot — click to edit" : "Unit price — click to edit"}
                                   >
                                     <span
                                       style={{
@@ -6298,14 +6188,14 @@ function App() {
                                         color: T.txtMute,
                                       }}
                                     >
-                                      $
+                                      {r.per === "pct" ? "%" : "$"}
                                     </span>
                                     <input
                                       type="number"
                                       onFocus={(e) => e.target.select()}
                                       value={r.price}
                                       min={0}
-                                      step={100}
+                                      step={r.per === "pct" ? 1 : r.per ? 0.25 : 100}
                                       onChange={(e) => updateRepair(i, "price", parseFloat(e.target.value) || 0)}
                                       style={{
                                         width: 66,
@@ -6330,7 +6220,7 @@ function App() {
                                       flexShrink: 0,
                                     }}
                                   >
-                                    {fmt(r.lump ? (r.qty > 0 ? r.price : 0) : r.qty * r.price)}
+                                    {fmt(priced.cost(r))}
                                   </span>
                                 </div>
                               ),
@@ -6819,7 +6709,7 @@ function App() {
             stage={stage}
             mgmt={mgmt}
             upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
-            repairs={repairs}
+            repairs={repairsPriced}
             useRepairBuilder={useRepairBuilder}
             repairTotal={repairTotal}
             onGo={goProject}

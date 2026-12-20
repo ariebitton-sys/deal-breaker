@@ -405,9 +405,30 @@ const DEFAULTS = {
   // project manager: a % of the rehab estimate or a fixed amount; paid out of pocket, no interest
   pm: { type: "pct", val: 0 },
 };
+// v142: a rehab line is a fixed amount, a count times a price, a price per square foot of the house ("sqft") or of its roof
+// ("roof": the house over its levels), or a percent of the other lines ("pct", a contingency).
+function repairLevels(mgmt) {
+  const m = mgmt || {};
+  const rs = (m.research && m.research.facts) || {};
+  const v = num((m.compHome || {}).levels) || num(cmpLevels(rs.stories ? rs.stories.v : "")) || num(cmpLevels((m.found || {}).levels));
+  return v >= 1 && v <= 4 ? v : 1;
+}
+function repairArea(r, sqft, levels) {
+  const s = num(sqft);
+  if (r.per === "roof") return s > 0 ? Math.round(s / (num(levels) >= 1 ? num(levels) : 1)) : 0;
+  return s > 0 ? s : 0;
+}
+const repairUnit = (r) => (r.per === "pct" ? "% of the rest" : r.per === "roof" ? "per sq ft of roof" : r.per === "sqft" ? "per sq ft" : r.lump ? "lump" : "each");
+function repairPriced(repairs, sqft, levels) {
+  const rs = repairs || [];
+  const one = (r) => (!(num(r.qty) > 0) ? 0 : r.per === "sqft" || r.per === "roof" ? Math.round(num(r.price) * repairArea(r, sqft, levels)) : r.lump ? num(r.price) : num(r.qty) * num(r.price));
+  const base = rs.filter((r) => r.per !== "pct").reduce((t, r) => t + one(r), 0);
+  const cost = (r) => (r.per === "pct" ? (num(r.qty) > 0 ? Math.round((base * num(r.price)) / 100) : 0) : one(r));
+  return { total: rs.reduce((t, r) => t + cost(r), 0), cost, base };
+}
 const repairTotalOf = (d) => {
   if (!d.useRepairBuilder) return d.manualRepair || 0;
-  return (d.repairs || DEFAULT_REPAIRS).reduce((s, r) => s + (r.lump ? (r.qty > 0 ? r.price : 0) : r.qty * r.price), 0);
+  return repairPriced(d.repairs || DEFAULT_REPAIRS, d.sqft, repairLevels(d.mgmt)).total;
 };
 function inputsFromState(d) {
   const g = (k) => (d[k] !== undefined && d[k] !== null ? d[k] : DEFAULTS[k]);

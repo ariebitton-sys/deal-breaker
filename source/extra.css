@@ -3097,3 +3097,6 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 
 /* v141: with bigger text the legend under the bar goes to one column before its numbers run into each other */
 .rail-legend{grid-template-columns:repeat(auto-fill,minmax(calc(136px*var(--fs,1)),1fr))}
+
+/* v142: a rehab line priced per square foot or as a percent says how */
+.rp-per{display:block;font-size:calc(11px*var(--fs,1));color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

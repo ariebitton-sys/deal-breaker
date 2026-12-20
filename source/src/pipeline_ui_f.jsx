@@ -1600,7 +1600,7 @@ function rehabBudgetLines({ milestones, repairs, useRepairBuilder, repairTotal }
   if (ms.some((x) => num(x.budget) > 0))
     return { kind: "milestones", lines: ms.map((x) => ({ key: "ms:" + x.id, label: x.label, budget: num(x.budget), status: x.status, pk: x.pk || "", items: x.items || [], scaled: !!x.scaled })) };
   if (useRepairBuilder) {
-    const items = (repairs || []).filter((r) => r.qty > 0).map((r) => ({ key: `ri:${r.group}/${r.label}`, label: r.label, group: r.group, budget: r.lump ? r.price : r.qty * r.price }));
+    const items = (repairs || []).filter((r) => r.qty > 0).map((r) => ({ key: `ri:${r.group}/${r.label}`, label: r.label, group: r.group, budget: r.amount != null ? r.amount : r.lump ? r.price : r.qty * r.price }));
     if (items.length) return { kind: "items", lines: items };
   }
   return { kind: "total", lines: [{ key: "rehab", label: "Rehab (one total)", budget: repairTotal }] };

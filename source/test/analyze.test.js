@@ -57,6 +57,25 @@ const assert = (c, msg) => {
   assert(/Check the numbers/.test(step().textContent) && /grade/.test(step().textContent) && !step().querySelector(".nx-uw-btn.go"), "with nothing missing: check the numbers, with the grade, and a quiet button");
   assert(/Make an offer/.test(doc.querySelector(".nx").textContent), "the offer step stays");
 
+  console.log("3b. The checked price list: per square foot, per square foot of roof, and a contingency");
+  const P = t.win.repairPriced(
+    [
+      { label: "Kitchen", price: 12000, lump: true, qty: 1 },
+      { label: "Full bathroom", price: 5000, lump: false, qty: 2 },
+      { label: "Flooring", price: 5, per: "sqft", lump: true, qty: 1 },
+      { label: "Roof", price: 6, per: "roof", lump: true, qty: 1 },
+      { label: "Windows", price: 600, lump: false, qty: 0 },
+      { label: "Contingency", price: 10, per: "pct", lump: true, qty: 1 },
+    ],
+    1400,
+    2,
+  );
+  assert(P.base === 12000 + 10000 + 7000 + 4200 && P.total === Math.round(P.base * 1.1), "flooring at $5 a sq ft of 1,400, the roof over two levels, and 10% on top: " + P.total);
+  assert(t.win.repairLevels({ found: { levels: "1.5" } }) === 1.5 && t.win.repairLevels({}) === 1, "levels from what is known, else one");
+  const L = t.win.eval("DEFAULT_REPAIRS");
+  const price = (re) => (L.find((r) => re.test(r.label)) || {}).price;
+  assert(price(/^Furnace and A\/C$/) === 8500 && price(/^New hot water tank$/) === 1500 && price(/^Full bathroom/) === 5000 && price(/^Flooring$/) === 5 && price(/^Interior paint$/) === 2.75 && price(/^Roof$/) === 6 && price(/^Contingency$/) === 10 && !L.some((r) => /^Miscellaneous/.test(r.label)), "the price list as checked in December 2026");
+
   console.log("4. Settings › Text size, on this device");
   const root = () => t.win.document.documentElement.style.getPropertyValue("--fs");
   assert(root() === "1.1", "Large unless another size was picked");
