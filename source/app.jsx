@@ -489,7 +489,7 @@ const bs = (bg, color) => ({
   borderRadius: 6,
   border: `1px solid ${T.border}`,
   cursor: "pointer",
-  fontSize: 13,
+  fontSize: 14,
   fontWeight: 600,
   fontFamily: FONT,
   background: bg === T.glass ? "#FFFFFF" : bg,
@@ -501,7 +501,7 @@ const ss = {
   padding: "8px 10px",
   border: `1px solid ${SITE_T.border}`,
   borderRadius: 6,
-  fontSize: 13.5,
+  fontSize: 14.5,
   fontFamily: FONT,
   background: SITE_T.inputBg,
   color: SITE_T.txt,
@@ -524,7 +524,7 @@ function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent 
         <span
           style={{
             display: "block",
-            fontSize: 12.5,
+            fontSize: 13.5,
             color: T.txtDim,
             marginBottom: 5,
             fontWeight: 500,
@@ -551,7 +551,7 @@ function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent 
             style={{
               padding: "9px 9px",
               color: T.txtMute,
-              fontSize: 13,
+              fontSize: 14,
               fontFamily: MONO,
               display: "flex",
               alignItems: "center",
@@ -582,7 +582,7 @@ function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent 
             border: "none",
             outline: "none",
             padding: "8px 8px",
-            fontSize: 15,
+            fontSize: 16,
             fontWeight: 500,
             fontFamily: MONO,
             background: "transparent",
@@ -595,7 +595,7 @@ function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent 
             style={{
               padding: "9px 10px",
               color: T.txtMute,
-              fontSize: 12,
+              fontSize: 13,
               display: "flex",
               alignItems: "center",
             }}
@@ -608,7 +608,7 @@ function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent 
         <span
           style={{
             display: "block",
-            fontSize: 10.5,
+            fontSize: 11.5,
             color: T.txtMute,
             marginTop: 4,
             fontFamily: MONO,
@@ -633,7 +633,7 @@ function LR({ label, value, strong, accent, neg }) {
     >
       <span
         style={{
-          fontSize: 13,
+          fontSize: 14,
           color: strong ? T.txt : T.txtDim,
           fontWeight: strong ? 600 : 400,
         }}
@@ -651,7 +651,7 @@ function LR({ label, value, strong, accent, neg }) {
       </span>
       <span
         style={{
-          fontSize: strong ? 15 : 13.5,
+          fontSize: strong ? 16 : 14.5,
           fontWeight: strong ? 700 : 500,
           color: accent || T.txt,
           fontFamily: MONO,
@@ -700,7 +700,7 @@ function Panel({ title, kicker, children, accent, right, icon, tone }) {
           <h2
             style={{
               margin: 0,
-              fontSize: 15.5,
+              fontSize: 16.5,
               color: T.txt,
               fontWeight: 700,
               letterSpacing: "-0.005em",
@@ -712,7 +712,7 @@ function Panel({ title, kicker, children, accent, right, icon, tone }) {
           {kicker && (
             <span
               style={{
-                fontSize: 12.5,
+                fontSize: 13.5,
                 color: T.txtMute,
               }}
             >
@@ -740,7 +740,7 @@ function Kpi({ label, value, tone, big, hint, desc }) {
     >
       <div
         style={{
-          fontSize: 12.5,
+          fontSize: 13.5,
           color: T.txtDim,
           fontWeight: 500,
           marginBottom: 4,
@@ -763,7 +763,7 @@ function Kpi({ label, value, tone, big, hint, desc }) {
       {hint && (
         <div
           style={{
-            fontSize: 11.5,
+            fontSize: 12.5,
             color: T.txtMute,
             marginTop: 3,
           }}
@@ -791,7 +791,7 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
           gridTemplateColumns: "1fr 70px 88px",
           gap: 8,
           padding: "0 2px 6px",
-          fontSize: 10,
+          fontSize: 11,
           color: T.txtMute,
           letterSpacing: "0",
           fontWeight: 700,
@@ -833,7 +833,7 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
           >
             <span
               style={{
-                fontSize: 12.5,
+                fontSize: 13.5,
                 color: T.txt,
               }}
             >
@@ -903,7 +903,7 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
                   padding: "5px 6px",
                   border: `1px solid ${T.border}`,
                   borderRadius: 7,
-                  fontSize: 12,
+                  fontSize: 13,
                   fontFamily: MONO,
                   background: T.inputBg,
                   color: T.txt,
@@ -928,7 +928,7 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
                   border: `1px solid ${T.border}`,
                   background: T.glass,
                   color: effType === "pct" ? accent : T.txtDim,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: 800,
                   fontFamily: MONO,
                   cursor: "pointer",
@@ -942,7 +942,7 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
               <span
                 style={{
                   gridColumn: "1 / -1",
-                  fontSize: 10,
+                  fontSize: 11,
                   color: T.txtMute,
                   fontFamily: MONO,
                   textAlign: "right",
@@ -1369,7 +1369,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
           <span
             style={{
               display: "block",
-              fontSize: 11,
+              fontSize: 12,
               color: T.txtDim,
               marginBottom: 5,
               fontWeight: 600,
@@ -1385,7 +1385,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             style={{
               ...ss,
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 13,
             }}
           />
         </label>
@@ -1398,7 +1398,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
           <span
             style={{
               display: "block",
-              fontSize: 11,
+              fontSize: 12,
               color: T.txtDim,
               marginBottom: 5,
               fontWeight: 600,
@@ -1414,13 +1414,13 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             style={{
               ...ss,
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 13,
             }}
           />
           <span
             style={{
               display: "block",
-              fontSize: 10.5,
+              fontSize: 11.5,
               color: T.txtMute,
               marginTop: 4,
             }}
@@ -1438,7 +1438,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
           <span
             style={{
               display: "block",
-              fontSize: 11,
+              fontSize: 12,
               color: T.txtDim,
               marginBottom: 5,
               fontWeight: 600,
@@ -1454,13 +1454,13 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             style={{
               ...ss,
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 13,
             }}
           />
           <span
             style={{
               display: "block",
-              fontSize: 10.5,
+              fontSize: 11.5,
               color: T.txtMute,
               marginTop: 4,
             }}
@@ -1477,7 +1477,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
           <span
             style={{
               display: "block",
-              fontSize: 11,
+              fontSize: 12,
               color: T.txtDim,
               marginBottom: 5,
               fontWeight: 600,
@@ -1503,7 +1503,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
               style={{
                 ...ss,
                 fontFamily: MONO,
-                fontSize: 12,
+                fontSize: 13,
               }}
             />
             <button
@@ -1513,13 +1513,13 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
                 setKeyTest({ busy: true, text: "Testing\u2026" });
                 setKeyTest(await testAnthropicKey(cleanKey));
               }}
-              style={{ ...bs(T.glass, T.teal), whiteSpace: "nowrap", fontSize: 12, padding: "6px 12px" }}
+              style={{ ...bs(T.glass, T.teal), whiteSpace: "nowrap", fontSize: 13, padding: "6px 12px" }}
             >
               Test key
             </button>
           </div>
           {cleanKey && (
-            <span style={{ display: "block", fontSize: 10.5, color: looksLikeAnthropicKey(cleanKey) ? T.txtMute : T.red, marginTop: 4, fontFamily: MONO }}>
+            <span style={{ display: "block", fontSize: 11.5, color: looksLikeAnthropicKey(cleanKey) ? T.txtMute : T.red, marginTop: 4, fontFamily: MONO }}>
               {maskKey(cleanKey)}
               {!looksLikeAnthropicKey(cleanKey) &&
                 " \u2014 doesn't look like a full key. Keys start with sk-ant- and are about 100 characters; the keys list in the Console shows only a shortened version."}
@@ -1529,7 +1529,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
             <span
               style={{
                 display: "block",
-                fontSize: 11.5,
+                fontSize: 12.5,
                 fontWeight: 700,
                 marginTop: 4,
                 color: keyTest.busy ? T.txtDim : keyTest.ok ? T.green : T.red,
@@ -1541,7 +1541,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
           <span
             style={{
               display: "block",
-              fontSize: 10.5,
+              fontSize: 11.5,
               color: T.txtMute,
               marginTop: 4,
               lineHeight: 1.5,
@@ -1583,7 +1583,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
           )}
           {link && (
             <div className="set-invite">
-              <button type="button" onClick={copyInvite} style={{ ...bs(T.glass, T.teal), fontSize: 12, padding: "6px 12px" }}>
+              <button type="button" onClick={copyInvite} style={{ ...bs(T.glass, T.teal), fontSize: 13, padding: "6px 12px" }}>
                 {copied === "ok" ? "Invite link copied" : "Copy invite link"}
               </button>
               <span>For a new member: share the deals folder with their Kappa Google account, then send them this link.</span>
@@ -1653,7 +1653,7 @@ function PropertyMapCard({ address, apiKey }) {
           padding: 20,
           textAlign: "center",
           color: T.txtMute,
-          fontSize: 12,
+          fontSize: 13,
           lineHeight: 1.6,
         }}
       >
@@ -1668,7 +1668,7 @@ function PropertyMapCard({ address, apiKey }) {
           padding: 20,
           textAlign: "center",
           color: T.txtMute,
-          fontSize: 12,
+          fontSize: 13,
         }}
       >
         Enter a property address above to preview the map.
@@ -1748,7 +1748,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
         <h2
           style={{
             margin: 0,
-            fontSize: 12.5,
+            fontSize: 13.5,
             letterSpacing: "0",
             color: T.txt,
             fontWeight: 700,
@@ -1783,14 +1783,14 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
               <div
                 style={{
                   fontWeight: 700,
-                  fontSize: 15,
+                  fontSize: 16,
                 }}
               >
                 View on Zillow
               </div>
               <div
                 style={{
-                  fontSize: 12,
+                  fontSize: 13,
                   color: T.txtMute,
                   marginTop: 3,
                 }}
@@ -1803,7 +1803,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
           <div
             style={{
               color: T.txtMute,
-              fontSize: 12,
+              fontSize: 13,
               textAlign: "center",
               padding: "0 10px",
             }}
@@ -1850,7 +1850,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
                   borderRadius: 8,
                   color: T.txt,
                   padding: "7px 9px",
-                  fontSize: 12.5,
+                  fontSize: 13.5,
                   boxSizing: "border-box",
                 }}
               />
@@ -1859,7 +1859,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
               onClick={save}
               style={{
                 ...bs(T.teal, "#FFFFFF"),
-                fontSize: 11,
+                fontSize: 12,
                 padding: "6px 11px",
               }}
             >
@@ -1872,7 +1872,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
               }}
               style={{
                 ...bs(T.glass, T.txtDim),
-                fontSize: 11,
+                fontSize: 12,
                 padding: "6px 9px",
               }}
             >
@@ -1915,14 +1915,14 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
                 <div
                   style={{
                     fontWeight: 700,
-                    fontSize: 15,
+                    fontSize: 16,
                   }}
                 >
                   Photos folder
                 </div>
                 <div
                   style={{
-                    fontSize: 12,
+                    fontSize: 13,
                     color: T.txtMute,
                     marginTop: 3,
                     whiteSpace: "nowrap",
@@ -1941,7 +1941,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
                 background: "transparent",
                 border: "none",
                 cursor: "pointer",
-                fontSize: 13,
+                fontSize: 14,
                 color: T.txtMute,
                 padding: 2,
               }}
@@ -1955,7 +1955,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
                 background: "transparent",
                 border: "none",
                 cursor: "pointer",
-                fontSize: 15,
+                fontSize: 16,
                 color: T.txtMute,
                 padding: 2,
               }}
@@ -1990,7 +1990,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
               <div
                 style={{
                   fontWeight: 700,
-                  fontSize: 15,
+                  fontSize: 16,
                   color: T.txtDim,
                 }}
               >
@@ -1998,7 +1998,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
               </div>
               <div
                 style={{
-                  fontSize: 12,
+                  fontSize: 13,
                   color: T.txtMute,
                   marginTop: 3,
                 }}
@@ -2062,7 +2062,7 @@ function ProfitBar({ m, arv }) {
     display: "flex",
     alignItems: "center",
     gap: 5,
-    fontSize: 10.5,
+    fontSize: 11.5,
     color: T.txtDim,
   };
   return (
@@ -4690,7 +4690,7 @@ function App() {
     setDriveMsg("✓ Statement applied");
     clearMsgLater(2500);
   };
-  const openFromPortfolio = (f) => loadDeal(f);
+  const openFromPortfolio = (f, opts) => loadDeal(f, opts);
   const navCounts = stageCounts(driveFiles, summaries);
   // standard tasks a purchased property gets (insurance), as soon as the deal is in rehab
   useEffect(() => {
@@ -5456,7 +5456,7 @@ function App() {
           >
             <div
               style={{
-                fontSize: 11,
+                fontSize: 12,
                 letterSpacing: "0",
                 color: T.txtDim,
                 fontWeight: 700,
@@ -5477,7 +5477,7 @@ function App() {
             <p
               style={{
                 margin: "0 0 20px",
-                fontSize: 13.5,
+                fontSize: 14.5,
                 lineHeight: 1.55,
                 color: T.txtDim,
               }}
@@ -6145,7 +6145,7 @@ function App() {
                         style={{
                           padding: "7px 16px",
                           borderRadius: 4,
-                          fontSize: 12.5,
+                          fontSize: 13.5,
                           fontWeight: 700,
                           cursor: "pointer",
                           fontFamily: FONT,
@@ -6178,7 +6178,7 @@ function App() {
                         <div key={g}>
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: 700,
                               letterSpacing: "0",
                               color: T.tealLt,
@@ -6213,7 +6213,7 @@ function App() {
                                       padding: "4px 5px",
                                       border: `1px solid ${T.border}`,
                                       borderRadius: 7,
-                                      fontSize: 12,
+                                      fontSize: 13,
                                       fontFamily: MONO,
                                       background: T.inputBg,
                                       color: T.txt,
@@ -6223,7 +6223,7 @@ function App() {
                                   <span
                                     style={{
                                       flex: 1,
-                                      fontSize: 12,
+                                      fontSize: 13,
                                       color: r.qty > 0 ? T.txt : T.txtMute,
                                       minWidth: 0,
                                       overflow: "hidden",
@@ -6244,7 +6244,7 @@ function App() {
                                   >
                                     <span
                                       style={{
-                                        fontSize: 9,
+                                        fontSize: 10,
                                         color: T.txtMute,
                                       }}
                                     >
@@ -6262,7 +6262,7 @@ function App() {
                                         padding: "3px 5px",
                                         border: `1px solid ${T.border}`,
                                         borderRadius: 6,
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         fontFamily: MONO,
                                         background: T.inputBg,
                                         color: T.txtDim,
@@ -6272,7 +6272,7 @@ function App() {
                                   </div>
                                   <span
                                     style={{
-                                      fontSize: 12,
+                                      fontSize: 13,
                                       color: r.qty > 0 ? T.teal : T.txtMute,
                                       fontFamily: MONO,
                                       width: 54,
@@ -6299,7 +6299,7 @@ function App() {
                   <div className="pm-row">
                     {/* v112: Fixed amount first; labelled like the fee field beside it, so the two line up */}
                     <div className="pm-how">
-                      <span style={{ display: "block", fontSize: 12.5, color: T.txtDim, marginBottom: 5, fontWeight: 500, fontFamily: LFONT }}>Fee set as</span>
+                      <span style={{ display: "block", fontSize: 13.5, color: T.txtDim, marginBottom: 5, fontWeight: 500, fontFamily: LFONT }}>Fee set as</span>
                       <div className="seg" role="group" aria-label="How the fee is set">
                         <button className={pm.type === "flat" ? "on" : ""} onClick={() => setPm({ type: "flat", val: pm.type === "flat" ? pm.val : 0 })}>
                           Fixed amount
@@ -6329,7 +6329,7 @@ function App() {
                 </Group>
                 <Group id="financing" title="Financing" sub={financingSub} total={fmt(m.totalFinancing)}>
                   <div style={{ marginBottom: 12 }}>
-                    <span style={{ display: "block", fontSize: 11, color: T.txtDim, marginBottom: 5, fontWeight: 600 }}>Purchase loan from</span>
+                    <span style={{ display: "block", fontSize: 12, color: T.txtDim, marginBottom: 5, fontWeight: 600 }}>Purchase loan from</span>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-label="Purchase loan from">
                       {[
                         ["lender", "Outside lender"],
@@ -6351,7 +6351,7 @@ function App() {
                           style={{
                             padding: "7px 14px",
                             borderRadius: 4,
-                            fontSize: 12.5,
+                            fontSize: 13.5,
                             fontWeight: 700,
                             cursor: "pointer",
                             fontFamily: FONT,
@@ -6365,7 +6365,7 @@ function App() {
                       ))}
                     </div>
                     {purchaseLender === "kappa" && (
-                      <span style={{ display: "block", fontSize: 10.5, color: T.txtMute, marginTop: 4, fontFamily: MONO }}>
+                      <span style={{ display: "block", fontSize: 11.5, color: T.txtMute, marginTop: 4, fontFamily: MONO }}>
                         the Financing card tracks Kappa's balance: what is spent, from each payment's date
                       </span>
                     )}
@@ -6424,7 +6424,7 @@ function App() {
                     <span
                       style={{
                         display: "block",
-                        fontSize: 11,
+                        fontSize: 12,
                         color: T.txtDim,
                         marginBottom: 5,
                         letterSpacing: "0",
@@ -6444,7 +6444,7 @@ function App() {
                           style={{
                             padding: "7px 14px",
                             borderRadius: 4,
-                            fontSize: 12.5,
+                            fontSize: 13.5,
                             fontWeight: 700,
                             cursor: "pointer",
                             fontFamily: FONT,
@@ -6457,7 +6457,7 @@ function App() {
                         </button>
                       ))}
                     </div>
-                    <span style={{ display: "block", fontSize: 10.5, color: T.txtMute, marginTop: 4, fontFamily: MONO }}>
+                    <span style={{ display: "block", fontSize: 11.5, color: T.txtMute, marginTop: 4, fontFamily: MONO }}>
                       {rehabFunding === "draws"
                         ? `interest only from each draw date, avg ${Number.isFinite(m.rehabMonthsOutstanding) ? m.rehabMonthsOutstanding.toFixed(1) : "—"} of ${holdMonths} mo outstanding`
                         : `full rehab amount advanced at closing, interest for all ${holdMonths} mo`}
@@ -6503,7 +6503,7 @@ function App() {
                     >
                       <span
                         style={{
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: 700,
                           letterSpacing: "0",
                           color: T.violet,
@@ -6514,7 +6514,7 @@ function App() {
                       {investorAuto ? (
                         <span
                           style={{
-                            fontSize: 9,
+                            fontSize: 10,
                             fontWeight: 800,
                             letterSpacing: "0",
                             padding: "2px 7px",
@@ -6530,7 +6530,7 @@ function App() {
                           onClick={() => setInvestorAuto(true)}
                           title="Re-enable automatic calculation"
                           style={{
-                            fontSize: 9,
+                            fontSize: 10,
                             fontWeight: 800,
                             letterSpacing: "0",
                             padding: "2px 7px",
@@ -6558,7 +6558,7 @@ function App() {
                     >
                       <span
                         style={{
-                          fontSize: 11,
+                          fontSize: 12,
                           color: T.txtDim,
                         }}
                       >
@@ -6573,7 +6573,7 @@ function App() {
                       </span>
                       <span
                         style={{
-                          fontSize: 13,
+                          fontSize: 14,
                           fontWeight: 700,
                           color: T.violet,
                           fontFamily: MONO,
@@ -6862,7 +6862,7 @@ function App() {
         <footer
           style={{
             textAlign: "center",
-            fontSize: 11,
+            fontSize: 12,
             color: T.txtMute,
             marginTop: 14,
             fontFamily: MONO,

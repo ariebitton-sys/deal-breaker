@@ -1919,7 +1919,7 @@ function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, 
       {step === "loading" && (
         <div style={{ padding: "28px 0", textAlign: "center" }}>
           <div className="spin" />
-          <div style={{ fontSize: 13, color: T.txtDim, marginTop: 12 }}>Claude is reading {source ? source.name : "the invoice"}…</div>
+          <div style={{ fontSize: 14, color: T.txtDim, marginTop: 12 }}>Claude is reading {source ? source.name : "the invoice"}…</div>
         </div>
       )}
       {step === "review" && (

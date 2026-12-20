@@ -1149,6 +1149,23 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Projected profit", (d) => money(d.s.np), "num"],
       ["Last offer", (d) => (d.s.oa ? <div className="dt-two"><span>{fmt(d.s.oa)}</span><em>{d.s.os || ""}</em></div> : <span className="dt-mute">None yet</span>)],
       ["Updated", (d) => updated(d)],
+      // v138: straight to the deal's Flip analysis
+      [
+        "",
+        (d) => (
+          <button
+            className="dt-go"
+            title="Open this deal's Flip analysis"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen(d.f, { mode: "underwrite" });
+            }}
+          >
+            Analyze <Icon name="chevron" size={13} />
+          </button>
+        ),
+        "go",
+      ],
     ],
     active: [
       ["Property", (d) => prop(d)],
@@ -1343,8 +1360,15 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
 }
 // the open tasks of the deal, the most urgent first: a checkbox for a checklist or schedule task, a link for the
 // ones done on another screen (project manager payments, lien waivers)
-function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage }) {
+// v138: a deal being analyzed starts with its numbers: what the Flip analysis still needs, one click away
+function uwMissing(di) {
+  const d = di || {};
+  return [num(d.arv) > 0 ? "" : "ARV", num(d.purchase) > 0 ? "" : "purchase price", num(d.repair) > 0 ? "" : "rehab", num(d.holdMonths) > 0 ? "" : "hold time"].filter(Boolean);
+}
+const uwList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || "");
+function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, dealInputs, deal }) {
   const today = todayISO();
+  const need = uwMissing(dealInputs);
   const open = (tasks || []).filter((t) => !t.from || t.from <= today).slice().sort(sortTasks);
   return (
     <section className="dcard nx">
@@ -1362,6 +1386,15 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage }) {
       </div>
       {stage === "analyzing" ? (
         <div className="nx-sec">
+          <div className="nx-row nx-uw">
+            <span className="nx-l">
+              {need.length ? `Fill in the ${uwList(need)}` : "Check the numbers"}
+              <small>{need.length ? "The grade, the profit and the max offer come from them" : `In the Flip analysis${deal && deal.grade && deal.grade !== "—" ? `: grade ${deal.grade === "REJECT" ? "Reject" : deal.grade}` : ""}`}</small>
+            </span>
+            <button className={"nx-uw-btn" + (need.length ? " go" : "")} onClick={() => onGo("underwrite")}>
+              Flip analysis <Icon name="chevron" size={14} />
+            </button>
+          </div>
           <div className="nx-row">
             <span className="nx-l">{(mgmt.offers || []).some((o) => o.status === "Accepted") ? "Offer accepted: mark the deal under contract" : (mgmt.offers || []).length ? "Follow up on the last offer" : "Make an offer"}</span>
             <button className="link-btn" onClick={() => onOpenStage("analyzing")}>
@@ -1521,11 +1554,11 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
       <div className="ov-ops">
         {mgmt.found && (stage === "analyzing" || stage === "dead") ? (
           <div className="ov-main">
-            <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
+            <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} dealInputs={dealInputs} deal={deal} />
             <FoundCard found={mgmt.found} onGo={onGo} />
           </div>
         ) : (
-          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} />
+          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} dealInputs={dealInputs} deal={deal} />
         )}
         <div className="ov-side">
           {photosCard}
