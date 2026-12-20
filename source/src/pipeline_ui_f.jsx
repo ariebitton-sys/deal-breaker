@@ -1437,7 +1437,7 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, dealInputs, d
     </section>
   );
 }
-function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
+function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, photosUrl, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const today = todayISO();
   const dates = {
     analyzing: analysisDate,
@@ -1555,7 +1555,7 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
         {mgmt.found && (stage === "analyzing" || stage === "dead") ? (
           <div className="ov-main">
             <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} dealInputs={dealInputs} deal={deal} />
-            <FoundCard found={mgmt.found} onGo={onGo} />
+            <FoundCard found={mgmt.found} onGo={onGo} photosUrl={photosUrl} />
           </div>
         ) : (
           <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} dealInputs={dealInputs} deal={deal} />

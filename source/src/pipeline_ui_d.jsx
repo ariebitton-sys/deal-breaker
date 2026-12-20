@@ -71,8 +71,8 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
       }}
     >
       <span>{docKindIcon(f.mimeType)}</span>
-      <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, color: T.txt, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</span>
-      <span style={{ fontSize: 11.5, color: T.txtMute, fontFamily: MONO, whiteSpace: "nowrap" }}>{sub}</span>
+      <span style={{ flex: 1, minWidth: 0, fontSize: "calc(13.5px * var(--fs, 1))", color: T.txt, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</span>
+      <span style={{ fontSize: "calc(11.5px * var(--fs, 1))", color: T.txtMute, fontFamily: MONO, whiteSpace: "nowrap" }}>{sub}</span>
       {sel === f.id && <span style={{ color: T.violet, fontWeight: 800 }}>✓</span>}
     </button>
   );
@@ -94,7 +94,7 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
       <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
         {tabBtn("local", "From computer")}
         {tabBtn("drive", "From Google Drive", !connected)}
-        {!connected && <span style={{ fontSize: 12, color: T.txtMute }}>connect Google to pick from Drive</span>}
+        {!connected && <span style={{ fontSize: "calc(12px * var(--fs, 1))", color: T.txtMute }}>connect Google to pick from Drive</span>}
       </div>
       {tab === "local" ? (
         <React.Fragment>
@@ -132,10 +132,10 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
             }}
           >
             <div style={{ fontSize: 22 }}>{source && source.kind === "local" ? docKindIcon(source.mimeType) : <Icon name="file" size={22} />}</div>
-            <div style={{ fontWeight: 700, fontSize: 14.5, marginTop: 4 }}>
+            <div style={{ fontWeight: 700, fontSize: "calc(14.5px * var(--fs, 1))", marginTop: 4 }}>
               {source && source.kind === "local" ? source.name : "Choose or drop a file"}
             </div>
-            <div style={{ fontSize: 12.5, color: T.txtMute, marginTop: 2 }}>
+            <div style={{ fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, marginTop: 2 }}>
               {source && source.kind === "local" ? `${Math.round(source.size / 1024)} KB, click to change` : "PDF, or a photo/scan (JPG, PNG)"}
             </div>
           </button>
@@ -146,15 +146,15 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
           <div style={{ border: `1px solid ${T.border}`, borderRadius: 4, maxHeight: 250, overflowY: "auto", background: "#fff" }}>
             {aiDocs.length > 0 && !q && (
               <React.Fragment>
-                <div style={{ ...subHead(T.violet), margin: 0, padding: "7px 9px 3px", fontSize: 11 }}>This deal's documents</div>
+                <div style={{ ...subHead(T.violet), margin: 0, padding: "7px 9px 3px", fontSize: "calc(11px * var(--fs, 1))" }}>This deal's documents</div>
                 {aiDocs.map((d) => (
                   <Row key={"d" + d.id} f={{ id: d.driveFileId, name: d.name, mimeType: d.mimeType, size: d.size }} sub={d.kind || fmtDateShort(d.date)} />
                 ))}
-                <div style={{ ...subHead(T.txtMute), margin: 0, padding: "7px 9px 3px", fontSize: 11 }}>Recent in Drive</div>
+                <div style={{ ...subHead(T.txtMute), margin: 0, padding: "7px 9px 3px", fontSize: "calc(11px * var(--fs, 1))" }}>Recent in Drive</div>
               </React.Fragment>
             )}
-            {busy && <div style={{ padding: 10, fontSize: 13, color: T.txtMute }}>⏳ searching…</div>}
-            {!busy && files && files.length === 0 && <div style={{ padding: 10, fontSize: 13, color: T.txtMute }}>No PDFs, images or Google Docs match.</div>}
+            {busy && <div style={{ padding: 10, fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute }}>⏳ searching…</div>}
+            {!busy && files && files.length === 0 && <div style={{ padding: 10, fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute }}>No PDFs, images or Google Docs match.</div>}
             {!busy &&
               (files || []).map((f) => (
                 <Row key={f.id} f={f} sub={`${f.modifiedTime ? fmtDateShort(isoOf(new Date(f.modifiedTime))) : ""}${f.size ? `, ${Math.round(f.size / 1024)} KB` : ""}`} />
@@ -166,21 +166,21 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
               value={link}
               onChange={(e) => setLink(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && useLink()}
-              style={{ ...inSt(), fontSize: 13 }}
+              style={{ ...inSt(), fontSize: "calc(13px * var(--fs, 1))" }}
             />
             <button onClick={useLink} disabled={!link.trim()} style={{ ...smallBtn(link.trim() ? T.violet : T.glass, link.trim() ? "#fff" : T.txtMute), whiteSpace: "nowrap" }}>
               Use link
             </button>
           </div>
           {source && source.kind === "drive" && (
-            <div style={{ fontSize: 13, marginTop: 8, color: T.violet, fontWeight: 700 }}>
+            <div style={{ fontSize: "calc(13px * var(--fs, 1))", marginTop: 8, color: T.violet, fontWeight: 700 }}>
               Selected: {docKindIcon(source.mimeType)} {source.name}
               {source.mimeType === GDOC_MIME ? <span style={{ color: T.txtMute, fontWeight: 400 }}> (Google Doc — read as PDF)</span> : null}
             </div>
           )}
         </div>
       )}
-      {err && <div style={{ fontSize: 12.5, color: T.red, marginTop: 6 }}>{err}</div>}
+      {err && <div style={{ fontSize: "calc(12.5px * var(--fs, 1))", color: T.red, marginTop: 6 }}>{err}</div>}
     </div>
   );
 }
@@ -188,7 +188,7 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
 // ---------- Saved analyses list (reopen without re-uploading or paying again) ----------
 function AnalysesList({ analyses, kinds, onOpen, onView, onDelete, empty }) {
   const list = (analyses || []).filter((a) => !kinds || kinds.includes(analysisKey(a)));
-  if (!list.length) return empty ? <div style={{ fontSize: 14, color: T.txtMute, lineHeight: 1.5 }}>{empty}</div> : null;
+  if (!list.length) return empty ? <div style={{ fontSize: "calc(14px * var(--fs, 1))", color: T.txtMute, lineHeight: 1.5 }}>{empty}</div> : null;
   return (
     <div className="analyses">
       {list.map((a) => {
@@ -212,10 +212,10 @@ function AnalysesList({ analyses, kinds, onOpen, onView, onDelete, empty }) {
               <Icon name="file" />
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 14.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <div style={{ fontSize: "calc(14.5px * var(--fs, 1))", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {ANALYSIS_LABEL[k]} <span style={{ fontWeight: 400, color: T.txtDim }}>{a.fileName}</span>
               </div>
-              <div style={{ fontSize: 13, color: T.txtMute, marginTop: 1 }}>
+              <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginTop: 1 }}>
                 {meta}, read {fmtTs(a.date)}
                 {a.by ? ` by ${nameOnly(a.by)}` : ""}.{" "}
                 {a.appliedAt ? <span style={{ color: T.green, fontWeight: 600 }}>Applied {fmtDateShort(isoOf(new Date(a.appliedAt)))}</span> : <span style={{ color: T.amber, fontWeight: 600 }}>Not applied</span>}
@@ -245,7 +245,7 @@ function ApiKeyNote({ onOpenSettings }) {
   return (
     <Note tone={T.amber}>
       Reading a new document needs an Anthropic API key — add it in{" "}
-      <button onClick={onOpenSettings} style={{ ...iconBtn(T.teal), fontSize: 13, fontWeight: 700, padding: 0 }}>
+      <button onClick={onOpenSettings} style={{ ...iconBtn(T.teal), fontSize: "calc(13px * var(--fs, 1))", fontWeight: 700, padding: 0 }}>
         Settings
       </button>
       . Saved analyses below open without a key.
@@ -260,7 +260,7 @@ const readErrorNote = (err, onOpenSettings) => (
       <React.Fragment>
         {" "}
         — the key was rejected. Open{" "}
-        <button onClick={onOpenSettings} style={{ ...iconBtn(T.teal), fontSize: 13, fontWeight: 700, padding: 0 }}>
+        <button onClick={onOpenSettings} style={{ ...iconBtn(T.teal), fontSize: "calc(13px * var(--fs, 1))", fontWeight: 700, padding: 0 }}>
           Settings
         </button>{" "}
         and press <b>Test key</b>.
@@ -504,16 +504,16 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
         <div style={{ textAlign: "center", padding: "26px 10px" }}>
           <div className="spin" />
           <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
-          <div style={{ fontSize: 13, color: T.txtMute, marginTop: 4 }}>Usually 15–40 seconds.</div>
+          <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginTop: 4 }}>Usually 15–40 seconds.</div>
         </div>
       )}
       {step === "review" && out && (
         <React.Fragment>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 13.5, color: T.txtDim, marginBottom: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, marginBottom: 8 }}>
             <Chip color={T.violet}>{out.document_type || "Statement"}</Chip>
             <span>{out.property_address || "address not found"}</span>
             <span style={{ flex: 1 }} />
-            <span style={{ fontSize: 12 }}>reading as</span>
+            <span style={{ fontSize: "calc(12px * var(--fs, 1))" }}>reading as</span>
             {[
               ["buy", "Purchase"],
               ["sell", "Sale"],
@@ -532,7 +532,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             ))}
           </div>
           {rec && (
-            <div style={{ fontSize: 12, color: T.txtMute, marginBottom: 8 }}>
+            <div style={{ fontSize: "calc(12px * var(--fs, 1))", color: T.txtMute, marginBottom: 8 }}>
               Saved analysis of <b>{rec.fileName}</b>, read {fmtTs(rec.date)}
               {rec.appliedAt ? `, last applied ${fmtTs(rec.appliedAt)}` : ""}
             </div>
@@ -559,9 +559,9 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             <TextIn label="Closing date" type="date" value={closingDate} onChange={setClosingDate} />
           </div>
           <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "calc(13.5px * var(--fs, 1))" }}>
               <thead>
-                <tr style={{ background: T.inputBg, fontSize: 13, fontWeight: 500, color: T.txtMute }}>
+                <tr style={{ background: T.inputBg, fontSize: "calc(13px * var(--fs, 1))", fontWeight: 500, color: T.txtMute }}>
                   <th style={{ padding: "6px 8px", width: 28 }}></th>
                   <th style={{ padding: "6px 8px", textAlign: "left" }}>Line on statement</th>
                   <th style={{ padding: "6px 8px", textAlign: "right", width: 110 }}>{side === "buy" ? "Buyer pays" : "Seller pays"}</th>
@@ -580,7 +580,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
                         type="number"
                         value={l.amount}
                         onChange={(e) => setLine(l.id, "amount", num(e.target.value))}
-                        style={{ ...inSt(), width: 100, padding: "4px 6px", fontSize: 13, fontFamily: MONO, textAlign: "right", color: l.amount < 0 ? T.green : T.txt }}
+                        style={{ ...inSt(), width: 100, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))", fontFamily: MONO, textAlign: "right", color: l.amount < 0 ? T.green : T.txt }}
                       />
                     </td>
                     <td style={{ padding: "4px 8px" }}>
@@ -590,7 +590,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
                           const v = e.target.value;
                           setLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, target: v, include: v !== "ignore" } : x)));
                         }}
-                        style={{ ...inSt(), padding: "4px 6px", fontSize: 13 }}
+                        style={{ ...inSt(), padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))" }}
                       >
                         {targets.map(([v, lb]) => (
                           <option key={v} value={v}>
@@ -604,10 +604,10 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
               </tbody>
             </table>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, color: T.txtMute, margin: "6px 2px 10px", flexWrap: "wrap", gap: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, margin: "6px 2px 10px", flexWrap: "wrap", gap: 6 }}>
             <span>Negative amounts are credits to us (they reduce the cost).</span>
             {skippedCount > 0 && (
-              <button onClick={() => setShowSkipped((s) => !s)} style={{ ...iconBtn(T.teal), fontSize: 12.5 }}>
+              <button onClick={() => setShowSkipped((s) => !s)} style={{ ...iconBtn(T.teal), fontSize: "calc(12.5px * var(--fs, 1))" }}>
                 {showSkipped ? "Hide" : "Show"} {skippedCount} skipped line{skippedCount === 1 ? "" : "s"} ({isBuy ? "loans, payoffs" : "price, loan, deposits, payoffs"})
               </button>
             )}
@@ -1242,7 +1242,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
         <div style={{ textAlign: "center", padding: "26px 10px" }}>
           <div className="spin" />
           <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
-          <div style={{ fontSize: 13, color: T.txtMute, marginTop: 4 }}>Usually 30–90 seconds.</div>
+          <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginTop: 4 }}>Usually 30–90 seconds.</div>
         </div>
       )}
       {step === "review" && out && (

@@ -23,8 +23,8 @@ function marketProjection(mgmt, dealInputs) {
 function MiniRow({ label, value, color, strong }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "5px 0", borderBottom: `1px solid ${T.border}`, gap: 10 }}>
-      <span style={{ fontSize: 13.5, color: strong ? T.txt : T.txtDim, fontWeight: strong ? 700 : 400 }}>{label}</span>
-      <span style={{ fontSize: strong ? 15 : 14, fontFamily: MONO, fontWeight: strong ? 800 : 600, color: color || T.txt, textAlign: "right" }}>{value}</span>
+      <span style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: strong ? T.txt : T.txtDim, fontWeight: strong ? 700 : 400 }}>{label}</span>
+      <span style={{ fontSize: strong ? "calc(15px * var(--fs, 1))" : "calc(14px * var(--fs, 1))", fontFamily: MONO, fontWeight: strong ? 800 : 600, color: color || T.txt, textAlign: "right" }}>{value}</span>
     </div>
   );
 }
@@ -47,24 +47,24 @@ function OffersMade({ mgmt, upd, addLog, past, lead }) {
       <SelectIn label="Deal source" value={mgmt.source} onChange={(v) => upd("source", v)} options={DEAL_SOURCES} placeholder="— select —" style={{ maxWidth: 280 }} />
       {lead}
       <div style={subHead()}>Offers we made</div>
-      {mgmt.offers.length === 0 && <div style={{ fontSize: 13, color: T.txtMute, marginBottom: 8 }}>{past ? "No offers were logged for this deal." : "No offers logged yet."}</div>}
+      {mgmt.offers.length === 0 && <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginBottom: 8 }}>{past ? "No offers were logged for this deal." : "No offers logged yet."}</div>}
       {mgmt.offers.map((o) => (
         <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${T.border}`, flexWrap: "wrap" }}>
-          <span style={{ fontFamily: MONO, fontSize: 12.5, color: T.txtMute, width: 74 }}>{fmtDateShort(o.date)}</span>
-          <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 700, width: 96 }}>{fmt(num(o.amount))}</span>
-          <select value={o.status} onChange={(e) => setRow(o.id, "status", e.target.value)} style={{ ...inSt(), width: 120, padding: "4px 6px", fontSize: 13 }}>
+          <span style={{ fontFamily: MONO, fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, width: 74 }}>{fmtDateShort(o.date)}</span>
+          <span style={{ fontFamily: MONO, fontSize: "calc(14px * var(--fs, 1))", fontWeight: 700, width: 96 }}>{fmt(num(o.amount))}</span>
+          <select value={o.status} onChange={(e) => setRow(o.id, "status", e.target.value)} style={{ ...inSt(), width: 120, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))" }}>
             {OFFER_STATUSES.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
-          <span style={{ flex: 1, fontSize: 13, color: T.txtDim, minWidth: 80 }}>{o.note}</span>
+          <span style={{ flex: 1, fontSize: "calc(13px * var(--fs, 1))", color: T.txtDim, minWidth: 80 }}>{o.note}</span>
           <button onClick={() => upd("offers", mgmt.offers.filter((x) => x.id !== o.id))} style={iconBtn()}>
             ×
           </button>
         </div>
       ))}
       {!adding ? (
-        <button className="link-btn" onClick={() => setAdding(true)} style={{ marginTop: 8, fontSize: 13.5 }}>
+        <button className="link-btn" onClick={() => setAdding(true)} style={{ marginTop: 8, fontSize: "calc(13.5px * var(--fs, 1))" }}>
           Log an offer
         </button>
       ) : (
@@ -98,7 +98,7 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
   return (
     <div style={{ marginTop: 14 }}>
       <div style={subHead(T.violet)}>Lender draws</div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: T.txtDim, marginBottom: 4 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(13px * var(--fs, 1))", color: T.txtDim, marginBottom: 4 }}>
         <span>
           Received <b style={{ fontFamily: MONO, color: T.txt }}>{fmt(received)}</b> of {fmt(loan)} rehab loan
           {pending > 0 && (
@@ -114,10 +114,10 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
       <div style={{ marginTop: 8 }}>
         {draws.map((x, i) => (
           <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${T.border}`, flexWrap: "wrap" }}>
-            <span style={{ fontWeight: 800, fontSize: 13, width: 24, color: T.violet }}>#{i + 1}</span>
-            <span style={{ fontFamily: MONO, fontSize: 12.5, color: T.txtMute, width: 64 }}>{fmtDateShort(x.requested)}</span>
-            <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 700, width: 90 }}>{fmt(num(x.amount))}</span>
-            <span style={{ fontSize: 12, color: T.txtMute }}>received</span>
+            <span style={{ fontWeight: 800, fontSize: "calc(13px * var(--fs, 1))", width: 24, color: T.violet }}>#{i + 1}</span>
+            <span style={{ fontFamily: MONO, fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, width: 64 }}>{fmtDateShort(x.requested)}</span>
+            <span style={{ fontFamily: MONO, fontSize: "calc(14px * var(--fs, 1))", fontWeight: 700, width: 90 }}>{fmt(num(x.amount))}</span>
+            <span style={{ fontSize: "calc(12px * var(--fs, 1))", color: T.txtMute }}>received</span>
             <input
               type="date"
               value={x.received || ""}
@@ -125,9 +125,9 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
                 setRow(x.id, "received", e.target.value);
                 if (e.target.value && !x.received) addLog(`Draw #${i + 1} received: ${fmt(num(x.amount))}`);
               }}
-              style={{ ...inSt(), width: 140, padding: "4px 6px", fontSize: 12.5, fontFamily: MONO }}
+              style={{ ...inSt(), width: 140, padding: "4px 6px", fontSize: "calc(12.5px * var(--fs, 1))", fontFamily: MONO }}
             />
-            {num(x.fee) > 0 && <span style={{ fontSize: 12, color: T.txtMute, fontFamily: MONO }}>fee {fmt(num(x.fee))}</span>}
+            {num(x.fee) > 0 && <span style={{ fontSize: "calc(12px * var(--fs, 1))", color: T.txtMute, fontFamily: MONO }}>fee {fmt(num(x.fee))}</span>}
             <span style={{ flex: 1 }} />
             <Chip color={x.received ? T.green : T.txtMute}>{x.received ? "Received" : "Pending"}</Chip>
             <button onClick={() => upd("draws", draws.filter((y) => y.id !== x.id))} style={iconBtn()}>
@@ -144,7 +144,7 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
           + Draw
         </button>
       </div>
-      <div style={{ fontSize: 11.5, color: T.txtMute }}>Log the draw fees in the Actuals Ledger (Financing) when they're charged.</div>
+      <div style={{ fontSize: "calc(11.5px * var(--fs, 1))", color: T.txtMute }}>Log the draw fees in the Actuals Ledger (Financing) when they're charged.</div>
     </div>
   );
 }
@@ -544,7 +544,7 @@ function MarketSection({ mgmt, upd, m, dealInputs, addLog }) {
         const prevP = i > 0 ? num(L.prices[i - 1].price) : null;
         const dlt = prevP != null ? num(p.price) - prevP : null;
         return (
-          <div key={i} style={{ display: "flex", gap: 10, fontSize: 13.5, padding: "4px 0", borderBottom: `1px solid ${T.border}` }}>
+          <div key={i} style={{ display: "flex", gap: 10, fontSize: "calc(13.5px * var(--fs, 1))", padding: "4px 0", borderBottom: `1px solid ${T.border}` }}>
             <span style={{ fontFamily: MONO, color: T.txtMute, width: 74 }}>{fmtDateShort(p.date)}</span>
             <span style={{ fontFamily: MONO, fontWeight: 700 }}>{fmt(num(p.price))}</span>
             {dlt != null && <span style={{ fontFamily: MONO, color: dlt < 0 ? T.red : T.green }}>{(dlt >= 0 ? "+" : "") + fmt(dlt)}</span>}
@@ -561,17 +561,17 @@ function MarketSection({ mgmt, upd, m, dealInputs, addLog }) {
       </div>
 
       <div style={subHead(STAGES[3].color)}>Offers received</div>
-      {L.offers.length === 0 && <div style={{ fontSize: 13, color: T.txtMute, marginBottom: 6 }}>No offers yet.</div>}
+      {L.offers.length === 0 && <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginBottom: 6 }}>No offers yet.</div>}
       {L.offers.map((o) => (
         <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${T.border}`, flexWrap: "wrap" }}>
-          <span style={{ fontFamily: MONO, fontSize: 12.5, color: T.txtMute, width: 64 }}>{fmtDateShort(o.date)}</span>
-          <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 700, width: 92 }}>{fmt(num(o.amount))}</span>
-          <span style={{ fontSize: 13, color: T.txtDim }}>{o.financing}</span>
-          <span style={{ flex: 1, fontSize: 13, color: T.txtDim, minWidth: 60 }}>{o.buyer}</span>
+          <span style={{ fontFamily: MONO, fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, width: 64 }}>{fmtDateShort(o.date)}</span>
+          <span style={{ fontFamily: MONO, fontSize: "calc(14px * var(--fs, 1))", fontWeight: 700, width: 92 }}>{fmt(num(o.amount))}</span>
+          <span style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtDim }}>{o.financing}</span>
+          <span style={{ flex: 1, fontSize: "calc(13px * var(--fs, 1))", color: T.txtDim, minWidth: 60 }}>{o.buyer}</span>
           <select
             value={o.status}
             onChange={(e) => upd("listing.offers", L.offers.map((x) => (x.id === o.id ? { ...x, status: e.target.value } : x)))}
-            style={{ ...inSt(), width: 112, padding: "4px 6px", fontSize: 13 }}
+            style={{ ...inSt(), width: 112, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))" }}
           >
             {["Received", "Countered", "Accepted", "Rejected"].map((s) => (
               <option key={s}>{s}</option>
@@ -647,7 +647,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
     ["Selling", plan.totalSelling, cat("Selling"), -1],
     ["Services & other", plan.pmFee || 0, cat("Services") + cat("Other"), -1],
   ];
-  const cell = { fontFamily: MONO, fontSize: 13.5, textAlign: "right", padding: "6px 4px" };
+  const cell = { fontFamily: MONO, fontSize: "calc(13.5px * var(--fs, 1))", textAlign: "right", padding: "6px 4px" };
   return (
     <div>
       <div className="field-grid-2" style={grid2}>
@@ -657,7 +657,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 4 }}>
           <thead>
-            <tr style={{ fontSize: 13, fontWeight: 500, color: T.txtMute }}>
+            <tr style={{ fontSize: "calc(13px * var(--fs, 1))", fontWeight: 500, color: T.txtMute }}>
               <th style={{ textAlign: "left", padding: "4px" }}></th>
               <th style={{ textAlign: "right", padding: "4px" }}>{uwBaseline ? "Original plan" : "Plan (current)"}</th>
               <th style={{ textAlign: "right", padding: "4px" }}>Actual</th>
@@ -670,7 +670,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
               const good = dir > 0 ? v >= 0 : v <= 0;
               return (
                 <tr key={l} style={{ borderTop: `1px solid ${T.border}` }}>
-                  <td style={{ fontSize: 13.5, color: T.txtDim, padding: "6px 4px" }}>{l}</td>
+                  <td style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, padding: "6px 4px" }}>{l}</td>
                   <td style={cell}>{fmt(p)}</td>
                   <td style={cell}>{fmt(a)}</td>
                   <td style={{ ...cell, fontWeight: 700, color: Math.abs(v) < 1 ? T.txtMute : good ? T.green : T.red }}>{(v > 0 ? "+" : "") + fmt(v)}</td>
@@ -678,7 +678,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
               );
             })}
             <tr style={{ borderTop: `2px solid ${T.borderHi}` }}>
-              <td style={{ fontSize: 14.5, fontWeight: 800, padding: "8px 4px" }}>Net profit</td>
+              <td style={{ fontSize: "calc(14.5px * var(--fs, 1))", fontWeight: 800, padding: "8px 4px" }}>Net profit</td>
               <td style={{ ...cell, fontWeight: 800 }}>{fmt(plan.netProfit)}</td>
               <td style={{ ...cell, fontWeight: 800, color: actualProfit >= 0 ? T.green : T.red }}>{fmt(actualProfit)}</td>
               <td style={{ ...cell, fontWeight: 800, color: actualProfit - plan.netProfit >= 0 ? T.green : T.red }}>
@@ -686,7 +686,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
               </td>
             </tr>
             <tr style={{ borderTop: `1px solid ${T.border}` }}>
-              <td style={{ fontSize: 13.5, color: T.txtDim, padding: "6px 4px" }}>Hold time, closing to sale</td>
+              <td style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, padding: "6px 4px" }}>Hold time, closing to sale</td>
               <td style={cell}>{planHold} mo</td>
               <td style={cell}>{actualHold != null ? actualHold.toFixed(1) + " mo" : "—"}</td>
               <td style={{ ...cell, color: actualHold != null ? (actualHold <= planHold ? T.green : T.red) : T.txtMute }}>
@@ -701,13 +701,13 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
               return (
                 <React.Fragment>
                   <tr style={{ borderTop: `1px solid ${T.border}` }}>
-                    <td style={{ fontSize: 13.5, color: T.txtDim, padding: "6px 4px" }}>Closing to rehab start</td>
+                    <td style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, padding: "6px 4px" }}>Closing to rehab start</td>
                     <td style={cell}>—</td>
                     <td style={cell}>{g != null ? `${g} days` : "—"}</td>
                     <td style={cell}></td>
                   </tr>
                   <tr style={{ borderTop: `1px solid ${T.border}` }}>
-                    <td style={{ fontSize: 13.5, color: T.txtDim, padding: "6px 4px" }}>Rehab time, start to completion</td>
+                    <td style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, padding: "6px 4px" }}>Rehab time, start to completion</td>
                     <td style={cell}>{rp != null ? `${rp} days` : "—"}</td>
                     <td style={cell}>{rd != null ? `${rd} days` : "—"}</td>
                     <td style={{ ...cell, color: rd != null && rp != null ? (rd <= rp ? T.green : T.red) : T.txtMute }}>
@@ -718,7 +718,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
               );
             })()}
             <tr style={{ borderTop: `1px solid ${T.border}` }}>
-              <td style={{ fontSize: 13.5, color: T.txtDim, padding: "6px 4px" }}>Grade</td>
+              <td style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, padding: "6px 4px" }}>Grade</td>
               <td style={{ ...cell, fontWeight: 800, color: gradeColorOf(uwBaseline ? uwBaseline.grade : null) }}>{uwBaseline ? uwBaseline.grade : "—"}</td>
               <td style={{ ...cell, fontWeight: 800, color: fg.gradeColor }}>{fg.grade}</td>
               <td style={cell}></td>
@@ -782,12 +782,12 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
         )
       }
     >
-      {contacts.length === 0 && !adding && <div style={{ fontSize: 13, color: T.txtMute }}>Title company, lender, agents, contractor…</div>}
+      {contacts.length === 0 && !adding && <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute }}>Title company, lender, agents, contractor…</div>}
       {contacts.map((c) => (
         <div key={c.id} style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: `1px solid ${T.border}`, alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 500, color: T.txtMute }}>{ctRoles(c).join(" · ")}</div>
-            <div style={{ fontSize: 14, fontWeight: 700 }}>
+            <div style={{ fontSize: "calc(13px * var(--fs, 1))", fontWeight: 500, color: T.txtMute }}>{ctRoles(c).join(" · ")}</div>
+            <div style={{ fontSize: "calc(14px * var(--fs, 1))", fontWeight: 700 }}>
               {onOpenContact ? (
                 <button className="ct-name" onClick={() => onOpenContact(c)} title={`Open ${ctLabel(c)}: documents, lien waivers, everything on the projects`}>
                   {c.name || c.company}
@@ -800,7 +800,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
                 </React.Fragment>
               )}
             </div>
-            <div style={{ fontSize: 12.5, display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <div style={{ fontSize: "calc(12.5px * var(--fs, 1))", display: "flex", gap: 10, flexWrap: "wrap" }}>
               {c.phone && (
                 <a href={telHref(c.phone)} style={{ color: T.teal, textDecoration: "none", fontFamily: MONO }}>
                   {c.phone}
@@ -1012,7 +1012,7 @@ function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected,
           </button>
         </div>
       )}
-      {!connected && <div style={{ fontSize: 12.5, color: T.amber, marginTop: 6 }}>Connect Google Drive to upload files</div>}
+      {!connected && <div style={{ fontSize: "calc(12.5px * var(--fs, 1))", color: T.amber, marginTop: 6 }}>Connect Google Drive to upload files</div>}
     </div>
   );
 }

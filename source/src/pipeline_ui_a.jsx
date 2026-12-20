@@ -3,7 +3,7 @@
 // ============================================================================
 const lblSt = () => ({
   display: "block",
-  fontSize: 13,
+  fontSize: "calc(13px * var(--fs, 1))",
   color: T.txtDim,
   marginBottom: 5,
   letterSpacing: "0",
@@ -14,7 +14,7 @@ const inSt = () => ({
   padding: "9px 10px",
   border: `1px solid ${T.border}`,
   borderRadius: 6,
-  fontSize: 14.5,
+  fontSize: "calc(14.5px * var(--fs, 1))",
   fontFamily: FONT,
   background: T.inputBg,
   color: T.txt,
@@ -23,18 +23,18 @@ const inSt = () => ({
   colorScheme: "light",
 });
 const subHead = (color) => ({
-  fontSize: 12,
+  fontSize: "calc(12px * var(--fs, 1))",
   fontWeight: 700,
   letterSpacing: "0",
   color: color || T.tealLt,
   margin: "4px 0 8px",
 });
-const smallBtn = (bg, color) => ({ ...bs(bg, color), fontSize: 12.5, padding: "6px 11px" });
+const smallBtn = (bg, color) => ({ ...bs(bg, color), fontSize: "calc(12.5px * var(--fs, 1))", padding: "6px 11px" });
 const iconBtn = (color) => ({
   background: "transparent",
   border: "none",
   cursor: "pointer",
-  fontSize: 15,
+  fontSize: "calc(15px * var(--fs, 1))",
   color: color || T.txtMute,
   padding: "2px 5px",
   lineHeight: 1,
@@ -51,9 +51,9 @@ function TextIn({ label, value, onChange, type = "text", placeholder, hint, styl
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
-        style={{ ...inSt(), fontFamily: type === "date" ? MONO : FONT, fontSize: type === "date" ? 13.5 : 14.5 }}
+        style={{ ...inSt(), fontFamily: type === "date" ? MONO : FONT, fontSize: type === "date" ? "calc(13.5px * var(--fs, 1))" : "calc(14.5px * var(--fs, 1))" }}
       />
-      {hint && <span style={{ display: "block", fontSize: 11.5, color: T.txtMute, marginTop: 4, fontFamily: MONO }}>{hint}</span>}
+      {hint && <span style={{ display: "block", fontSize: "calc(11.5px * var(--fs, 1))", color: T.txtMute, marginTop: 4, fontFamily: MONO }}>{hint}</span>}
     </label>
   );
 }
@@ -85,7 +85,7 @@ function Chip({ color, children, solid, title }) {
         gap: 4,
         padding: "2px 9px",
         borderRadius: 999,
-        fontSize: 12.5,
+        fontSize: "calc(12.5px * var(--fs, 1))",
         fontWeight: 600,
         whiteSpace: "nowrap",
         background: solid ? color : `${color}12`,
@@ -149,7 +149,7 @@ function Note({ children, tone }) {
   return (
     <div
       style={{
-        fontSize: 13,
+        fontSize: "calc(13px * var(--fs, 1))",
         lineHeight: 1.55,
         color: T.txtDim,
         background: `${c}0d`,
@@ -170,7 +170,7 @@ function CheckRow({ checked, onChange, children, disabled }) {
         display: "flex",
         alignItems: "flex-start",
         gap: 8,
-        fontSize: 13.5,
+        fontSize: "calc(13.5px * var(--fs, 1))",
         color: disabled ? T.txtMute : T.txt,
         margin: "6px 0",
         cursor: disabled ? "default" : "pointer",
@@ -504,7 +504,7 @@ function ConflictModal({ conflict, onOverwrite, onOpenTheirs, onClose }) {
         </React.Fragment>
       }
     >
-      <p style={{ fontSize: 14.5, lineHeight: 1.6, color: T.txtDim, margin: 0 }}>
+      <p style={{ fontSize: "calc(14.5px * var(--fs, 1))", lineHeight: 1.6, color: T.txtDim, margin: 0 }}>
         {exists ? (
           <React.Fragment>
             “{conflict.name.replace(/\.json$/, "")}” is already in Drive — last saved by <b>{who}</b> {when ? `on ${when}` : ""}. Saving now would replace
@@ -530,7 +530,7 @@ function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreez
         <span className="dp-ico t-amber">
           <Icon name="alert" size={18} stroke={2} />
         </span>
-        <div style={{ flex: "1 1 300px", fontSize: 14.5, color: T.txtDim, lineHeight: 1.5 }}>
+        <div style={{ flex: "1 1 300px", fontSize: "calc(14.5px * var(--fs, 1))", color: T.txtDim, lineHeight: 1.5 }}>
           <b style={{ color: T.txt, fontWeight: 600 }}>No original plan is saved for this deal.</b> Save the current numbers ({fmt(current)}, {grade}) as the plan first, then update the forecast; the overview and dashboards will show the change against it.
         </div>
         <button onClick={onFreeze} title="Freeze the current underwriting as this deal's original plan" style={btnGhost()}>
@@ -545,7 +545,7 @@ function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreez
       <span className="dp-ico t-violet">
         <Icon name="calc" size={18} stroke={2} />
       </span>
-      <div style={{ flex: "1 1 300px", fontSize: 14.5, color: T.txtDim, lineHeight: 1.5 }}>
+      <div style={{ flex: "1 1 300px", fontSize: "calc(14.5px * var(--fs, 1))", color: T.txtDim, lineHeight: 1.5 }}>
         <b style={{ color: T.txt, fontWeight: 600 }}>Original underwriting</b>, frozen {fmtDate(uwBaseline.date)}
         {uwBaseline.by ? ` by ${nameOnly(uwBaseline.by)}` : ""}: <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(uwBaseline.m.netProfit)}</b> ({uwBaseline.grade}).
         {changed ? (

@@ -123,20 +123,20 @@ function DealFinder({ files, summaries, onOpen, onDelete, onRefresh, onClose }) 
   return (
     <div className="finder" onClick={(e) => e.stopPropagation()}>
       <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>
-        <input autoFocus placeholder="Search by address" value={q} onChange={(e) => setQ(e.target.value)} style={{ ...inSt(), fontSize: 14 }} />
+        <input autoFocus placeholder="Search by address" value={q} onChange={(e) => setQ(e.target.value)} style={{ ...inSt(), fontSize: "calc(14px * var(--fs, 1))" }} />
         <button onClick={onClose} aria-label="Close" style={iconBtn()}>
           <Icon name="x" />
         </button>
       </div>
       <div style={{ maxHeight: 320, overflowY: "auto" }}>
-        {list.length === 0 && <div style={{ padding: 10, fontSize: 13.5, color: T.txtMute }}>{files.length ? `No deals match “${q}”.` : "No saved deals yet."}</div>}
+        {list.length === 0 && <div style={{ padding: 10, fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtMute }}>{files.length ? `No deals match “${q}”.` : "No saved deals yet."}</div>}
         {list.map((f) => {
           const s = summaries[f.id];
           return (
             <div key={f.id} className="finder-row" onClick={() => (onOpen(f), onClose())}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name.replace(/\.json$/, "")}</div>
-                <div style={{ fontSize: 12.5, color: T.txtMute, display: "flex", gap: 8, alignItems: "center", marginTop: 2 }}>
+                <div style={{ fontSize: "calc(14px * var(--fs, 1))", fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name.replace(/\.json$/, "")}</div>
+                <div style={{ fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, display: "flex", gap: 8, alignItems: "center", marginTop: 2 }}>
                   {s && (
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                       <span style={{ width: 7, height: 7, borderRadius: "50%", background: stageMeta(s.st).color }} />
@@ -146,7 +146,7 @@ function DealFinder({ files, summaries, onOpen, onDelete, onRefresh, onClose }) 
                   <span>{f.modifiedTime ? fmtDateShort(isoOf(new Date(f.modifiedTime))) : ""}</span>
                 </div>
               </div>
-              <button onClick={(e) => onDelete(f, e)} title="Delete this deal from Drive" aria-label="Delete deal" style={{ ...iconBtn(T.red), fontSize: 13 }}>
+              <button onClick={(e) => onDelete(f, e)} title="Delete this deal from Drive" aria-label="Delete deal" style={{ ...iconBtn(T.red), fontSize: "calc(13px * var(--fs, 1))" }}>
                 <Icon name="x" size={14} />
               </button>
             </div>

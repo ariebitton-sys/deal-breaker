@@ -929,13 +929,38 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
   );
 }
 
+// v141: by the rehab estimate, what the deal email said about the house's condition, and its photos
+function UwFound({ found, photosUrl }) {
+  const f = found || {};
+  const photos = /^https?:\/\//i.test(String(photosUrl || "")) ? photosUrl : "";
+  if (!f.condition && !photos && !(num(f.rehab) > 0)) return null;
+  return (
+    <section className="uw-found">
+      <span className="dp-ico t-violet">
+        <Icon name="mail" size={16} stroke={2} />
+      </span>
+      <div className="uw-found-b">
+        <b>For the rehab estimate, from the deal email</b>
+        {f.condition ? <p dir="auto">{f.condition}</p> : <p className="mute">The email says nothing about the condition.</p>}
+        {num(f.rehab) > 0 && <p>{`The seller's rehab estimate: ${fmt(num(f.rehab))}`}</p>}
+      </div>
+      {photos && (
+        <a className="fnd-photos" href={photos} target="_blank" rel="noopener noreferrer" title="The seller's photos of the house">
+          <Icon name="camera" size={14} /> Photos
+        </a>
+      )}
+    </section>
+  );
+}
+
 // ---------- what the deal email said ----------
 // mgmt.found is written once, by Kappa's n8n workflow "Kappa · Indianapolis flip deals daily email", when it adds a
 // house from the wholesalers' emails: the facts that have no field of their own in the app. Shown as it was; the
 // deal's numbers are the ones in Flip analysis.
 const FOUND_ARV = { ok: "Supported by the sales", few: "Supported, few sales", high: "A little optimistic", over: "Above the market" };
-function FoundCard({ found, onGo }) {
+function FoundCard({ found, onGo, photosUrl }) {
   const f = found || {};
+  const photos = /^https?:\/\//i.test(String(photosUrl || "")) ? photosUrl : "";
   const n = (v) => num(v) > 0;
   const rows = [
     ["Asking price", n(f.ask) && fmt(num(f.ask))],
@@ -972,6 +997,11 @@ function FoundCard({ found, onGo }) {
           ))}
         </dl>
         <div className="fnd-a">
+          {photos && (
+            <a className="fnd-photos" href={photos} target="_blank" rel="noopener noreferrer" title="The seller's photos of the house">
+              <Icon name="camera" size={14} /> Photos
+            </a>
+          )}
           {f.mail && (
             <a href={f.mail} target="_blank" rel="noopener noreferrer">
               <Icon name="mail" size={13} /> The email
