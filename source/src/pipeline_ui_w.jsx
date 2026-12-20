@@ -611,6 +611,21 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
   const lastSale = (sales.list || []).filter((s) => slSame(slStreet(address), slStreet(s.address))).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
   const rules = sales.index && { pairs: (slRule(sales.index, sales.county, "pairs") || {}).v, smaller_higher: (slRule(sales.index, sales.county, "smaller_higher") || {}).v };
   const gap = st && st.value && num(arv) > 0 ? (num(arv) - st.value) / st.value : null;
+  // v138: the second estimate, from every similar sale the state recorded around the house (as in "More sales nearby")
+  const recR = sales.index && homeAt ? slRange(rec, me.facts, sales.index, sales.county) || slRange(older, me.facts, sales.index, sales.county) : null;
+  const recGap = recR && num(arv) > 0 ? (num(arv) - recR.mid) / recR.mid : null;
+  const vs = (g, what) => (g == null ? "" : Math.abs(g) < 0.005 ? `same as ${what}` : `${Math.max(1, Math.round(Math.abs(g) * 100))}% ${g > 0 ? "above" : "below"} ${what}`);
+  const recHint = recR
+    ? `${fmt(recR.lo)} to ${fmt(recR.hi)} by ${cmpN(recR.n, "similar sale", "similar sales")}`
+    : sales.off
+      ? "no state records for this county"
+      : sales.err
+        ? "the recorded sales didn't load"
+        : sales.busy || !homeAt
+          ? "reading the county's sales…"
+          : sales.index
+            ? "too few similar sales nearby"
+            : "";
   const missing = rows.filter((r) => !r.at).map((r) => r.c.address);
   const count = (v) => rows.filter((r) => r.g.v === v).length;
   const tick = (c, on, g) => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, use: on === (g.v !== "weak") ? undefined : on } : x)));
@@ -666,23 +681,45 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
           </div>
         }
       />
-      {comps.length > 0 && (
+      {(comps.length > 0 || (homeAt && !sales.off)) && (
         <div className="kpi-strip n3" role="list">
-          {tile("teal", "trend", "Average sale per sq ft", st ? fmt(st.avg) : "—", st ? `${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}${st.n > 1 ? `, ${fmt(st.lo)} to ${fmt(st.hi)}` : ""}` : used.length ? "add their square feet" : "no house matches well enough yet", !st && !used.length ? "warn" : "")}
-          {tile("blue", "home", "This house by the comps", st && st.value ? fmt(st.value) : "—", st && st.value ? `${fmt(st.value / size)} per sq ft at its ${size.toLocaleString("en-US")} sq ft` : st ? "add its square feet" : "")}
+          {tile(
+            "blue",
+            "home",
+            "By your comps",
+            st && st.value ? fmt(st.value) : "—",
+            st && st.value
+              ? `${fmt(st.value / size)} per sq ft at its ${size.toLocaleString("en-US")} sq ft, ${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}`
+              : st
+                ? "add its square feet"
+                : used.length
+                  ? "add their square feet"
+                  : comps.length
+                    ? "no house matches well enough yet"
+                    : "add sold houses below",
+            comps.length && !st && !used.length ? "warn" : "",
+          )}
+          <div className="kpi-tile t-teal" role="listitem" title={recR ? `Most recorded sales weren't renovated, so this is where fixed-up houses land among the similar sales around it${recR.seen ? ` (measured on ${recR.seen.toLocaleString("en-US")} houses in ${recR.county} County that were bought, fixed and sold)` : ""}.` : undefined}>
+            <span className="kpi-ico">
+              <Icon name="building" size={18} stroke={2} />
+            </span>
+            <span className="kpi-k">By the recorded sales nearby</span>
+            <span className="kpi-v">{recR ? fmt(recR.mid) : "—"}</span>
+            {recHint && <span className="kpi-h">{recHint}</span>}
+          </div>
           {tile(
             "violet",
             "calc",
             "ARV in Flip analysis",
             num(arv) > 0 ? fmt(num(arv)) : "—",
-            gap == null ? "" : Math.abs(gap) < 0.005 ? "same as the comps" : `${Math.max(1, Math.round(Math.abs(gap) * 100))}% ${gap > 0 ? "above" : "below"} the comps`,
-            gap != null && gap > 0.05 ? "warn" : "",
+            num(arv) > 0 ? [vs(gap, "your comps"), vs(recGap, "the recorded sales")].filter(Boolean).join(", ") : "not entered yet",
+            (gap != null && gap > 0.05) || (recR && num(arv) > recR.hi) ? "warn" : "",
           )}
         </div>
       )}
-      {st && st.value && (
+      {((st && st.value) || recR) && (
         <p className="cmp-rule">
-          {`Smaller houses sell for more per sq ft${rules && rules.pairs ? `: ${Math.round(rules.smaller_higher * 100)}% of the time, in ${rules.pairs.toLocaleString("en-US")} pairs of sales from one subdivision` : ""}. So each comp's price is moved to this house's size before the average.`}
+          {`Smaller houses sell for more per sq ft${rules && rules.pairs ? `: ${Math.round(rules.smaller_higher * 100)}% of the time, in ${rules.pairs.toLocaleString("en-US")} pairs of sales from one subdivision` : ""}. So in both estimates each sale's price is moved to this house's size before it counts.`}
         </p>
       )}
       <section
@@ -758,13 +795,13 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
       <section className="dcard cmp-houses">
         <div className="dcard-h">
           <Icon name="home" size={18} />
-          Sold houses
+          Your comps
           {comps.length > 0 && (
             <span className="dcard-r">{busy ? "Checking each house…" : ["strong", "fair", "weak"].filter(count).map((v) => `${count(v)} ${CMP_V[v].toLowerCase()}`).join(", ")}</span>
           )}
         </div>
         {edit === "new" && <CompForm start={{}} onSave={saveComp} onCancel={() => setEdit(null)} />}
-        {comps.length === 0 && edit !== "new" && <div className="dcard-empty">{listed.length ? "No sold houses yet. Add the ones that fit from the recorded sales below, or upload the files above." : "No sold houses yet. Add each one with its price, date and size, or just upload the files above."}</div>}
+        {comps.length === 0 && edit !== "new" && <div className="dcard-empty">{listed.length ? "No comps yet. Add the ones that fit from the sales nearby below, or upload the files above." : "No comps yet. Add each one with its price, date and size, or just upload the files above."}</div>}
         {comps.length > 0 && (
           <div className="dt-wrap flush">
             <table className="dt cmp-t">

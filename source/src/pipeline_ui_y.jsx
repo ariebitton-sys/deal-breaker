@@ -486,7 +486,7 @@ function RecordedSales({ sales, rows, older, list, k, h, onAdd }) {
     <section className="dcard cmp-rec">
       <div className="dcard-h">
         <Icon name="building" size={18} />
-        Recorded sales within half a mile
+        More sales nearby to add
         {sales.busy && <span className="dcard-r">Reading the county's sales…</span>}
         {sales.err && (
           <button className="link-btn dcard-r" onClick={sales.retry}>
@@ -498,13 +498,18 @@ function RecordedSales({ sales, rows, older, list, k, h, onAdd }) {
       {sales.err && <div className="dcard-empty">The recorded sales didn't load.</div>}
       {ix && (
         <div className="cmp-rec-top">
-          {r && (
-            <p className="cmp-rec-r" title={r.seen ? `Measured on ${r.seen.toLocaleString("en-US")} houses in ${r.county} County that were bought, fixed and sold within a year and a half, against the similar sales around each one` : undefined}>
-              {"Fixed up, this house would likely sell for about "}
-              <b>{fmt(r.mid)}</b>
-              {`. Half of fixed-up houses land between ${fmt(r.lo)} and ${fmt(r.hi)} by the ${r.n} similar sales here${one ? "" : " in the last two years, because one year has too few"}.`}
-            </p>
-          )}
+          <p className="cmp-rec-r">
+            {r ? (
+              <React.Fragment>
+                {`The ${r.n} sales here that are like this house${one ? "" : ", from the last two years because one year has too few,"} make the estimate `}
+                <b>By the recorded sales nearby</b>
+                {` above: a fixed-up house like this one would likely sell for about ${fmt(r.mid)}, and half land between ${fmt(r.lo)} and ${fmt(r.hi)}. `}
+              </React.Fragment>
+            ) : (
+              "Too few sales here are like this house to make an estimate. "
+            )}
+            Add the ones that fit to your comps.
+          </p>
           <p className="cmp-hint">
             {part > 0 && <b>{`The state has only about ${part} of every 10 sales in ${sales.county} County for the last year so far, so check Zillow too. `}</b>}
             {`Every house sale the state recorded, up to ${fmtDate(info.last || ix.last)}. Beds, baths, style and condition aren't in it, so open the house on Zillow before you count on it. ${SL_FROM[sales.county] || SL_FROM.other}`}

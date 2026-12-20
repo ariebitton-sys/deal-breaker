@@ -181,18 +181,20 @@ const assert1 = (c, msg) => {
   assert(/basemap=satellite/.test(doc.querySelector(".cmp-look a").href) && /39\.7%2C-86\.25/.test(doc.querySelector(".cmp-look a").href), "a link to the satellite view of the lot");
   const z = JSON.parse(decodeURIComponent(doc.querySelector(".cmp-find").href.split("searchQueryState=")[1]));
   assert(Math.abs((z.mapBounds.north - z.mapBounds.south) * 69 - 1) < 0.02 && z.filterState.doz.value === "12m" && z.filterState.con.value === false && z.filterState.sqft.min === 1200, "Zillow's sold houses in the half mile around it, last 12 months, houses about its size");
-  assert(/\$176/.test(kpi(0)) && /1 of 2 houses/.test(kpi(0)) && /\$238,000/.test(kpi(1)) && /\$150 per sq ft at its 1,584 sq ft/.test(kpi(1)) && /3% below the comps/.test(kpi(2)), "the average leaves the weak one out, and the value is at this house's size: a 1,212 sq ft house at $213,900 comes to $238,000 at 1,584");
+  assert(/^By your comps\$238,000\$150 per sq ft at its 1,584 sq ft, 1 of 2 houses$/.test(kpi(0)) && /3% below your comps/.test(kpi(2)), "your comps leave the weak one out, and the value is at this house's size: a 1,212 sq ft house at $213,900 comes to $238,000 at 1,584");
+  assert(/^By the recorded sales nearby—the recorded sales didn't load$/.test(kpi(1)) && !/recorded sales/.test(kpi(2)), "the recorded sales' estimate says when they didn't load, and the ARV is only set against your comps");
+  assert(!/Average sale per sq ft/.test(doc.querySelector(".cmp").textContent), "no average per sq ft that leaves the size out");
   const use = (a) => rowOf(a).querySelector(".cmp-use");
   assert(use("5244").checked && !use("3113").checked, "ticked by the match");
   await click(use("3113"));
-  assert(/\$164/.test(kpi(0)) && /2 houses, \$151 to \$176/.test(kpi(0)) && /\$232,000/.test(kpi(1)), "ticking it in counts it");
+  assert(/\$232,000/.test(kpi(0)) && /, 2 houses$/.test(kpi(0)), "ticking it in counts it");
   await click(use("3113"));
   assert(/1 of 2 houses/.test(kpi(0)), "and out again");
 
   console.log("3a. The recorded sales");
   const rec = () => doc.querySelector(".cmp-rec");
   assert(/The recorded sales didn't load/.test(rec().textContent) && read.filter((x) => x === "index.json").length >= 2, "both addresses of the file tried, and a file that doesn't load says so");
-  assert(/Smaller houses sell for more per sq ft\. So each comp's price is moved/.test(doc.querySelector(".cmp-rule").textContent), "the size rule is told without its numbers");
+  assert(/Smaller houses sell for more per sq ft\. So in both estimates each sale's price is moved/.test(doc.querySelector(".cmp-rule").textContent), "the size rule is told without its numbers");
   salesDown = false;
   await click(btn(/Try again/, rec()));
   await until(() => rec().querySelector("[data-sale]"));
@@ -205,7 +207,8 @@ const assert1 = (c, msg) => {
   assert(/Bought 03\/02\/2026 for \$120,000, likely renovated/.test(saleOf("5120").textContent) && /\$241,000/.test(saleOf("5120").textContent), "a house bought cheap half a year before: likely renovated");
   assert(/Resold 11\/05\/2026 for \$245,000/.test(saleOf("5130").textContent) && /likely before a rehab/.test(saleOf("5130").textContent) && sold().indexOf(saleOf("5130")) > sold().indexOf(saleOf("5120")), "one resold for much more: sold before its rehab, and lower in the list");
   assert(/Its size isn't on record/.test(saleOf("5140").textContent) && /doesn't fit its recorded size/.test(saleOf("5150").textContent) && !/sq ft,/.test(saleOf("5150").textContent), "a newer house, and one whose price can't fit its old size, without a size");
-  assert(/about \$238,000\. Half of fixed-up houses land between \$236,000 and \$239,000 by the 7 similar sales here in the last two years, because one year has too few/.test(rec().textContent), "one year has too few similar sales to say what it would sell for, so two are read, and it says so");
+  assert(/The 7 sales here that are like this house, from the last two years because one year has too few, make the estimate By the recorded sales nearby above: a fixed-up house like this one would likely sell for about \$238,000, and half land between \$236,000 and \$239,000/.test(rec().textContent) && /^More sales nearby to add/.test(rec().textContent), "one year has too few similar sales to say what it would sell for, so two are read, and it says so");
+  assert(/^By the recorded sales nearby\$238,000\$236,000 to \$239,000 by 7 similar sales$/.test(kpi(1)) && /3% below your comps, 3% below the recorded sales$/.test(kpi(2)), "the two estimates side by side, and the ARV against each");
   const near6 = [200, 210, 220, 230, 240, 250, 260, 270, 280].map((v) => ({ g: { v: "fair" }, worth: v * 1000, s: { sqft: 1500, year: 2000 } }));
   const R = t.win.slRange([...near6, { g: { v: "weak" }, worth: 9e5, s: { sqft: 1500 } }, { g: { v: "fair" }, worth: 9e5, s: { sqft: 1500, later: {} } }, { g: { v: "fair" }, worth: 9e5, s: { sqft: 3000 } }], { sqft: 1500, year: 2001 }, { rules: { fixed_up: { at: [0.5, 0.75, 0.9], n: 1604 } } });
   assert(R.n === 9 && R.lo === 240000 && R.mid === 260000 && R.hi === 272000, "enough of them: a fixed-up house is put where fixed-up houses landed, not in the middle, and without weak, far bigger or unrenovated ones");
