@@ -693,6 +693,7 @@ function summarizeDeal(d) {
     ap: d.actualSale > 0 ? R0(d.actualSale - spent) : undefined,
     spent: R0(spent) || undefined,
     lu: lu ? lu.slice(0, 10) : undefined,
+    lt: lu || undefined,
     dr: mg.dead ? mg.dead.reason : undefined,
     dd: mg.dead ? mg.dead.date : undefined,
     dfs: mg.dead ? mg.dead.fromStage : undefined,
@@ -713,6 +714,14 @@ function summaryToProps(sum, forCreate) {
   if (!forCreate) for (let j = n; j < SUM_MAX_CHUNKS; j++) props["s" + j] = null;
   return props;
 }
+// v145: a summary older than the file. lt is the moment of the summary's last update (the app's save or the latest log
+// line); the app writes the file seconds after, so Drive's time more than 5 minutes later means another app changed it.
+// Summaries saved before v145 have only the day (lu): then a later day.
+const summaryBehind = (sm, modifiedTime) => {
+  if (!sm || !modifiedTime) return false;
+  if (sm.lt) return Date.parse(modifiedTime) - Date.parse(sm.lt) > 5 * 60000;
+  return !!sm.lu && String(modifiedTime).slice(0, 10) > sm.lu;
+};
 function propsToSummary(ap) {
   if (!ap || ap.sv !== "2") return null;
   const n = parseInt(ap.sn, 10);

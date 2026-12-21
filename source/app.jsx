@@ -4185,7 +4185,10 @@ function App() {
         sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && ((sm.fr !== undefined && sm.fs !== undefined) || !["contract", "rehab", "market"].includes(sm.st));
       const fromProps = propsToSummary(f.appProperties);
       const cached = cache[f.id] && cache[f.id].modifiedTime === f.modifiedTime ? cache[f.id].sum : null;
-      if (fresh(fromProps)) next[f.id] = fromProps;
+      // v145: the summary in appProperties is the one this app wrote at its last save. appProperties are private to each
+      // app, so a file another app changed (n8n drafting the rehab from the seller's photos) keeps the old summary there.
+      // When Drive changed the file after the summary's last update, the file is read again.
+      if (fresh(fromProps) && !summaryBehind(fromProps, f.modifiedTime)) next[f.id] = fromProps;
       else if (fresh(cached)) next[f.id] = cached;
       else {
         if (fromProps || cached) next[f.id] = fromProps || cached; // show what's there while the file is read
