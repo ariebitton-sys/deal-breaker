@@ -17,8 +17,8 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={vcStages,vcVerdict,vcMarkNote,vcRows,vcModel,vcErrText,vcLang,vcWeek,vcWeekLabel,vcRunText};", C);
-const { vcStages, vcVerdict, vcMarkNote, vcRows, vcModel, vcErrText, vcLang, vcWeek, vcWeekLabel, vcRunText } = C.__g;
+vm.runInContext(code + ";this.__g={vcStages,vcVerdict,vcMarkNote,vcRows,vcModel,vcErrText,vcLang,vcWeek,vcWeekLabel,vcRunText,vcState,vcTracks,vcBrief};", C);
+const { vcStages, vcVerdict, vcMarkNote, vcRows, vcModel, vcErrText, vcLang, vcWeek, vcWeekLabel, vcRunText, vcState, vcTracks, vcBrief } = C.__g;
 
 console.log("1. Engine: the stages sent, and the verdicts");
 const MS = [
@@ -44,6 +44,25 @@ assert(vcLang("he") === "Hebrew" && vcLang("Hebrew") === "Hebrew" && vcLang("") 
 const rows = vcRows({ videoDate: D, planned: st, result: { stages: [{ stage_id: "s1", seen: "done" }, { stage_id: "s3", seen: "not_started" }] } });
 assert(rows.shown.map((x) => x.st.id).join() === "s1,s2" && rows.quiet.map((x) => x.st.id).join() === "s3", "listed: what the video shows and what's due; a stage not due and not started is only counted");
 assert(/free quota/.test(vcErrText("no_credit")) && /Try again/.test(vcErrText("weird")), "errors in words");
+console.log("1b. v144: tracks with a flip's give and take, and the short brief");
+const S1 = { planStart: "2026-12-07", planEnd: "2026-12-11" };
+assert(vcState(S1, "in_progress", "2026-12-16") === "moving" && vcState(S1, "in_progress", "2026-12-17") === "late", "still going up to 5 days after its planned end is on pace; after that it's late");
+assert(vcState(S1, "not_started", "2026-12-12") === "later" && vcState(S1, "not_started", "2026-12-13") === "late", "not started up to 5 days after its planned start is fine; after that it's late");
+assert(vcState({ planStart: "2026-12-28", planEnd: "2026-12-30" }, "in_progress", "2026-12-16") === "early" && vcState(S1, "not_shown", "2026-12-16") === "unseen" && vcState({ planStart: "2026-12-28", planEnd: "2026-12-30" }, "not_shown", "2026-12-16") === "later", "started well before its dates: early; due but not in the video: unseen; not due: later");
+const TG = { rehab: { groups: [{ id: "g1", label: "Structure & systems" }, { id: "g2", label: "Exterior" }, { id: "g3", label: "Interior" }], milestones: [] } };
+const tk = vcTracks({ videoDate: "2026-12-20", planned: [
+  { id: "a", label: "Demo", status: "done", planStart: "2026-12-07", planEnd: "2026-12-11", group: "g1" },
+  { id: "b", label: "Framing", status: "todo", planStart: "2026-12-14", planEnd: "2026-12-17", group: "g1" },
+  { id: "c", label: "Roof", status: "todo", planStart: "2026-12-14", planEnd: "2026-12-17", group: "g2" },
+  { id: "d", label: "Insulation", status: "todo", planStart: "2026-12-28", planEnd: "2026-12-29", group: "g3" },
+  { id: "e", label: "Scope line", status: "done", planStart: "2026-12-07", planEnd: "2026-12-11" },
+], result: { stages: [{ stage_id: "a", seen: "in_progress" }, { stage_id: "b", seen: "in_progress" }, { stage_id: "d", seen: "not_started" }] } }, TG);
+assert(tk.map((x) => x.label + ":" + x.v).join("|") === "Structure & systems:behind|Exterior:unseen|Interior:later", "one row per Schedule group: behind, not in the video, not due yet (a stage with no group stays out)");
+assert(/Demo still going \(planned done by 12\/11\)\. Under way: Framing\./.test(tk[0].line) && tk[1].line === "Not in the video: Roof." && tk[2].line === "Next: Insulation, from 12/28.", "each track in one line: what's late with its date, what's under way, what isn't in the video, or what's next");
+assert(vcTracks({ videoDate: "2026-12-20", planned: [{ id: "x", label: "X" }], result: {} }, { rehab: {} }) === null, "a Schedule with no groups: no tracks");
+const ob = vcBrief({ summary: "Framing goes on upstairs. The bath is open.", concerns: ["c1", "c2", "c3", "c4"], questions: ["q1"] });
+assert(ob.headline === "Framing goes on upstairs. The bath is open." && ob.attention.length === 3 && ob.ask.join() === "q1" && !ob.gemini, "a check from before the brief: its summary (cut to the first sentence when long), its first concerns and questions");
+
 assert(vcWeek("2026-12-13") === "2026-12-13" && vcWeek("2026-12-16T18:00") === "2026-12-13" && vcWeek("2026-12-19") === "2026-12-13" && vcWeek("2026-12-20") === "2026-12-20" && vcWeek("2026-12-08") === "2026-12-06" && vcWeek("") === "", "v126: the work week, Sunday to Saturday");
 assert(vcWeekLabel("2026-12-13") === "Week of 12/13–12/19" && vcWeekLabel("2026-11-29") === "Week of 11/29–12/05" && vcWeekLabel("") === "Undated videos", "the week in words");
 assert(/within an hour/.test(vcErrText("timeout")) && /one of these videos/.test(vcErrText("video_failed", 2)), "several videos: errors say one of them");
@@ -64,7 +83,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
     loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
     taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage, ...extra,
   });
-  const fC = drive.add(ADDR + ".json", deal(ADDR, "rehab", { photosUrl: "https://drive.google.com/drive/folders/PICS", mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", milestones: MS }, log: [] } }));
+  const fC = drive.add(ADDR + ".json", deal(ADDR, "rehab", { photosUrl: "https://drive.google.com/drive/folders/PICS", mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", groups: [{ id: "g1", label: "Structure & systems" }, { id: "g2", label: "Interior" }], milestones: MS.map((m, i) => ({ ...m, group: i ? "g2" : "g1" })) }, log: [] } }));
   const OAK = "9 Oak St, Cleveland, OH 44102";
   drive.add(OAK + ".json", deal(OAK, "rehab", { photosUrl: "https://drive.google.com/drive/folders/OAKPICS", mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", milestones: MS }, log: [], videoChecks: [{ id: "co", week: "2026-12-06", fileIds: ["o1"], fileId: "o1", name: "oak.mp4", videoDate: "2026-12-08", at: new Date(Date.now() - 5.2 * 60000).toISOString(), by: "ofer@kappainv.com", status: "running", job: "JOFER", planned: [] }] } }));
   const tree = {
@@ -102,6 +121,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
     extra_work: ["A new window opening in the back bedroom"],
     concerns: ["Wires hanging at 00:55"],
     questions: ["When is the panel inspection?"],
+    brief: { headline: "Demolition is wrapping up and drywall has started upstairs.", moved: ["Drywall going up upstairs"], attention: ["Wires hanging in the hall (V1 00:55)"], ask: ["When is the panel inspection?"] },
   };
   const t = await boot({
     drive,
@@ -177,32 +197,29 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   for (let i = 0; i < 60 && !doc.querySelector(".vc-report"); i++) await wait(4);
   const rep = doc.querySelector(".vc-report");
   assert(rep && calls.filter((c) => c.kind === "get").every((c) => c.body.job === "J1" && c.body.googleToken), "asked for the result with the job until it was done; the report opens");
-  assert(/Gemini 3\.8 Flash/.test(rep.textContent) && /Ilanit walks through the house/.test(rep.textContent), "the model and the summary");
-  assert(/2 videos watched together, as of 12\/16\/2026/.test(rep.querySelector(".vc-title").textContent) && /Week of 12\/13–12\/19 · 2 videos/.test(rep.querySelector(".vc-title").textContent), "the week and the count, as of the last video");
-  const leg = [...rep.querySelectorAll(".vc-legend li")].map((x) => x.textContent);
-  assert(leg.length === 2 && /Video 1.*Dec 15th.*12\/15\/2026/.test(leg[0]) && /Video 2.*Dec 16th.*12\/16\/2026/.test(leg[1]), "which video is Video 1 and Video 2, with their days");
+  assert(/Gemini 3\.8 Flash/.test(rep.textContent) && !/Ilanit walks through the house/.test(rep.textContent), "the model; the long summary waits under Show details");
+  assert(/2 videos, as of 12\/16\/2026/.test(rep.querySelector(".vc-title").textContent) && /Week of 12\/13–12\/19 · 2 videos/.test(rep.querySelector(".vc-title").textContent), "the week and the count, as of the last video");
+  console.log("v144: it opens on the brief and the tracks");
+  assert(rep.classList.contains("vc-short") && rep.querySelector(".vc-head").textContent === "Demolition is wrapping up and drywall has started upstairs.", "one line on where the job stands");
+  const boxes = [...rep.querySelectorAll(".vc-box")].map((x) => x.textContent);
+  assert(boxes.length === 3 && /^Moved.*Drywall going up upstairs/.test(boxes[0]) && /^Needs attention.*Wires hanging in the hall/.test(boxes[1]) && /^Ask the contractor.*panel inspection/.test(boxes[2]), "what moved, what needs attention, what to ask the contractor");
+  const trk = [...rep.querySelectorAll(".vc-track")].map((x) => x.textContent);
+  assert(trk.length === 2 && /^Structure & systemsOn paceUnder way: Demolition\.$/.test(trk[0]) && /^InteriorOn paceUnder way: Drywall and flooring\.$/.test(trk[1]), "one line per Schedule group: Demolition a few days past its dates still counts as on pace");
+  assert(/Before paying:.*marked done in the app, but the video shows work still going on Demolition/.test(rep.querySelector(".vc-pay").textContent), "before paying: marked done, still going in the video");
+  assert(!rep.querySelector("[data-stage]") && !/panel is still open/.test(rep.textContent) && !/What was said/.test(rep.textContent) && !rep.querySelector(".vc-legend"), "stages, evidence, the transcript and the video list wait under Show details");
+  assert(/Each stage, the full summary, every concern and question, what was said/.test(rep.querySelector(".vc-more").textContent), "says what the details hold");
+  await click(btn("Show details", rep));
   const r = (id) => rep.querySelector(`[data-stage="${id}"]`);
-  assert(rep.classList.contains("vc-short") && !/kitchen hasn't been touched/.test(rep.querySelector(".vc-sum").textContent), "it opens short: the summary's first sentence only");
-  assert(r("s1").classList.contains("v-behind") && /Done by 12\/11/.test(r("s1").textContent) && /Video: Under way/.test(r("s1").textContent) && !/panel is still open/.test(r("s1").textContent), "Demolition: due done by 12/11, the video shows it under way — behind, in one line");
-  await click(r("s1").querySelector("button.vc-row-top"));
-  assert(/panel is still open/.test(r("s1").textContent) && /Said: “the panel goes in next week”/.test(r("s1").textContent) && !/drywall upstairs/.test(r("s2").textContent), "a tap on a stage opens what the video shows and what was said, for that stage only");
-  await click(r("s1").querySelector("button.vc-row-top"));
-  assert(!/panel is still open/.test(r("s1").textContent), "a second tap closes it");
-  assert(r("s2").classList.contains("v-on") && /Under way, 12\/14–12\/18/.test(r("s2").textContent), "Drywall: under way as planned — on schedule");
-  assert(!r("s3") && /1 more stage not due yet and not started, as planned/.test(rep.textContent), "Kitchen: not due and not in the video — counted, not listed");
-  assert(/Check before paying/.test(rep.textContent) && /Marked done in the app, but the video shows it isn't finished/.test(rep.querySelector(".vc-marks").textContent), "marked done but unfinished in the video: check before paying, shown in the short view");
-  const chips = [...rep.querySelectorAll(".vc-tally .vc-pill")].map((x) => x.textContent);
-  assert(chips.join("|") === "1 on schedule|1 behind", "the tally as chips");
-  assert(/Concerns \(1\)/.test(rep.textContent) && /Wires hanging/.test(rep.textContent) && !/panel inspection/.test(rep.textContent) && !/new window opening/.test(rep.textContent) && !/What was said/.test(rep.textContent), "short view: concerns shown; questions, other work and what was said left for the full report");
-  assert(/Adds what the video shows for each stage, 1 question for the project manager, other work seen, what was said/.test(rep.querySelector(".vc-more").textContent), "says what the full report adds");
-  await click(btn("Show the full report", rep));
-  assert(rep.classList.contains("vc-full") && /kitchen hasn't been touched/.test(rep.querySelector(".vc-sum").textContent) && /panel is still open/.test(r("s1").textContent) && /drywall upstairs/.test(r("s2").textContent), "the full report: the whole summary and every stage's details");
-  assert(/panel inspection/.test(rep.textContent) && /new window opening/.test(rep.textContent), "with the questions for the project manager and other work");
+  const leg = [...rep.querySelectorAll(".vc-legend li")].map((x) => x.textContent);
+  assert(leg.length === 2 && /Video 1.*Dec 15th.*12\/15\/2026/.test(leg[0]) && /Video 2.*Dec 16th.*12\/16\/2026/.test(leg[1]), "details: which video is Video 1 and Video 2, with their days");
+  assert(/kitchen hasn't been touched/.test(rep.querySelector(".vc-sum").textContent) && /panel is still open/.test(r("s1").textContent) && /Said: “the panel goes in next week”/.test(r("s1").textContent) && /Video: Under way · Schedule: Done by 12\/11/.test(r("s1").textContent) && /drywall upstairs/.test(r("s2").textContent), "details: the whole summary and each stage with what the video shows and what was said");
+  assert(!r("s3") && /1 more stage not due yet and not started, as planned/.test(rep.textContent), "Kitchen: not due and not in the video, counted, not listed");
+  assert(/Concerns/.test(rep.textContent) && /panel inspection/.test(rep.textContent) && /new window opening/.test(rep.textContent), "details: concerns, questions and other work");
   await click(btn("What was said (Hebrew)", rep));
   assert(/שלום, אנחנו בבית בקרולטון/.test(rep.querySelector(".vc-tr-body").textContent), "what was said, with its time");
   assert([...rep.querySelectorAll(".vc-tr-h")].map((x) => x.textContent).join("|") === "Video 1 · renovation update Dec 15th.mp4|Video 2 · renovation update Dec 16th.mp4", "split by video");
-  await click(btn("Show less", rep));
-  assert(rep.classList.contains("vc-short") && !rep.querySelector(".vc-tr-body") && !/drywall upstairs/.test(r("s2").textContent), "Show less: back to the short view");
+  await click(btn("Hide details", rep));
+  assert(rep.classList.contains("vc-short") && !rep.querySelector(".vc-tr-body") && !rep.querySelector("[data-stage]"), "Hide details: back to the short view");
   assert(/Check again/.test(wk(W).textContent) && /View the check/.test(wk(W).textContent), "the video now offers View the check and Check again");
   await sleep(2000);
   await wait(10);

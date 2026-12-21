@@ -3111,3 +3111,25 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .uw-ph-more summary{cursor:pointer;color:var(--navy2);font-weight:600}
 .uw-ph-more ul{margin:6px 0 0;padding-inline-start:18px}
 .uw-ph-more li{margin:2px 0;line-height:1.4}
+/* v144: the report opens on a brief and the Schedule's tracks; the rest under Show details */
+.vc2 .vc-head{margin:0;padding:6px 16px 12px;font-size:16px;line-height:1.45;font-weight:600;color:var(--ink)}
+.vc-three{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;padding:0 16px 14px}
+.vc-box{border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;background:var(--subtle)}
+.vc-box-h{font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+.vc-box ul{margin:0;padding-left:16px;color:var(--ink2)}
+.vc-box li+li{margin-top:3px}
+.vc-box-none{color:var(--soft)}
+.vc-box.b-pos{background:var(--pos-bg)}.vc-box.b-pos .vc-box-h{color:var(--pos,#0F7B4A)}
+.vc-box.b-warn{background:var(--warn-bg)}.vc-box.b-warn .vc-box-h{color:var(--warn)}
+.vc-box.b-acc{background:#EEF3FB}.vc-box.b-acc .vc-box-h{color:#1F4E8C}
+.vc-tracks{border-top:1px solid var(--line)}
+.vc-tracks-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:10px 16px 4px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.vc-tracks-h em{font-style:normal;font-weight:400;text-transform:none;letter-spacing:0;color:var(--soft)}
+.vc-track{display:grid;grid-template-columns:minmax(120px,170px) auto 1fr;gap:4px 12px;align-items:baseline;padding:8px 16px;border-top:1px solid var(--line);font-size:13px}
+.vc-track:first-of-type{border-top:none}
+.vc-track-n{font-weight:600;color:var(--ink)}
+.vc-track-l{color:var(--ink2);line-height:1.45}
+.vc-pay{margin:4px 16px 12px;padding:9px 12px;border-radius:8px;background:var(--warn-bg);color:var(--ink2);font-size:13px}
+.vc2 .vc-more{border-top:1px solid var(--line)}
+.vc-details{border-top:1px solid var(--line);padding-top:8px}
+@media (max-width:720px){.vc-track{grid-template-columns:1fr auto}.vc-track-l{grid-column:1/-1}}

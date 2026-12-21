@@ -117,6 +117,7 @@ function vcStages(mg, today) {
     status: ["todo", "doing", "done"].includes(x.status) ? x.status : "todo",
     planStart: by[x.id] ? by[x.id].start : null,
     planEnd: by[x.id] ? by[x.id].end : null,
+    group: x.group ? String(x.group) : "",
     items: (Array.isArray(x.items) ? x.items : [])
       .map((i) => String((i && i.name) || "").trim())
       .filter(Boolean)
@@ -197,35 +198,110 @@ const vcFirst = (s, n) => {
   const f = m ? m[0] : t;
   return f.length <= n + 40 ? f : f.slice(0, n).replace(/\s+\S*$/, "") + "…";
 };
-function VcReport({ chk, onRemove }) {
+// v144: Arie found the report still too busy to read, and a stage-by-stage "on schedule / behind" doesn't fit how a
+// flip runs: trades run side by side, some start a little early, some a little late. So the report now opens on
+// four things only: one line on where the job stands, what moved, what needs attention, and what to ask the
+// contractor (Gemini writes these short); then one line per track of the Schedule (its groups, like Exterior or
+// Structure & systems), where a few days either way counts as on pace; then what to check before paying. Everything
+// else (each stage's evidence, the full summary, concerns, questions, what was said) is under "Show details".
+const VC_TOL = 5; // days either way that still count as on pace
+const vcAdd = (d, n) => {
+  const t = new Date(d + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};
+// one stage on the day of the video, with room for a flip's give and take
+function vcState(st, seen, day) {
+  if (seen === "done") return "done";
+  if (!st.planStart || !st.planEnd || !day) return seen === "in_progress" ? "moving" : "later";
+  if (seen === "in_progress") return vcAdd(st.planEnd, VC_TOL) < day ? "late" : st.planStart > vcAdd(day, VC_TOL) ? "early" : "moving";
+  if (seen === "not_started") return vcAdd(st.planStart, VC_TOL) < day ? "late" : "later";
+  return st.planStart <= day ? "unseen" : "later";
+}
+const VC_T = {
+  behind: ["Behind", "neg"],
+  pace: ["On pace", "pos"],
+  ahead: ["Ahead", "pos"],
+  unseen: ["Not in the video", "warn"],
+  later: ["Not due yet", "mut"],
+};
+const vcNames = (rs) => rs.map((r) => r.st.label).join(", ");
+// the Schedule's tracks (its groups), each with a verdict and one line; null when the Schedule has no groups
+function vcTracks(chk, mgmt) {
+  const rehab = (mgmt && mgmt.rehab) || {};
+  const groups = Array.isArray(rehab.groups) ? rehab.groups : [];
+  const gOf = {};
+  (rehab.milestones || []).forEach((m) => m && (gOf[m.id] = m.group || ""));
+  const seenBy = {};
+  ((chk.result || {}).stages || []).forEach((s) => (seenBy[s.stage_id] = s.seen));
+  const day = chk.videoDate || "";
+  const rows = (chk.planned || []).map((st) => {
+    const seen = seenBy[st.id] || "not_shown";
+    return { st, g: st.group || gOf[st.id] || "", seen, x: vcState(st, seen, day) };
+  });
+  const out = groups
+    .map((g) => {
+      const rs = rows.filter((r) => r.g === g.id);
+      if (!rs.length) return null;
+      const of = (k) => rs.filter((r) => r.x === k);
+      const late = of("late"),
+        moving = of("moving").concat(of("early")),
+        done = of("done"),
+        unseen = of("unseen"),
+        later = of("later");
+      const v = late.length ? "behind" : moving.length || done.length ? (of("early").length && !of("moving").length ? "ahead" : "pace") : unseen.length ? "unseen" : "later";
+      const parts = [];
+      late.forEach((r) =>
+        parts.push(r.seen === "not_started" ? `${r.st.label} hasn't started (planned from ${fmtDateShort(r.st.planStart)})` : `${r.st.label} still going (planned done by ${fmtDateShort(r.st.planEnd)})`)
+      );
+      if (moving.length) parts.push(`Under way: ${vcNames(moving)}`);
+      if (done.length) parts.push(`Done: ${vcNames(done)}`);
+      if (unseen.length) parts.push(`Not in the video: ${vcNames(unseen)}`);
+      if (!parts.length && later.length) {
+        const nx = later.filter((r) => r.st.planStart).sort((a, b) => a.st.planStart.localeCompare(b.st.planStart))[0];
+        parts.push(nx ? `Next: ${nx.st.label}, from ${fmtDateShort(nx.st.planStart)}` : "Nothing due yet");
+      }
+      return { id: g.id, label: g.label || "Other", v, line: parts.join(". ") + "." };
+    })
+    .filter(Boolean);
+  return out.length ? out : null;
+}
+// Gemini's short brief; a check from before v144 has none, so it's put together from what that check has
+function vcBrief(res) {
+  const b = res.brief;
+  if (b && (b.headline || (b.moved || []).length || (b.attention || []).length || (b.ask || []).length)) return { ...b, gemini: true };
+  return { headline: vcFirst(res.summary, 160), moved: [], attention: (res.concerns || []).slice(0, 3), ask: (res.questions || []).slice(0, 3), gemini: false };
+}
+function VcReport({ chk, onRemove, mgmt }) {
   const [tr, setTr] = useState(false);
-  const [full, setFull] = useState(false);
-  const [openRows, setOpenRows] = useState({});
+  const [det, setDet] = useState(false);
   const res = chk.result || {};
   const { shown, quiet } = vcRows(chk);
-  const count = (k) => shown.filter((r) => r.v === k).length;
-  const marks = shown.filter((r) => r.mark);
-  const chips = [
-    ["on", `${count("on")} on schedule`],
-    ["ahead", `${count("ahead")} ahead`],
-    ["behind", `${count("behind")} behind`],
-    ["missing", `${count("missing")} due, not in the video`],
-  ].filter(([k]) => count(k));
+  const brief = vcBrief(res);
+  const tracks = vcTracks(chk, mgmt);
+  const pay = shown.filter((r) => r.mark && r.st.status === "done");
+  const unmarked = shown.filter((r) => r.mark && r.st.status !== "done");
   const concerns = res.concerns || [];
   const questions = res.questions || [];
   const extra = res.extra_work || [];
   const hasTr = res.transcript && res.transcript.length > 0;
-  const more = [
-    shown.some((r) => r.s && (r.s.evidence || r.s.said)) && "what the video shows for each stage",
-    questions.length && vcPlural(questions.length, "question") + " for the project manager",
-    extra.length && "other work seen",
-    hasTr && "what was said",
-  ].filter(Boolean);
-  const sum = full ? res.summary : vcFirst(res.summary, 160);
   const vids = vcVids(chk);
   const many = vids.length > 1;
-  // the transcript, with a heading wherever it moves on to the next video
   const trLines = (res.transcript || []).map((x, i, a) => ({ ...x, head: many && x.v && (i === 0 || a[i - 1].v !== x.v) ? x.v : 0 }));
+  const box = (title, xs, cls, empty) => (
+    <div className={"vc-box " + cls}>
+      <div className="vc-box-h">{title}</div>
+      {xs && xs.length ? (
+        <ul>
+          {xs.map((x, i) => (
+            <li key={i}>{x}</li>
+          ))}
+        </ul>
+      ) : (
+        <div className="vc-box-none">{empty}</div>
+      )}
+    </div>
+  );
   const list = (title, xs, cls) =>
     xs && xs.length ? (
       <div className={"vc-list " + (cls || "")}>
@@ -238,7 +314,7 @@ function VcReport({ chk, onRemove }) {
       </div>
     ) : null;
   return (
-    <section className={"dcard vc-report" + (full ? " vc-full" : " vc-short")} data-check={chk.id}>
+    <section className={"dcard vc-report vc2" + (det ? " vc-full" : " vc-short")} data-check={chk.id}>
       <div className="dcard-h">
         <span className="dp-ico t-teal">
           <Icon name="video" size={18} stroke={2} />
@@ -246,117 +322,108 @@ function VcReport({ chk, onRemove }) {
         <span className="vc-title">
           {chk.name}
           <em>
-            {many ? `${vids.length} videos watched together, as of ${chk.videoDate ? fmtDate(chk.videoDate) : "the last one"}` : `Taken ${chk.videoDate ? fmtDate(chk.videoDate) : "on an unknown day"}`} · checked{" "}
+            {many ? `${vids.length} videos, as of ${chk.videoDate ? fmtDate(chk.videoDate) : "the last one"}` : `Taken ${chk.videoDate ? fmtDate(chk.videoDate) : "on an unknown day"}`} · checked{" "}
             {fmtDate((chk.at || "").slice(0, 10))}
             {chk.by ? ` by ${chk.by.split("@")[0]}` : ""} · {vcModel(chk.model)}
           </em>
         </span>
-        <button className="link-btn vc-rm" onClick={onRemove} aria-label={`Remove the check of ${many ? vcWeekLabel(vcWeekOf(chk)) : chk.name}`}>
+        <button className="link-btn vc-rm" onClick={onRemove} aria-label={`Remove the check of ${chk.name}`}>
           Remove
         </button>
       </div>
-      {many && (
-        <ol className="vc-legend" aria-label="The videos in this check">
-          {vids.map((x, i) => (
-            <li key={x.fileId || i}>
-              <b>Video {i + 1}</b> {x.name} <em>{x.videoDate ? fmtDate(x.videoDate) : ""}</em>
-            </li>
-          ))}
-        </ol>
-      )}
-      {sum && <p className="vc-sum">{sum}</p>}
-      {chips.length > 0 && (
-        <div className="vc-tally">
-          {chips.map(([k, t]) => (
-            <span key={k} className={"vc-pill t-" + VC_V[k][1]}>
-              {t}
-            </span>
+      {brief.headline && <p className="vc-head">{brief.headline}</p>}
+      <div className="vc-three">
+        {brief.gemini && box("Moved", brief.moved, "b-pos", "Nothing new on camera.")}
+        {box("Needs attention", brief.attention, "b-warn", "Nothing.")}
+        {box("Ask the contractor", brief.ask, "b-acc", "Nothing to ask.")}
+      </div>
+      {tracks && (
+        <div className="vc-tracks">
+          <div className="vc-tracks-h">
+            By track, as of {chk.videoDate ? fmtDateShort(chk.videoDate) : "the video"}
+            <em>A few days either way counts as on pace.</em>
+          </div>
+          {tracks.map((t) => (
+            <div key={t.id} className={"vc-track v-" + t.v} data-track={t.id}>
+              <span className="vc-track-n">{t.label}</span>
+              <span className={"vc-pill t-" + VC_T[t.v][1]}>{VC_T[t.v][0]}</span>
+              <span className="vc-track-l">{t.line}</span>
+            </div>
           ))}
         </div>
       )}
-      {marks.length > 0 && (
-        <div className="vc-marks" role="note">
-          <b>Check before paying:</b>
-          <ul>
-            {marks.map((r) => (
-              <li key={r.st.id}>
-                <b>{r.st.label}.</b> {r.mark}
-              </li>
+      {pay.length > 0 && (
+        <div className="vc-pay" role="note">
+          <b>Before paying:</b> marked done in the app, but the video shows work still going on {vcNames(pay)}.
+        </div>
+      )}
+      <div className="vc-more">
+        <button style={btnGhost()} className="vc-more-btn" onClick={() => (setDet(!det), setTr(false))} aria-expanded={det}>
+          {det ? "Hide details" : "Show details"}
+        </button>
+        {!det && <span className="vc-more-t">Each stage, the full summary, every concern and question{hasTr ? ", what was said" : ""}.</span>}
+      </div>
+      {det && (
+        <div className="vc-details">
+          {many && (
+            <ol className="vc-legend" aria-label="The videos in this check">
+              {vids.map((x, i) => (
+                <li key={x.fileId || i}>
+                  <b>Video {i + 1}</b> {x.name} <em>{x.videoDate ? fmtDate(x.videoDate) : ""}</em>
+                </li>
+              ))}
+            </ol>
+          )}
+          {res.summary && <p className="vc-sum">{res.summary}</p>}
+          {unmarked.length > 0 && <div className="vc-quiet">The video shows {vcNames(unmarked)} finished, but {unmarked.length === 1 ? "it isn't" : "they aren't"} marked done in the app.</div>}
+          <div className="vc-rows">
+            {shown.map(({ st, s, seen }) => (
+              <div key={st.id} className="vc-row open" data-stage={st.id}>
+                <div className="vc-row-top">
+                  <span className="vc-stage">{st.label}</span>
+                  <span className="vc-line">
+                    Video: {VC_SEEN[seen] || "Not shown"}
+                    {s && s.confidence === "low" && seen !== "not_shown" ? " (unsure)" : ""} · Schedule: {vcDueText(st, chk.videoDate)}
+                  </span>
+                </div>
+                {s && (s.evidence || s.said || (s.items_done && s.items_done.length > 0)) && (
+                  <div className="vc-det">
+                    {s.evidence && seen !== "not_shown" && <div className="vc-ev">{s.evidence}</div>}
+                    {s.said && <div className="vc-said">Said: “{s.said}”</div>}
+                    {s.items_done && s.items_done.length > 0 && <div className="vc-items">Finished items seen: {s.items_done.join(", ")}</div>}
+                  </div>
+                )}
+              </div>
             ))}
-          </ul>
-        </div>
-      )}
-      <div className="vc-rows">
-        {shown.map(({ st, s, seen, v }) => {
-          const det = !!(s && ((s.evidence && seen !== "not_shown") || s.said || (s.items_done && s.items_done.length)));
-          const op = full || !!openRows[st.id];
-          const top = (
-            <>
-              <span className="vc-stage">{st.label}</span>
-              <span className={"vc-pill t-" + VC_V[v][1]}>{VC_V[v][0]}</span>
-              <span className="vc-line">
-                Video: {VC_SEEN[seen] || "Not shown"}
-                {s && s.confidence === "low" && seen !== "not_shown" ? " (unsure)" : ""} · Schedule:{" "}
-                <span title="Where the Schedule says this stage should be on the day of the video">{vcDueText(st, chk.videoDate)}</span>
-              </span>
-              {det && !full && <span className={"vc-chev" + (op ? " on" : "")} aria-hidden="true" />}
-            </>
-          );
-          return (
-            <div key={st.id} className={"vc-row v-" + v + (op ? " open" : "")} data-stage={st.id}>
-              {det && !full ? (
-                <button className="vc-row-top" aria-expanded={op} onClick={() => setOpenRows((o) => ({ ...o, [st.id]: !o[st.id] }))}>
-                  {top}
-                </button>
-              ) : (
-                <div className="vc-row-top">{top}</div>
-              )}
-              {op && det && (
-                <div className="vc-det">
-                  {s.evidence && seen !== "not_shown" && <div className="vc-ev">{s.evidence}</div>}
-                  {s.said && <div className="vc-said">Said: “{s.said}”</div>}
-                  {s.items_done && s.items_done.length > 0 && <div className="vc-items">Finished items seen: {s.items_done.join(", ")}</div>}
+          </div>
+          {quiet.length > 0 && <div className="vc-quiet">{vcPlural(quiet.length, "more stage")} not due yet and not started, as planned.</div>}
+          {list("Concerns", concerns, "vc-concerns")}
+          {list("Questions for the project manager", questions)}
+          {list("Other work seen or mentioned", extra)}
+          {hasTr && (
+            <div className="vc-tr">
+              <button className="link-btn" onClick={() => setTr(!tr)} aria-expanded={tr}>
+                {tr ? "Hide what was said" : `What was said (${vcLang(res.language) || "transcript"})`}
+              </button>
+              {tr && (
+                <div className="vc-tr-body" dir="auto">
+                  {trLines.map((x, i) => (
+                    <React.Fragment key={i}>
+                      {x.head ? (
+                        <div className="vc-tr-h" dir="ltr">
+                          Video {x.head}
+                          {vids[x.head - 1] ? ` · ${vids[x.head - 1].name}` : ""}
+                        </div>
+                      ) : null}
+                      <p>
+                        <span className="vc-t">{x.t}</span> {x.text}
+                      </p>
+                    </React.Fragment>
+                  ))}
                 </div>
               )}
             </div>
-          );
-        })}
-        {!shown.length && <div className="pt-empty">The video doesn't show any of the stages, and none was due by the day it was taken.</div>}
-      </div>
-      {quiet.length > 0 && <div className="vc-quiet">{vcPlural(quiet.length, "more stage")} not due yet and not started, as planned.</div>}
-      {list(full ? "Concerns" : `Concerns (${concerns.length})`, concerns, "vc-concerns" + (full ? "" : " vc-clamp"))}
-      {full && list("Questions for the project manager", questions)}
-      {full && list("Other work seen or mentioned", extra)}
-      {full && hasTr && (
-        <div className="vc-tr">
-          <button className="link-btn" onClick={() => setTr(!tr)} aria-expanded={tr}>
-            {tr ? "Hide what was said" : `What was said (${vcLang(res.language) || "transcript"})`}
-          </button>
-          {tr && (
-            <div className="vc-tr-body" dir="auto">
-              {trLines.map((x, i) => (
-                <React.Fragment key={i}>
-                  {x.head ? (
-                    <div className="vc-tr-h" dir="ltr">
-                      Video {x.head}
-                      {vids[x.head - 1] ? ` · ${vids[x.head - 1].name}` : ""}
-                    </div>
-                  ) : null}
-                  <p>
-                    <span className="vc-t">{x.t}</span> {x.text}
-                  </p>
-                </React.Fragment>
-              ))}
-            </div>
           )}
-        </div>
-      )}
-      {(more.length > 0 || full || (res.summary && sum !== res.summary) || concerns.length > 0) && (
-        <div className="vc-more">
-          <button style={btnGhost()} className="vc-more-btn" onClick={() => (setFull(!full), setTr(false))} aria-expanded={full}>
-            {full ? "Show less" : "Show the full report"}
-          </button>
-          {!full && more.length > 0 && <span className="vc-more-t">Adds {more.join(", ")}.</span>}
         </div>
       )}
       <div className="vc-foot">Gemini's reading of the video. Before a payment depends on it, look at the moment in the video yourself.</div>
@@ -469,7 +536,10 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
     const videoDate = vids.map((x) => x.videoDate).sort().pop() || "";
     const n = vids.length;
     try {
-      const j = await vc.start({ videos: vids.map(({ fileId, videoDate }) => ({ fileId, videoDate })), fileId: vids[0].fileId, address, videoDate, stages });
+      // v144: the last earlier check's readings, so Gemini can say what moved since then
+      const prev = checks.find((c) => c.status === "done" && vcWeekOf(c) !== wk && (c.videoDate || "") < videoDate && c.result && Array.isArray(c.result.stages));
+      const last = prev ? { date: prev.videoDate, stages: prev.result.stages.map((x) => ({ stage_id: x.stage_id, seen: x.seen })) } : null;
+      const j = await vc.start({ videos: vids.map(({ fileId, videoDate }) => ({ fileId, videoDate })), fileId: vids[0].fileId, address, videoDate, stages, ...(last ? { last } : {}) });
       const chk = {
         id: uid(),
         week: wk,
@@ -618,7 +688,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
               );
             })}
           </section>
-          {shown && <VcReport key={shown.id} chk={shown} onRemove={() => (remove(shown.id), setOpen(""))} />}
+          {shown && <VcReport key={shown.id} chk={shown} mgmt={mgmt} onRemove={() => (remove(shown.id), setOpen(""))} />}
           {checks.filter((c) => c.status === "done" && c.id !== open).length > 0 && (
             <section className="dcard vc-older">
               <div className="dcard-h">Earlier checks</div>
