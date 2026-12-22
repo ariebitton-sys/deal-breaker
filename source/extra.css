@@ -3151,3 +3151,9 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .tb-ur:hover:not(:disabled){background:var(--hover);color:var(--ink)}
 .tb-ur:disabled{opacity:.35;cursor:default}
 @media (max-width:640px){.tb-ur{width:34px;height:40px}.tb-undo{gap:0}}
+/* v148: the snapshot of every check on top; a week's report opens under that week */
+.vc-snap{margin-bottom:16px}
+.vc-head-k{font-weight:500;color:var(--mut);font-size:13px;margin-right:4px}
+.vc-inline{padding:4px 16px 16px}
+.vc-inline .vc-report{margin:0;border:1px solid var(--line);box-shadow:none}
+.vc-snap .vc-more{gap:16px}

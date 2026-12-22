@@ -233,11 +233,14 @@ function vcTracks(chk, mgmt) {
   const gOf = {};
   (rehab.milestones || []).forEach((m) => m && (gOf[m.id] = m.group || ""));
   const seenBy = {};
-  ((chk.result || {}).stages || []).forEach((s) => (seenBy[s.stage_id] = s.seen));
+  ((chk.result || {}).stages || []).forEach((s) => (seenBy[s.stage_id] = s));
   const day = chk.videoDate || "";
   const rows = (chk.planned || []).map((st) => {
-    const seen = seenBy[st.id] || "not_shown";
-    return { st, g: st.group || gOf[st.id] || "", seen, x: vcState(st, seen, day) };
+    const s = seenBy[st.id] || {};
+    const seen = s.seen || "not_shown";
+    // v148: in the snapshot, a stage the newest video didn't show is named with the day it was last seen
+    const on = s.on && day && s.on < day ? s.on : "";
+    return { st: on ? { ...st, label: `${st.label} (seen ${fmtDateShort(on)})` } : st, g: st.group || gOf[st.id] || "", seen, x: vcState(st, seen, day) };
   });
   const out = groups
     .map((g) => {
@@ -256,7 +259,7 @@ function vcTracks(chk, mgmt) {
       );
       if (moving.length) parts.push(`Under way: ${vcNames(moving)}`);
       if (done.length) parts.push(`Done: ${vcNames(done)}`);
-      if (unseen.length) parts.push(`Not in the video: ${vcNames(unseen)}`);
+      if (unseen.length) parts.push(`${chk.id === "snapshot" ? "Not in any video yet" : "Not in the video"}: ${vcNames(unseen)}`);
       if (!parts.length && later.length) {
         const nx = later.filter((r) => r.st.planStart).sort((a, b) => a.st.planStart.localeCompare(b.st.planStart))[0];
         parts.push(nx ? `Next: ${nx.st.label}, from ${fmtDateShort(nx.st.planStart)}` : "Nothing due yet");
@@ -431,11 +434,167 @@ function VcReport({ chk, onRemove, mgmt }) {
   );
 }
 
+
+// v148: Arie wants one up-to-date picture of the job that takes every video into account, not only one week's. The
+// snapshot puts together every finished check: for each stage, the newest reading where a video showed it (with
+// that video's day), against the Schedule as it stands now, as of the newest video. It reads only what the checks
+// already found, so it costs no Gemini call and is there as soon as the page opens. What to look at and what to ask
+// come from the newest check.
+function vcSnapshot(checks, mgmt) {
+  const done = checks
+    .filter((c) => c && c.status === "done" && c.result && Array.isArray(c.result.stages))
+    .slice()
+    .sort((a, b) => (b.videoDate || "").localeCompare(a.videoDate || "") || (b.at || "").localeCompare(a.at || ""));
+  if (!done.length) return null;
+  const latest = done[0];
+  const by = {};
+  done.forEach((c) =>
+    c.result.stages.forEach((s) => {
+      if (s && s.stage_id && !by[s.stage_id] && s.seen && s.seen !== "not_shown") by[s.stage_id] = { ...s, on: c.videoDate || "" };
+    })
+  );
+  let planned = [];
+  try {
+    planned = vcStages(mgmt);
+  } catch (e) {}
+  if (!planned.length) planned = latest.planned || [];
+  const ids = new Set();
+  done.forEach((c) => (Array.isArray(c.fileIds) && c.fileIds.length ? c.fileIds : vcVids(c).map((v) => v.fileId)).forEach((id) => id && ids.add(id)));
+  const days = done.map((c) => c.videoDate).filter(Boolean).sort();
+  const res = latest.result;
+  return {
+    chk: {
+      id: "snapshot",
+      videoDate: latest.videoDate || "",
+      planned,
+      result: { stages: planned.map((st) => by[st.id] || { stage_id: st.id, seen: "not_shown" }), brief: res.brief, summary: res.summary, concerns: res.concerns, questions: res.questions },
+    },
+    latest,
+    checks: done.length,
+    videos: ids.size,
+    from: days[0] || "",
+  };
+}
+function VcSnapshot({ checks, mgmt, onOpen }) {
+  const [det, setDet] = useState(false);
+  const snap = vcSnapshot(checks, mgmt);
+  if (!snap) return null;
+  const { chk, latest } = snap;
+  const day = chk.videoDate;
+  const brief = vcBrief(latest.result || {});
+  const tracks = vcTracks(chk, mgmt);
+  const { shown, quiet } = vcRows(chk);
+  const pay = shown.filter((r) => r.mark && r.st.status === "done");
+  const box = (title, xs, cls, empty) => (
+    <div className={"vc-box " + cls}>
+      <div className="vc-box-h">{title}</div>
+      {xs && xs.length ? (
+        <ul>
+          {xs.map((x, i) => (
+            <li key={i}>{x}</li>
+          ))}
+        </ul>
+      ) : (
+        <div className="vc-box-none">{empty}</div>
+      )}
+    </div>
+  );
+  return (
+    <section className={"dcard vc-report vc2 vc-snap" + (det ? " vc-full" : " vc-short")} data-snapshot="1">
+      <div className="dcard-h">
+        <span className="dp-ico t-teal">
+          <Icon name="video" size={18} stroke={2} />
+        </span>
+        <span className="vc-title">
+          Where the job stands now
+          <em>
+            From {vcPlural(snap.videos, "video")} checked
+            {snap.from && day && snap.from !== day ? `, ${fmtDateShort(snap.from)} to ${fmtDateShort(day)}` : day ? `, ${fmtDateShort(day)}` : ""}. Each stage as its newest video shows it.
+          </em>
+        </span>
+      </div>
+      {brief.headline && (
+        <p className="vc-head">
+          <span className="vc-head-k">Newest video, {day ? fmtDateShort(day) : "undated"}:</span> {brief.headline}
+        </p>
+      )}
+      {tracks && (
+        <div className="vc-tracks">
+          <div className="vc-tracks-h">
+            By track, as of {day ? fmtDateShort(day) : "the newest video"}
+            <em>A stage the newest video didn't show keeps the day it was last seen. A few days either way counts as on pace.</em>
+          </div>
+          {tracks.map((t) => (
+            <div key={t.id} className={"vc-track v-" + t.v} data-track={t.id}>
+              <span className="vc-track-n">{t.label}</span>
+              <span className={"vc-pill t-" + VC_T[t.v][1]}>{t.v === "unseen" ? "Not seen yet" : VC_T[t.v][0]}</span>
+              <span className="vc-track-l">{t.line}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="vc-three">
+        {box("Needs attention", brief.attention, "b-warn", "Nothing.")}
+        {box("Ask the contractor", brief.ask, "b-acc", "Nothing to ask.")}
+      </div>
+      {pay.length > 0 && (
+        <div className="vc-pay" role="note">
+          <b>Before paying:</b> marked done in the app, but the newest video of it shows work still going on {vcNames(pay)}.
+        </div>
+      )}
+      <div className="vc-more">
+        <button style={btnGhost()} className="vc-more-btn" onClick={() => setDet(!det)} aria-expanded={det}>
+          {det ? "Hide every stage" : "Show every stage"}
+        </button>
+        <button className="link-btn" onClick={() => onOpen(latest.id)}>
+          Open the newest check
+        </button>
+      </div>
+      {det && (
+        <div className="vc-details">
+          <div className="vc-rows">
+            {shown.map(({ st, s, seen }) => (
+              <div key={st.id} className="vc-row open" data-stage={st.id}>
+                <div className="vc-row-top">
+                  <span className="vc-stage">{st.label}</span>
+                  <span className="vc-line">
+                    {s && s.on ? `Video of ${fmtDateShort(s.on)}` : "Video"}: {VC_SEEN[seen] || "Not shown"}
+                    {s && s.confidence === "low" && seen !== "not_shown" ? " (unsure)" : ""} · Schedule: {vcDueText(st, day)}
+                  </span>
+                </div>
+                {s && s.evidence && seen !== "not_shown" && (
+                  <div className="vc-det">
+                    <div className="vc-ev">{s.evidence}</div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {quiet.length > 0 && <div className="vc-quiet">{vcPlural(quiet.length, "more stage")} not due yet and not started, as planned.</div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, userEmail, addLog, onGo }) {
   const folderId = driveFolderId(photosUrl);
   const ph = usePhotos(connected ? folderId : "", api);
   const checks = Array.isArray(mgmt.videoChecks) ? mgmt.videoChecks : [];
-  const [open, setOpen] = useState(() => (checks.find((c) => c.status === "done") || {}).id || "");
+  // v148: no week's report is open at first (the snapshot is on top); a tap opens one under its own week and scrolls
+  // to it (it used to open below every week, out of sight, so "View the check" seemed to do nothing)
+  const [open, setOpen] = useState("");
+  const jump = useRef(false);
+  const view = (id) => {
+    jump.current = true;
+    setOpen((o) => (o === id ? "" : id));
+  };
+  useEffect(() => {
+    if (!jump.current || !open) return;
+    jump.current = false;
+    const el = typeof document !== "undefined" && document.querySelector(`[data-check="${open}"]`);
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [open]);
   const [err, setErr] = useState({}); // week → message
   const [starting, setStarting] = useState("");
   const [pick, setPick] = useState({}); // file id → ticked (untouched: ticked, up to VC_MAX a week)
@@ -569,7 +728,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
         icon="video"
         tone="teal"
         title="Progress check"
-        sub="Pick a week's video updates. Gemini watches them together, writes down what's said, and compares what they show with where the Schedule says the work should be on the day of the last one."
+        sub="On top, where the job stands from every video checked so far. Below, each week's video updates: Gemini watches them together and compares them with where the Schedule says the work should be."
       />
       {!connected ? (
         <section className="dcard pt-empty">Connect Google Drive to see the project's videos.</section>
@@ -590,6 +749,7 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
               </button>
             </div>
           )}
+          <VcSnapshot checks={checks} mgmt={mgmt} onOpen={view} />
           <section className="dcard vc-videos">
             <div className="dcard-h">
               Videos in the photos folder
@@ -646,8 +806,8 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                     </span>
                     <span className="vc-vid-a">
                       {c && c.status === "done" && (
-                        <button style={btnGhost()} onClick={() => setOpen(c.id)} aria-pressed={open === c.id}>
-                          View the check
+                        <button style={btnGhost()} onClick={() => view(c.id)} aria-pressed={open === c.id}>
+                          {open === c.id ? "Hide the check" : "View the check"}
                         </button>
                       )}
                       <button style={btnPrimary()} disabled={busy || !sel.length || !stages.length} onClick={() => start(w.wk, sel)}>
@@ -684,18 +844,23 @@ function ProgressCheck({ photosUrl, mgmt, setMgmt, api, vc, connected, address, 
                       </div>
                     );
                   })}
+                  {shown && vcWeekOf(shown) === w.wk && (
+                    <div className="vc-inline">
+                      <VcReport key={shown.id} chk={shown} mgmt={mgmt} onRemove={() => (remove(shown.id), setOpen(""))} />
+                    </div>
+                  )}
                 </div>
               );
             })}
           </section>
-          {shown && <VcReport key={shown.id} chk={shown} mgmt={mgmt} onRemove={() => (remove(shown.id), setOpen(""))} />}
+          {shown && !weeks.some((w) => w.wk === vcWeekOf(shown)) && <VcReport key={shown.id} chk={shown} mgmt={mgmt} onRemove={() => (remove(shown.id), setOpen(""))} />}
           {checks.filter((c) => c.status === "done" && c.id !== open).length > 0 && (
             <section className="dcard vc-older">
               <div className="dcard-h">Earlier checks</div>
               {checks
                 .filter((c) => c.status === "done" && c.id !== open)
                 .map((c) => (
-                  <button key={c.id} className="vc-old" onClick={() => setOpen(c.id)}>
+                  <button key={c.id} className="vc-old" onClick={() => view(c.id)}>
                     <Icon name="video" size={14} /> {c.name} <em>{vcN(c) > 1 ? "as of" : "taken"} {c.videoDate ? fmtDate(c.videoDate) : "—"}</em>
                   </button>
                 ))}

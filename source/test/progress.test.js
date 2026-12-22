@@ -17,8 +17,8 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={vcStages,vcVerdict,vcMarkNote,vcRows,vcModel,vcErrText,vcLang,vcWeek,vcWeekLabel,vcRunText,vcState,vcTracks,vcBrief};", C);
-const { vcStages, vcVerdict, vcMarkNote, vcRows, vcModel, vcErrText, vcLang, vcWeek, vcWeekLabel, vcRunText, vcState, vcTracks, vcBrief } = C.__g;
+vm.runInContext(code + ";this.__g={vcStages,vcVerdict,vcMarkNote,vcRows,vcModel,vcErrText,vcLang,vcWeek,vcWeekLabel,vcRunText,vcState,vcTracks,vcBrief,vcSnapshot};", C);
+const { vcStages, vcVerdict, vcMarkNote, vcRows, vcModel, vcErrText, vcLang, vcWeek, vcWeekLabel, vcRunText, vcState, vcTracks, vcBrief, vcSnapshot } = C.__g;
 
 console.log("1. Engine: the stages sent, and the verdicts");
 const MS = [
@@ -60,6 +60,16 @@ const tk = vcTracks({ videoDate: "2026-12-20", planned: [
 assert(tk.map((x) => x.label + ":" + x.v).join("|") === "Structure & systems:behind|Exterior:unseen|Interior:later", "one row per Schedule group: behind, not in the video, not due yet (a stage with no group stays out)");
 assert(/Demo still going \(planned done by 12\/11\)\. Under way: Framing\./.test(tk[0].line) && tk[1].line === "Not in the video: Roof." && tk[2].line === "Next: Insulation, from 12/28.", "each track in one line: what's late with its date, what's under way, what isn't in the video, or what's next");
 assert(vcTracks({ videoDate: "2026-12-20", planned: [{ id: "x", label: "X" }], result: {} }, { rehab: {} }) === null, "a Schedule with no groups: no tracks");
+const SN = vcSnapshot([
+  { id: "new", status: "done", videoDate: "2026-12-20", at: "2026-12-21T10:00:00Z", fileIds: ["v9"], planned: [], result: { stages: [{ stage_id: "s1", seen: "done" }, { stage_id: "s2", seen: "not_shown" }], brief: { headline: "H" } } },
+  { id: "old", status: "done", videoDate: "2026-12-09", at: "2026-12-10T10:00:00Z", fileIds: ["v1", "v2"], planned: [], result: { stages: [{ stage_id: "s1", seen: "in_progress" }, { stage_id: "s2", seen: "in_progress" }] } },
+  { id: "run", status: "running", videoDate: "2026-12-21", fileIds: ["v10"] },
+], mg);
+const sb = {};
+SN.chk.result.stages.forEach((x) => (sb[x.stage_id] = x));
+assert(SN.latest.id === "new" && SN.videos === 3 && SN.from === "2026-12-09" && SN.chk.videoDate === "2026-12-20", "v148 snapshot: every finished check (3 videos, 12/09 to 12/20), as of the newest");
+assert(sb.s1.seen === "done" && sb.s1.on === "2026-12-20" && sb.s2.seen === "in_progress" && sb.s2.on === "2026-12-09" && sb.s3.seen === "not_shown", "each stage as its newest video shows it; one the newest didn't show keeps its older reading and that day");
+assert(vcSnapshot([{ id: "x", status: "running" }], mg) === null, "no finished check: no snapshot");
 const ob = vcBrief({ summary: "Framing goes on upstairs. The bath is open.", concerns: ["c1", "c2", "c3", "c4"], questions: ["q1"] });
 assert(ob.headline === "Framing goes on upstairs. The bath is open." && ob.attention.length === 3 && ob.ask.join() === "q1" && !ob.gemini, "a check from before the brief: its summary (cut to the first sentence when long), its first concerns and questions");
 
@@ -192,10 +202,10 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   assert(s0 && s0.body.videos.map((x) => x.fileId + "@" + x.videoDate).join() === "v3@2026-12-15,v2@2026-12-16" && s0.body.videoDate === "2026-12-16" && s0.body.address === ADDR && s0.body.googleToken, "sent: both videos oldest first with the day each was taken, as of the last day, the house and the Google sign-in");
   assert(s0.body.stages.length === 3 && s0.body.stages[1].planStart === "2026-12-14" && s0.body.stages[0].items.length === 2, "with every Schedule stage, its dates and line items");
   assert(/Sending the 2 videos to Gemini/.test(wk(W).textContent) && /longer when Google is busy\. You can leave this screen: the report will be here when you come back/.test(wk(W).textContent) && /Checking…/.test(wk(W).textContent), "while it runs: Checking…, the step it's on and how long it can take");
-  for (let i = 0; i < 60 && !/keeps trying/.test(wk(W).textContent) && !doc.querySelector(".vc-report"); i++) await wait(2);
+  for (let i = 0; i < 60 && !/keeps trying/.test(wk(W).textContent) && !doc.querySelector(".vc-inline .vc-report"); i++) await wait(2);
   assert(/Google's free tier is overloaded, so the check keeps trying on its own, for up to an hour/.test(wk(W).textContent), "Google overloaded: says the check keeps trying");
-  for (let i = 0; i < 60 && !doc.querySelector(".vc-report"); i++) await wait(4);
-  const rep = doc.querySelector(".vc-report");
+  for (let i = 0; i < 60 && !doc.querySelector(".vc-inline .vc-report"); i++) await wait(4);
+  const rep = doc.querySelector(".vc-inline .vc-report");
   assert(rep && calls.filter((c) => c.kind === "get").every((c) => c.body.job === "J1" && c.body.googleToken), "asked for the result with the job until it was done; the report opens");
   assert(/Gemini 3\.8 Flash/.test(rep.textContent) && !/Ilanit walks through the house/.test(rep.textContent), "the model; the long summary waits under Show details");
   assert(/2 videos, as of 12\/16\/2026/.test(rep.querySelector(".vc-title").textContent) && /Week of 12\/13–12\/19 · 2 videos/.test(rep.querySelector(".vc-title").textContent), "the week and the count, as of the last video");
@@ -220,7 +230,17 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   assert([...rep.querySelectorAll(".vc-tr-h")].map((x) => x.textContent).join("|") === "Video 1 · renovation update Dec 15th.mp4|Video 2 · renovation update Dec 16th.mp4", "split by video");
   await click(btn("Hide details", rep));
   assert(rep.classList.contains("vc-short") && !rep.querySelector(".vc-tr-body") && !rep.querySelector("[data-stage]"), "Hide details: back to the short view");
-  assert(/Check again/.test(wk(W).textContent) && /View the check/.test(wk(W).textContent), "the video now offers View the check and Check again");
+  console.log("v148: the report sits under its own week; View the check opens and closes it");
+  assert(rep.closest(".vc-week") === wk(W) && /Check again/.test(wk(W).textContent) && /Hide the check/.test(wk(W).textContent), "the finished report opens under its own week, which offers Hide the check and Check again");
+  await click(btn("Hide the check", wk(W)));
+  assert(!doc.querySelector(".vc-inline .vc-report") && /View the check/.test(wk(W).textContent), "Hide the check closes it");
+  await click(btn("View the check", wk(W)));
+  assert(wk(W).querySelector(".vc-inline .vc-report[data-check]"), "View the check opens it again, right under the week (it used to open below every week, out of sight)");
+  console.log("v148: where the job stands, from every check");
+  const snap = doc.querySelector("[data-snapshot]");
+  assert(snap && snap.compareDocumentPosition(doc.querySelector(".vc-videos")) & 4, "the snapshot sits above the videos");
+  assert(/From 2 videos checked, 12\/16/.test(snap.querySelector(".vc-title").textContent) && /Newest video, 12\/16: Demolition is wrapping up/.test(snap.querySelector(".vc-head").textContent), "from how many videos, and the newest check's line");
+  assert([...snap.querySelectorAll(".vc-track")].length === 2 && /Before paying/.test(snap.textContent) && /Wires hanging/.test(snap.textContent) && /panel inspection/.test(snap.textContent), "the tracks, what needs attention, what to ask and before paying");
   await sleep(2000);
   await wait(10);
   const saved = JSON.parse(drive.files[fC].content);
@@ -274,8 +294,8 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   await click(nav(/^Overview$/));
   await wait();
   await click(nav(/^Progress check$/));
-  for (let i = 0; i < 60 && !/View the check/.test(wk(D1).textContent); i++) await wait(4);
-  assert(/View the check/.test(wk(D1).textContent) && !/within an hour/.test(wk(D1).textContent), "one the app had given up on: asked about once more on coming back, and its report arrives");
+  for (let i = 0; i < 60 && !/(View|Hide) the check/.test(wk(D1).textContent); i++) await wait(4);
+  assert(/(View|Hide) the check/.test(wk(D1).textContent) && !/within an hour/.test(wk(D1).textContent), "one the app had given up on: asked about once more on coming back, and its report arrives");
   mode = "hang";
   await click(btn("Check again", wk(D1)));
   for (let i = 0; i < 60 && !/Gemini is watching/.test(wk(D1).textContent); i++) await wait(4);
@@ -286,7 +306,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   await click(nav(/^Progress check$/));
   await wait(2);
   for (let i = 0; i < 60 && /Checking…/.test(wk(D1).textContent); i++) await wait(4);
-  assert(/View the check/.test(wk(D1).textContent) && !/didn't finish/.test(wk(D1).textContent), "coming back 11 hours later: the report arrives (the app used to say it didn't finish, without asking)");
+  assert(/(View|Hide) the check/.test(wk(D1).textContent) && !/didn't finish/.test(wk(D1).textContent), "coming back 11 hours later: the report arrives (the app used to say it didn't finish, without asking)");
   win.Date.now = realNow;
   const c1 = await weekChk();
   assert(c1.status === "done" && c1.result.stages.length === 3 && !c1.job, "and it's kept with the deal");
@@ -305,7 +325,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   await wait(6);
   await click(nav(/^Progress check$/));
   await wait(12);
-  assert(/View the check/.test(wk(D1).textContent) && !/no longer in n8n/.test(wk(D1).textContent), "the report that arrived after the screen was left is kept");
+  assert(/(View|Hide) the check/.test(wk(D1).textContent) && !/no longer in n8n/.test(wk(D1).textContent), "the report that arrived after the screen was left is kept");
   mode = "gone"; // what n8n tells anyone but the one who started it
   const n0 = calls.length;
   await click(nav(/^Active projects/));
