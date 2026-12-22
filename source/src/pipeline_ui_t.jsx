@@ -482,7 +482,9 @@ function usePhotos(folderId, api) {
   }, [folderId]);
   return { ...state, reload: () => load(true) };
 }
-function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
+// v146: Select marks photos and videos (a tap on each, or a whole day); Delete moves the marked ones to Drive's trash,
+// after a confirm (Drive keeps them there 30 days). Only what shows is deleted: a filter hides the rest of the marks.
+function PhotoLog({ photosUrl, docs, api, connected, onUpload, onDelete, onGo }) {
   const folderId = driveFolderId(photosUrl);
   const ph = usePhotos(connected ? folderId : "", api);
   const [order, setOrder] = useState("new");
@@ -491,6 +493,9 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
   const [sec, setSec] = useState("all"); // v101: a subfolder of the photos folder ("Before", "In the process"…)
   const [kind, setKind] = useState("all"); // v113: all | photos | videos
   const [prog, setProg] = useState(null); // v113: { i, n, x } while uploading
+  const [pick, setPick] = useState(null); // v146: the marked ids while selecting, else null
+  const [delBusy, setDelBusy] = useState(false);
+  const [delMsg, setDelMsg] = useState("");
   const fileRef = useRef(null);
   // photos kept as documents (added before there was a photos folder, or when the link is an album)
   const asDocs = (docs || []).filter((d) => d.type === "drive_file" && /photo/i.test(d.kind || "") && /^image\//.test(d.mimeType || "image/"));
@@ -524,6 +529,39 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
     if (!days.length || days[days.length - 1].d !== d) days.push({ d, items: [] });
     days[days.length - 1].items.push({ p, i });
   });
+  const picked = pick ? all.filter((p) => pick.includes(p.id)) : [];
+  const allPicked = !!pick && all.length > 0 && picked.length === all.length;
+  const togglePick = (ids, on) => setPick((cur) => (on ? [...(cur || []).filter((x) => !ids.includes(x)), ...ids] : (cur || []).filter((x) => !ids.includes(x))));
+  const startPick = () => {
+    setDelMsg("");
+    setPick([]);
+  };
+  useEffect(() => {
+    if (!pick) return;
+    const k = (e) => e.key === "Escape" && setPick(null);
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [!!pick]);
+  const delPicked = async () => {
+    if (!picked.length || !onDelete) return;
+    const what = mediaCount(picked);
+    if (!window.confirm(`Delete ${picked.length === 1 ? `"${picked[0].name}"` : what}?\n\n${picked.length === 1 ? "It moves" : "They move"} to the trash in Google Drive and leave${picked.length === 1 ? "s" : ""} the Photo log. Drive keeps ${picked.length === 1 ? "it" : "them"} in its trash for 30 days, where you can restore ${picked.length === 1 ? "it" : "them"}.`)) return;
+    setDelBusy(true);
+    setDelMsg("");
+    let r = { ok: [], failed: [] };
+    try {
+      r = (await onDelete(picked)) || r;
+    } catch (e) {
+      r = { ok: [], failed: picked.map((p) => ({ id: p.id, name: p.name, err: e.message })) };
+    }
+    setDelBusy(false);
+    const failed = r.failed || [];
+    if (failed.length) {
+      setPick(failed.map((f) => f.id));
+      setDelMsg(`${failed.length === 1 ? `"${failed[0].name}" wasn't` : `${failed.length} weren't`} deleted: Drive refused${/403/.test(failed.map((f) => f.err).join(" ")) ? " (only the file's owner can delete it)" : ""}. ${failed.length === 1 ? "It's" : "They're"} still marked.`);
+    } else setPick(null);
+    ph.reload();
+  };
   useEffect(() => {
     if (show == null) return;
     const k = (e) => {
@@ -578,6 +616,11 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
                   Oldest first
                 </button>
               </div>
+            )}
+            {all.length > 0 && connected && onDelete && !pick && (
+              <button style={btnGhost()} onClick={startPick} data-act="select">
+                <Icon name="check" size={14} /> Select
+              </button>
             )}
             {all.length > 0 && (
               <button style={btnGhost()} onClick={() => setShow(0)}>
@@ -653,6 +696,22 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
               ))}
             </div>
           )}
+          {pick && (
+            <div className="phl-pick" role="region" aria-label="Selected">
+              <span className="phl-pick-n">{picked.length ? `${picked.length} selected · ${mediaCount(picked)}` : "Tap photos and videos to mark them"}</span>
+              <button className="link-btn" onClick={() => togglePick(all.map((p) => p.id), !allPicked)}>
+                {allPicked ? "Clear all" : "Select all"}
+              </button>
+              <span className="phl-pick-sp" />
+              <button style={btnGhost()} onClick={() => setPick(null)} disabled={delBusy}>
+                Cancel
+              </button>
+              <button className="phl-del" style={{ ...btnGhost("#B91C1C"), borderColor: "#FCA5A5" }} disabled={!picked.length || delBusy} onClick={delPicked} data-act="delete">
+                <Icon name="trash" size={14} /> {delBusy ? "Deleting…" : picked.length ? `Delete ${picked.length}` : "Delete"}
+              </button>
+            </div>
+          )}
+          {delMsg && <div className="tk-err">{delMsg}</div>}
           {ph.err && <div className="tk-err">{ph.err}</div>}
           {ph.busy && !all.length && <section className="dcard pt-empty">Reading the photos folder…</section>}
           {!ph.busy && !all.length && !ph.err && <section className="dcard pt-empty">{kd === "videos" ? "No videos here." : kd === "photos" ? "No photos here." : "No photos yet. Add the before photos to start the log."}</section>}
@@ -660,18 +719,34 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onGo }) {
             <section key={g.d} className="dcard phl-day">
               <div className="phl-day-h">
                 {dayLabel(g.d)} <em>{mediaCount(g.items.map((x) => x.p))}</em>
+                {pick &&
+                  (() => {
+                    const ids = g.items.map((x) => x.p.id);
+                    const on = ids.every((id) => pick.includes(id));
+                    return (
+                      <button className="link-btn phl-day-pick" onClick={() => togglePick(ids, !on)}>
+                        {on ? "Clear the day" : "Select the day"}
+                      </button>
+                    );
+                  })()}
               </div>
               <div className="phl-grid">
                 {g.items.map(({ p, i }) => (
                   <button
                     key={p.id}
-                    className={"phl-ph" + (isVideo(p) ? " vid" : "")}
-                    onClick={() => setShow(i)}
+                    className={"phl-ph" + (isVideo(p) ? " vid" : "") + (pick ? " picking" : "") + (pick && pick.includes(p.id) ? " picked" : "")}
+                    onClick={() => (pick ? togglePick([p.id], !pick.includes(p.id)) : setShow(i))}
                     title={(p.path && p.path.length ? p.path.join(" / ") + " / " : "") + p.name}
                     data-photo={p.id}
-                    aria-label={isVideo(p) ? `Play the video ${p.name}` : undefined}
+                    aria-pressed={pick ? pick.includes(p.id) : undefined}
+                    aria-label={pick ? `Mark ${p.name}` : isVideo(p) ? `Play the video ${p.name}` : undefined}
                   >
                     <MediaThumb p={p} api={api} size={400} />
+                    {pick && (
+                      <span className="phl-mark" aria-hidden="true">
+                        {pick.includes(p.id) && <Icon name="check" size={14} stroke={3} />}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>

@@ -975,6 +975,19 @@ async function driveUpdate(token, fileId, data) {
     throw e;
   }
 }
+// v146: a file to Drive's trash (kept there 30 days, restorable), for the Photo log's Delete
+async function driveTrash(token, fileId) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ trashed: true }),
+  });
+  if (!r.ok && r.status !== 404) {
+    const e = new Error(`Drive trash: ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+}
 async function driveDelete(token, fileId) {
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
     method: "DELETE",
@@ -5048,6 +5061,30 @@ function App() {
     }
     return n;
   };
+  // v146: the Photo log's Delete: each marked photo or video to Drive's trash; one kept as a document also leaves the
+  // project's documents. Returns what was deleted and what Drive refused.
+  const qaDeletePhotos = async (items) => {
+    const ok = [],
+      failed = [];
+    for (const p of items) {
+      try {
+        await withAuthRetry((tok) => driveTrash(tok, p.id));
+        ok.push(p.id);
+      } catch (e) {
+        failed.push({ id: p.id, name: p.name, err: e.message || "" });
+      }
+    }
+    if (ok.length) {
+      setMgmt((mm) => (mm.docs || []).some((d) => d.type === "drive_file" && ok.includes(d.driveFileId)) ? { ...mm, docs: mm.docs.filter((d) => !(d.type === "drive_file" && ok.includes(d.driveFileId))) } : mm);
+      const gone = items.filter((p) => ok.includes(p.id));
+      const nv = gone.filter((p) => /^video\//.test(p.mimeType || "")).length,
+        np = gone.length - nv;
+      addLogEntry(`${[np ? `${np} site photo${np === 1 ? "" : "s"}` : "", nv ? `${nv} site video${nv === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} deleted (moved to Drive's trash)`);
+      setDriveMsg(`✓ ${ok.length} deleted`);
+      clearMsgLater(2500);
+    }
+    return { ok, failed };
+  };
   // v96: the Photo log reads the project's photos folder with the signed-in account
   const photoApi = useMemo(
     () => ({
@@ -6003,7 +6040,7 @@ function App() {
         ) : mode === "progress" && GT_STAGES.includes(stage) ? (
           <ProgressCheck photosUrl={photosUrl} mgmt={mgmt} setMgmt={setMgmt} api={photoApi} vc={vcApi} connected={!!accessToken && !!settings.folderId} address={address} userEmail={userEmail} addLog={addLogEntry} onGo={goProject} />
         ) : mode === "photos" ? (
-          <PhotoLog photosUrl={photosUrl} docs={mgmt.docs} api={photoApi} connected={!!accessToken && !!settings.folderId} onUpload={qaUploadPhotos} onGo={goProject} />
+          <PhotoLog photosUrl={photosUrl} docs={mgmt.docs} api={photoApi} connected={!!accessToken && !!settings.folderId} onUpload={qaUploadPhotos} onDelete={qaDeletePhotos} onGo={goProject} />
         ) : mode === "profit" && !projectHidden(stage).includes("profit") ? (
           (() => {
             const { plan, fc } = forecastNow();

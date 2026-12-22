@@ -3133,3 +3133,15 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .vc2 .vc-more{border-top:1px solid var(--line)}
 .vc-details{border-top:1px solid var(--line);padding-top:8px}
 @media (max-width:720px){.vc-track{grid-template-columns:1fr auto}.vc-track-l{grid-column:1/-1}}
+
+/* v146 · Photo log: Select marks photos and videos, Delete moves the marked ones to Drive's trash */
+.phl-pick{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--card,#fff);position:sticky;top:8px;z-index:5;box-shadow:0 4px 14px rgba(15,23,42,.08)}
+.phl-pick-n{font-weight:600;color:var(--ink)}
+.phl-pick-sp{flex:1}
+.phl-day-pick{margin-left:auto;font-size:calc(13.5px*var(--fs,1))}
+.phl-ph.picking{cursor:pointer}
+.phl-mark{position:absolute;left:7px;top:7px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(15,23,42,.35);color:#fff;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.phl-ph.picked{outline:3px solid #B91C1C;outline-offset:-3px}
+.phl-ph.picked .phl-mark{background:#B91C1C}
+.phl-ph.picked img,.phl-ph.picked .ph-novid{opacity:.8}
+@media (max-width:640px){.phl-pick{top:4px;padding:8px 10px}.phl-mark{width:20px;height:20px;left:5px;top:5px}}
