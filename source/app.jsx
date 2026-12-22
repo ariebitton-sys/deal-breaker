@@ -4472,8 +4472,9 @@ function App() {
       // summaries written before v50 have no paperwork flags (dk): re-read those deals once if the flags matter
       // and summaries before v65 don't know the forecast's rehab budget (fr): re-read the active deals once
       // and summaries before v71 don't say where an active deal's money came from (fs): re-read those once too
+      // and summaries before v149 (fs 1) don't name the outside lender: re-read the active deals once
       const fresh = (sm) =>
-        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && ((sm.fr !== undefined && sm.fs !== undefined) || !["contract", "rehab", "market"].includes(sm.st));
+        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && ((sm.fr !== undefined && sm.fs >= 2) || !["contract", "rehab", "market"].includes(sm.st));
       const fromProps = propsToSummary(f.appProperties);
       const cached = cache[f.id] && cache[f.id].modifiedTime === f.modifiedTime ? cache[f.id].sum : null;
       // v145: the summary in appProperties is the one this app wrote at its last save. appProperties are private to each

@@ -622,7 +622,10 @@ function summarizeDeal(d) {
     const fin = mg.financing || {};
     const L = finLenderOf(fin, inp, m, mg);
     const fp = finPosition(L, finInvestorsOf(fin, inp, m, mg), mg.draws || [], todayISO(), finSpend(acts));
-    return { ci: R0(fp.invIn) || undefined, cl: fp.kappa ? undefined : R0(fp.principal) || undefined };
+    const cl = fp.kappa ? undefined : R0(fp.principal) || undefined;
+    // v149: the outside lender's name, so the dashboard can say whose loan it is ("" when none was entered)
+    const cln = cl ? String((L && L.name) || "").trim().slice(0, 40) || undefined : undefined;
+    return { ci: R0(fp.invIn) || undefined, cl, cln };
   })();
   const s = {
     v: 2,
@@ -678,9 +681,11 @@ function summarizeDeal(d) {
     rb: R0(fsc ? num(fsc.rehab) : base ? base.m.repair : m.repair),
     rbf: fsc ? 1 : undefined,
     fr: 1,
-    fs: fund ? 1 : undefined,
+    // fs 2 (v149): the summary also names the outside lender (cln)
+    fs: fund ? 2 : undefined,
     ci: fund ? fund.ci : undefined,
     cl: fund ? fund.cl : undefined,
+    cln: fund ? fund.cln : undefined,
     rsp: R0(sumActuals(acts, "Rehab / Construction")),
     ld: mg.listing.date || undefined,
     lp: R0(num(mg.listing.price)) || undefined,

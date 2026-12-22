@@ -54,13 +54,13 @@ const kappaDeal = base({
 
 console.log("1. The summary says where the money came from");
 let s = summarizeDeal(lenderDeal);
-assert(s.fs === 1 && s.ci === 30000 && s.cl === 100000, "outside lender: $30K investors in (the undated $15K isn't), $100K lender principal ($90K + $10K release)");
+assert(s.fs === 2 && s.ci === 30000 && s.cl === 100000 && s.cln === "Lima One", "outside lender: $30K investors in (the undated $15K isn't), $100K lender principal ($90K + $10K release), lender named");
 s = summarizeDeal(kappaDeal);
-assert(s.fs === 1 && s.ci === undefined && s.cl === undefined, "Kappa internal loan: no investors, no outside lender");
+assert(s.fs === 2 && s.ci === undefined && s.cl === undefined && s.cln === undefined, "Kappa internal loan: no investors, no outside lender");
 s = summarizeDeal(base({ address: "1 Lead St", stage: "analyzing", actuals: [], mgmt: {} }));
 assert(s.fs === undefined && s.ci === undefined, "a deal in analysis: nothing to split");
 const derived = summarizeDeal(base({ address: "9 Plan St", stage: "rehab", actuals: [{ id: 1, cat: "Acquisition", label: "Purchase", amount: 100000, date: day(-20) }], mgmt: { closing: { date: day(-20), price: 100000 } } }));
-assert(derived.cl === 80000, "no lender entered: the analysis's purchase loan (80%) from the closing date");
+assert(derived.cl === 80000 && derived.cln === undefined, "no lender entered: the analysis's purchase loan (80%) from the closing date, with no name");
 
 (async () => {
   const drive = makeDrive();
@@ -76,13 +76,14 @@ assert(derived.cl === 80000, "no lender entered: the analysis's purchase loan (8
   // $120,867 (investors $30K, lenders $90,867 of their $100K) + $50,000 Kappa's own = $170,867
   assert(tile().querySelector("b").textContent === "$170,867", "capital deployed: $170,867");
   const split = tile().querySelector(".cap-split");
-  assert(split && /Investors\s*\$30K/.test(split.textContent) && /Kappa\s*\$141K/.test(split.textContent), "Investors $30K · Kappa $141K");
-  assert(/Kappa: \$91K loans \+ \$50K own/.test(split.querySelector(".cap-sub").textContent), "Kappa's share: $91K lender loans (capped at what was spent) + $50K own");
+  assert(split && /Investors\s*\$30K/.test(split.textContent) && /External loans\s*\$91K/.test(split.textContent) && /Kappa\s*\$50K/.test(split.textContent), "Investors $30K · External loans $91K · Kappa $50K");
+  const loans = [...split.querySelectorAll(".cap-loans .cap-sub")].map((e) => e.textContent);
+  assert(loans.length === 1 && /^Lima One \$91K · 635 Fund Trl$/.test(loans[0]), "each lender with its amount and project: " + loans.join(" | "));
   const tip = split.getAttribute("title");
-  assert(tip.startsWith("Investors $30,000 (18%) · Kappa $140,867 (82%): lender loans $90,867, Kappa's own $50,000"), "the tooltip: the totals with percentages");
-  assert(/635 Fund Trl: \$120,867\. Investors \$30,000, Kappa \$90,867 \(lenders \$90,867, own \$0\)/.test(tip) && /4623 Kappa Ave: \$50,000\. Investors \$0, Kappa \$50,000/.test(tip), "and each project");
+  assert(tip.startsWith("Investors $30,000 (18%) · External loans $90,867 (53%) · Kappa $50,000 (29%)\nLima One: $90,867 (635 Fund Trl)"), "the tooltip: the totals with percentages, then each lender");
+  assert(/635 Fund Trl: \$120,867\. Investors \$30,000, external loan \$90,867 \(Lima One\), Kappa \$0/.test(tip) && /4623 Kappa Ave: \$50,000\. Investors \$0, Kappa \$50,000/.test(tip), "and each project");
   const bars = split.querySelectorAll(".cap-bar i");
-  assert(bars.length === 3, "a bar in three parts: investors, lenders, Kappa's own");
+  assert(bars.length === 3, "a bar in three parts: investors, external loans, Kappa");
   await click(nav(/^Active projects/));
   assert(tile().querySelector(".cap-split"), "the same on Active projects");
   assert(!t.errors.length, "no errors " + t.errors.join(" | "));

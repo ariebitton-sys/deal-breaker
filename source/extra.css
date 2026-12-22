@@ -1444,9 +1444,12 @@ body.gt-printing .gt-r,body.gt-printing .gt-bar,body.gt-printing .gt-dia{break-i
 .cap-bar{display:flex;height:6px;border-radius:999px;overflow:hidden;background:var(--line)}
 .cap-bar i{display:block;height:100%}
 .cap-bar i.inv,.cap-l i.inv{background:#8B5CF6}
-.cap-bar i.len{background:#93B4F5}
-.cap-bar i.own{background:#2563EB}
+.cap-bar i.len,.cap-l i.len{background:#F59E0B}
+.cap-bar i.own,.cap-l i.own{background:#2563EB}
 .cap-l i.kap{background:linear-gradient(90deg,#93B4F5 50%,#2563EB 50%)}
+.cap-loans{display:flex;flex-direction:column;gap:1px;min-width:0}
+.cap-loans .cap-sub b{font-weight:600;color:var(--ink2)}
+.cap-loans .cap-noname{font-style:italic}
 .cap-l{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:calc(13px*var(--fs,1));color:var(--soft);font-variant-numeric:tabular-nums}
 .cap-l span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .cap-l i{width:8px;height:8px;border-radius:2px;display:inline-block}

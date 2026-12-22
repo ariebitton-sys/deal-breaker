@@ -468,14 +468,30 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
 
 // ---------- dashboards ----------
 const DASH_LAYOUT_KEY = "kappa_dash_layout";
-// Capital deployed, split by who funded it: investors, and Kappa (lender loans it took plus its own money)
+// Capital deployed, split by who funded it: investors, external loans (outside lenders' principal received)
+// and Kappa (its own money, including a Kappa internal loan). v149: external loans are their own line, with
+// each lender and its amount, at Arie's ask ("90K external loans", whose and how much).
+const capLenders = (rows) => {
+  const by = {};
+  rows
+    .filter((r) => r.len > 0)
+    .forEach((r) => {
+      const k = r.lender || "";
+      if (!by[k]) by[k] = { name: k, amt: 0, deals: [] };
+      by[k].amt += r.len;
+      by[k].deals.push(r.name);
+    });
+  return Object.values(by).sort((x, y) => y.amt - x.amt);
+};
 function CapitalSplit({ cap, total, rows }) {
   const pct = (v) => `${Math.round((v / total) * 100)}%`;
-  const kappa = cap.len + cap.own;
+  const lenders = capLenders(rows);
+  const lname = (l) => l.name || "Lender not named";
   const tip = [
-    `Investors ${fmt(cap.inv)} (${pct(cap.inv)}) · Kappa ${fmt(kappa)} (${pct(kappa)}): lender loans ${fmt(cap.len)}, Kappa's own ${fmt(cap.own)}`,
+    `Investors ${fmt(cap.inv)} (${pct(cap.inv)}) · External loans ${fmt(cap.len)} (${pct(cap.len)}) · Kappa ${fmt(cap.own)} (${pct(cap.own)})`,
+    ...lenders.map((l) => `${lname(l)}: ${fmt(l.amt)} (${l.deals.join(", ")})`),
     "",
-    ...rows.map((r) => `${r.name}: ${fmt(r.D)}. Investors ${fmt(r.inv)}, Kappa ${fmt(r.len + r.own)}${r.len ? ` (lenders ${fmt(r.len)}, own ${fmt(r.own)})` : ""}`),
+    ...rows.map((r) => `${r.name}: ${fmt(r.D)}. Investors ${fmt(r.inv)}${r.len ? `, external loan ${fmt(r.len)} (${r.lender || "lender not named"})` : ""}, Kappa ${fmt(r.own)}`),
   ].join("\n");
   return (
     <div className="cap-split" title={tip}>
@@ -490,11 +506,25 @@ function CapitalSplit({ cap, total, rows }) {
           Investors <b>{fmtK(cap.inv)}</b>
         </span>
         <span>
-          <i className="kap keep-color" />
-          Kappa <b>{fmtK(kappa)}</b>
+          <i className="len keep-color" />
+          External loans <b>{fmtK(cap.len)}</b>
+        </span>
+        <span>
+          <i className="own keep-color" />
+          Kappa <b>{fmtK(cap.own)}</b>
         </span>
       </div>
-      {kappa > 0 && <em className="cap-sub">{cap.len > 0 ? `Kappa: ${fmtK(cap.len)} loans + ${fmtK(cap.own)} own` : "Kappa: all its own money"}</em>}
+      {lenders.length > 0 ? (
+        <div className="cap-loans">
+          {lenders.map((l) => (
+            <em key={l.name} className="cap-sub">
+              <span className={l.name ? "" : "cap-noname"}>{lname(l)}</span> <b>{fmtK(l.amt)}</b> · {l.deals.join(", ")}
+            </em>
+          ))}
+        </div>
+      ) : (
+        <em className="cap-sub">No external loans</em>
+      )}
     </div>
   );
 }
@@ -617,7 +647,7 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
       const D = deployedOf(d.s);
       const inv = Math.max(0, Math.min(d.s.ci || 0, D));
       const len = Math.max(0, Math.min(d.s.cl || 0, D - inv));
-      return { name: d.street, D, inv, len, own: Math.max(0, D - inv - len) };
+      return { name: d.street, D, inv, len, own: Math.max(0, D - inv - len), lender: len > 0 ? d.s.cln || "" : "" };
     });
   const cap = capRows.reduce((a, r) => ({ inv: a.inv + r.inv, len: a.len + r.len, own: a.own + r.own }), { inv: 0, len: 0, own: 0 });
   const capKnown = active.every((s) => s.fs !== undefined);
