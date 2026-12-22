@@ -33,9 +33,11 @@ jobs:
           else
             made=2000-01-01
           fi
-          days=$(( ( $(date -u +%s) - $(date -u -d "$made" +%s) ) / 86400 ))
-          echo "last made $made, $days days ago"
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$days" -lt 4 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          # this week's chances start on Saturday, after the state's Friday update; a run made before that
+          # Saturday (by hand, or a push mid-week) doesn't have that update, so it doesn't use them up
+          sat=$(date -u -d "-$(( ( $(date -u +%u) + 1 ) % 7 )) days" +%F)
+          echo "last made $made, this week's chances began $sat"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [[ ! "$made" < "$sat" ]]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
       - name: Read, join and measure
         if: steps.last.outputs.skip != '1'
         run: python3 -u sales/update.py out
