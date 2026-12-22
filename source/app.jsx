@@ -976,13 +976,14 @@ async function driveUpdate(token, fileId, data) {
   }
 }
 // v146: a file to Drive's trash (kept there 30 days, restorable), for the Photo log's Delete
-async function driveTrash(token, fileId) {
+// v147: on = false takes it back out of the trash (Undo)
+async function driveTrash(token, fileId, on = true) {
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ trashed: true }),
+    body: JSON.stringify({ trashed: !!on }),
   });
-  if (!r.ok && r.status !== 404) {
+  if (!r.ok && !(r.status === 404 && on)) {
     const e = new Error(`Drive trash: ${r.status}`);
     e.status = r.status;
     throw e;
@@ -2946,7 +2947,7 @@ function App() {
     }
   };
   // The contacts directory: read the latest copy, apply the change, write it back (two people may edit it)
-  const saveDirectory = async (mutate) => {
+  const saveDirectory = async (mutate, opts) => {
     const s = settingsRef.current;
     if (!s.folderId || !accessToken) throw new Error("connect Google first");
     return withAuthRetry(async (tok) => {
@@ -2984,6 +2985,16 @@ function App() {
       const res = id ? await driveUpdateFull(tok, id, data, { name: CONTACTS_FILE }) : await driveCreate(tok, s.folderId, CONTACTS_FILE, data, { dbContacts: "1" });
       const d = { id: res.id, mt: res.modifiedTime, contacts: next, log };
       setDirectory(d);
+      // v147: Undo puts back only what this change did to the team's contacts (someone else's edits since stay)
+      if (!(opts && opts.noHist)) {
+        const ch = dirChanges(base, next);
+        if (ch.length)
+          histPush({
+            label: ch.length === 1 ? ch[0].text : `${ch[0].text}, and ${ch.length - 1} more`,
+            undo: () => saveDirectory((cur) => undoList(next, base, cur), { noHist: true }),
+            redo: () => saveDirectory((cur) => undoList(base, next, cur), { noHist: true }),
+          });
+      }
       return d;
     });
   };
@@ -3042,9 +3053,14 @@ function App() {
   const lienUpload = (file) =>
     withAuthRetry(async (tok) => {
       const r = await driveUploadFile(tok, settings.folderId, file);
+      histUploaded([r.id]);
       return { driveFileId: r.id, name: r.name, mimeType: r.mimeType };
     });
-  const lienRemove = (id) => withAuthRetry((tok) => driveDelete(tok, id)).catch(() => {});
+  // v147: to Drive's trash (it used to be deleted for good), so Undo can bring it back
+  const lienRemove = (id) =>
+    withAuthRetry((tok) => driveTrash(tok, id))
+      .then(() => histFx({ undo: () => histTrash([id], false), redo: () => histTrash([id], true) }))
+      .catch(() => {});
   // A token saved by an earlier page load: load the deal list straight away. v94: none (or it ran out) but this
   // device stays signed in: a new one from the sign-in service, with no window.
   useEffect(() => {
@@ -3321,6 +3337,7 @@ function App() {
   };
   const resetDeal = () => {
     resetFields();
+    histReset();
     loadedRef.current = null;
     baseDataRef.current = null;
     setView("deal");
@@ -3436,7 +3453,7 @@ function App() {
     savedBy: userEmail || "",
     savedAt: new Date().toISOString(),
   });
-  const applyState = (d) => {
+  const applyStateRaw = (d) => {
     if (d.address !== undefined) setAddress(d.address);
     if (d.sqft !== undefined) setSqft(d.sqft);
     if (d.holdMonths !== undefined) setHoldMonths(d.holdMonths);
@@ -3489,6 +3506,225 @@ function App() {
     savedBy: undefined,
     investorAmount: investorAuto ? null : investorAmount,
   });
+  // ---- v147: Undo / Redo for every change (see pipeline_ui_z.jsx) ----
+  // A deal applied from outside (opened, another person's save, the save's own log line) isn't a step: the history
+  // takes it as the new starting point. It rides on the same render as the deal's values (histSync).
+  const applyState = (d) => {
+    histFlush();
+    applyStateRaw(d);
+    setHistSync((n) => n + 1);
+  };
+  const histRef = useRef({ undo: [], redo: [], base: null, baseKey: "", timer: null, fx: [], now: false, busy: false, hold: 0 });
+  const [histSync, setHistSync] = useState(0);
+  const [histTick, setHistTick] = useState(0);
+  const histBump = () => setHistTick((n) => n + 1);
+  const histCommit = () => {
+    const H = histRef.current;
+    clearTimeout(H.timer);
+    H.timer = null;
+    if (H.hold) return;
+    H.now = false;
+    if (H.base === null) return;
+    const now = getStateRef.current();
+    const k = undoKeyOf(now);
+    if (k === H.baseKey && !H.fx.length) return;
+    const fx = H.fx;
+    H.fx = [];
+    const lbl = [undoLabel(H.base, now), ...fx.map((f) => f.label).filter(Boolean)].filter(Boolean);
+    H.undo.push({ before: k === H.baseKey ? null : H.base, after: k === H.baseKey ? null : now, fx, label: fx.length && fx[0].label ? fx[0].label : lbl[0] || "" });
+    if (H.undo.length > UNDO_MAX) H.undo.shift();
+    H.redo = [];
+    H.base = now;
+    H.baseKey = k;
+    histBump();
+  };
+  // close the step being made now (before an action that is a step of its own)
+  const histFlush = () => {
+    const H = histRef.current;
+    if (H.timer || H.fx.length) histCommit();
+  };
+  // the next change is a step of its own, closed as soon as it shows (a button press, not typing)
+  const histStep = () => {
+    histFlush();
+    histRef.current.now = true;
+  };
+  // what an action did in Drive, undone and redone with its step
+  const histFx = (fx) => {
+    const H = histRef.current;
+    H.fx.push(fx);
+    clearTimeout(H.timer);
+    if (!H.hold) H.timer = setTimeout(histCommit, UNDO_PAUSE);
+  };
+  // an action made of several changes over time (uploading photos): one step, closed when it ends
+  const histBegin = () => {
+    histFlush();
+    histRef.current.hold++;
+  };
+  const histEnd = () => {
+    const H = histRef.current;
+    H.hold = Math.max(0, H.hold - 1);
+    if (H.hold) return;
+    H.now = true;
+    clearTimeout(H.timer);
+    H.timer = setTimeout(histCommit, 150);
+  };
+  // files to Drive's trash (on) or back out of it; every file is tried, and one Drive refuses makes it fail (it can be
+  // tried again: a file already where it should be is no harm)
+  const histTrash = async (ids, on) => {
+    const bad = [];
+    for (const id of ids) {
+      try {
+        await withAuthRetry((tok) => driveTrash(tok, id, on));
+      } catch (e) {
+        bad.push(e);
+      }
+    }
+    if (typeof photoRefreshAll === "function") photoRefreshAll();
+    if (bad.length) {
+      const s = bad[0].status;
+      throw new Error(`Drive refused ${bad.length === ids.length ? (ids.length === 1 ? "the file" : "the files") : `${bad.length} of ${ids.length} files`}${s === 404 ? " (no longer in the trash: Drive empties it after 30 days)" : s === 403 ? " (only the file's owner can do that)" : ""}`);
+    }
+  };
+  // a file just uploaded: Undo moves it to Drive's trash, Redo brings it back
+  const histUploaded = (ids, label) => ids.length && histFx({ label, undo: () => histTrash(ids, true), redo: () => histTrash(ids, false) });
+  // a step that is only in Drive or in another file (a deleted deal, a team contact, another deal's task)
+  const histPush = (fx) => {
+    histFlush();
+    const H = histRef.current;
+    H.undo.push({ before: null, after: null, fx: [fx], label: fx.label || "", keep: true });
+    if (H.undo.length > UNDO_MAX) H.undo.shift();
+    H.redo = [];
+    histBump();
+  };
+  // sent outside the app: nothing before it can be undone (the change that records the send is part of it)
+  const histWall = (label) => {
+    histFlush();
+    histRef.current.wallNext = label || "a message sent outside the app";
+    setHistSync((n) => n + 1);
+  };
+  // a different deal on screen: a fresh history
+  const histReset = () => {
+    const H = histRef.current;
+    clearTimeout(H.timer);
+    Object.assign(H, { undo: H.undo.filter((e) => e.keep), redo: [], timer: null, fx: [], now: false });
+    setHistSync((n) => n + 1);
+    histBump();
+  };
+  useEffect(() => {
+    const H = histRef.current;
+    clearTimeout(H.timer);
+    H.timer = null;
+    H.base = getStateRef.current();
+    H.baseKey = undoKeyOf(H.base);
+    // what the app fills in by itself right after (its standard tasks, the stage), before anyone touches anything,
+    // belongs to the same starting point
+    H.syncAt = Date.now();
+    histBump();
+    if (H.wallNext) {
+      H.undo = [{ wall: true, label: H.wallNext }];
+      H.redo = [];
+      H.wallNext = null;
+      histBump();
+    }
+  }, [histSync]);
+  useEffect(() => {
+    const H = histRef.current;
+    if (H.base === null || H.busy) return;
+    if (H.hold) return void clearTimeout(H.timer);
+    if (Date.now() - (H.syncAt || 0) < 1500 && (H.lastInput || 0) < H.syncAt && !H.fx.length) {
+      H.base = getStateRef.current();
+      H.baseKey = dealKey;
+      histBump();
+      return;
+    }
+    if (dealKey === H.baseKey && !H.fx.length) {
+      clearTimeout(H.timer);
+      H.timer = null;
+      return;
+    }
+    clearTimeout(H.timer);
+    if (H.now || H.fx.length) histCommit();
+    else H.timer = setTimeout(histCommit, UNDO_PAUSE);
+  }, [dealKey]);
+  const histGo = async (dir) => {
+    const H = histRef.current;
+    if (H.busy) return;
+    histFlush();
+    const from = dir === "undo" ? H.undo : H.redo;
+    const e = from[from.length - 1];
+    if (!e || e.wall) return;
+    H.busy = true;
+    histBump();
+    try {
+      const fx = dir === "undo" ? e.fx.slice().reverse() : e.fx;
+      for (const f of fx) await f[dir]();
+    } catch (err) {
+      H.busy = false;
+      histBump();
+      setDriveMsg(`❌ Couldn't ${dir} ${e.label ? `"${undoClip(e.label, 60)}"` : "the change"}: ${err.message}`);
+      clearMsgLater(6000);
+      return;
+    }
+    from.pop();
+    // (H.busy stays on until the deal shows the step undone, so that isn't taken for a new change)
+    if (e.before) {
+      const cur = getStateRef.current();
+      applyStateRaw(dir === "undo" ? undoApply(e.after, e.before, cur) : undoApply(e.before, e.after, cur));
+    }
+    // what came back from (or went back to) Drive's trash is a line in the activity log
+    e.fx.forEach((f) => f[dir + "Log"] && addLogEntry(f[dir + "Log"]));
+    setHistSync((n) => n + 1);
+    (dir === "undo" ? H.redo : H.undo).push(e);
+    H.busy = false;
+    histBump();
+    setDriveMsg(`${dir === "undo" ? "↶ Undone" : "↷ Redone"}${e.label ? `: ${undoClip(e.label, 80)}` : ""}`);
+    clearMsgLater(3500);
+  };
+  const histUndo = () => histGo("undo");
+  const histRedo = () => histGo("redo");
+  const histTop = (a) => a[a.length - 1];
+  const histView = (() => {
+    const H = histRef.current;
+    const u = histTop(H.undo),
+      r = histTop(H.redo);
+    // a step still being made (typing) can be undone too: it closes first
+    const pending = H.base !== null && dealKey !== H.baseKey;
+    return {
+      canUndo: pending || (!!u && !u.wall),
+      canRedo: !pending && !!r,
+      undoLabel: pending ? "" : u && !u.wall ? u.label : "",
+      redoLabel: r ? r.label : "",
+      wallLabel: u && u.wall ? u.label : "",
+      busy: H.busy,
+      undo: histUndo,
+      redo: histRedo,
+    };
+  })();
+  const histApi = useMemo(() => ({}), []);
+  Object.assign(histApi, { ...histView, step: histStep, flush: histFlush, fx: histFx, push: histPush, wall: histWall, tick: histTick });
+  if (typeof window !== "undefined") window.__undoApi = histApi; // for the tests
+  // when the person last touched anything (a change right after the deal was applied, with no touch, is the app's own)
+  useEffect(() => {
+    const mark = () => (histRef.current.lastInput = Date.now());
+    const evs = ["pointerdown", "mousedown", "touchstart", "keydown", "input", "change", "click", "drop"];
+    evs.forEach((n) => window.addEventListener(n, mark, true));
+    return () => evs.forEach((n) => window.removeEventListener(n, mark, true));
+  }, []);
+  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y anywhere but in a text box (there they undo the typing, as usual)
+  useEffect(() => {
+    const k = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
+      const key = String(e.key).toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (/INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable)) return;
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) histApi.redo();
+      else histApi.undo();
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
   const [baseline, setBaseline] = useState(null);
   const [cleanTick, setCleanTick] = useState(0);
   const restoreBaselineRef = useRef(undefined);
@@ -3742,6 +3978,7 @@ function App() {
       const [data, meta] = await withAuthRetry((tok) => Promise.all([driveRead(tok, file.id), driveGetMeta(tok, file.id)]), token);
       resetFields();
       applyState(data);
+      histReset();
       loadedRef.current = { id: file.id, name: meta.name || file.name, modifiedTime: meta.modifiedTime };
       baseDataRef.current = data;
       rebaseRef.current = true;
@@ -3764,14 +4001,35 @@ function App() {
   const deleteDeal = async (file, e) => {
     e.stopPropagation();
     if (!accessToken) return;
-    if (!confirm(`Delete "${file.name.replace(".json", "")}"?`)) return;
-    try {
-      await withAuthRetry((tok) => driveDelete(tok, file.id));
+    if (!confirm(`Delete "${file.name.replace(".json", "")}"? It moves to the trash in Google Drive, and Undo brings it back.`)) return;
+    // v147: to Drive's trash (it used to be deleted for good), so Undo can bring the deal back
+    const gone = async () => {
+      await withAuthRetry((tok) => driveTrash(tok, file.id));
       delete fileIdMap.current[file.name];
-      if (loadedRef.current && loadedRef.current.id === file.id) loadedRef.current = null;
+      const wasOpen = !!(loadedRef.current && loadedRef.current.id === file.id);
+      if (wasOpen) loadedRef.current = null;
       delete summaryCacheRef.current[file.id];
       saveSummaryCache(summaryCacheRef.current);
       await refreshFiles();
+      return wasOpen;
+    };
+    try {
+      const open0 = loadedRef.current && loadedRef.current.id === file.id ? { ...loadedRef.current } : null;
+      await gone();
+      const label = `Deal deleted: ${file.name.replace(/\.json$/i, "")}`;
+      histPush({
+        label,
+        undo: async () => {
+          await withAuthRetry((tok) => driveTrash(tok, file.id, false));
+          // the deal still on screen is that deal again (not a new one that would be saved as a copy)
+          if (open0 && !loadedRef.current) {
+            const meta = await withAuthRetry((tok) => driveGetMeta(tok, file.id));
+            loadedRef.current = { ...open0, modifiedTime: meta.modifiedTime };
+          }
+          await refreshFiles();
+        },
+        redo: gone,
+      });
     } catch (e) {
       setDriveMsg("❌ " + e.message);
     }
@@ -4048,16 +4306,21 @@ function App() {
   }, [accessToken, driveFiles, summaries]);
   // Change one deal's management data. The open deal changes in place (autosave writes it); any other deal is
   // read fresh from Drive, changed and written back with its summary, so nothing else in it is touched.
-  const patchDealFile = async (fid, fn) => {
+  const patchDealFile = async (fid, fn, opts) => {
     if (loadedRef.current && loadedRef.current.id === fid) {
+      if (!(opts && opts.noHist)) histStep();
       setMgmt((mg) => fn(mg));
       return;
     }
+    let mBefore = null,
+      mAfter = null;
     const f = driveFiles.find((x) => x.id === fid);
     if (!f) throw new Error("This project is no longer in the Drive folder.");
     const out = await withAuthRetry(async (tok) => {
       const d = await driveRead(tok, fid);
-      const data = { ...d, mgmt: fn(withStandardTasks(mergeMgmt(d.mgmt), inferStage(d))), savedAt: new Date().toISOString(), savedBy: userEmail || d.savedBy || "" };
+      mBefore = withStandardTasks(mergeMgmt(d.mgmt), inferStage(d));
+      const data = { ...d, mgmt: fn(mBefore), savedAt: new Date().toISOString(), savedBy: userEmail || d.savedBy || "" };
+      mAfter = data.mgmt;
       const sum = summarizeDeal(data);
       const props = summaryToProps(sum, false);
       const res = await driveUpdateFull(tok, fid, data, { name: f.name, appProperties: props || { sv: null } });
@@ -4070,6 +4333,21 @@ function App() {
     setDriveFiles((fs) => fs.map((x) => (x.id === fid ? { ...x, modifiedTime: mt, appProperties: out.props || x.appProperties } : x)));
     taskIndexPut(f, out.data, mt);
     ledgerIndexPut(f, out.data, mt);
+    // v147: Undo reads that deal again and puts back only what this change did (its activity log stays)
+    if (!(opts && opts.noHist) && mBefore && mAfter) {
+      const b = mBefore,
+        a = mAfter;
+      const back = (from, to) => (cur) => ({ ...syncMerge(from, to, cur, [], []), log: cur.log });
+      const what = (() => {
+        const ch = dealChanges({ mgmt: b }, { mgmt: a });
+        return ch.length ? ch[0].text : "a change";
+      })();
+      histPush({
+        label: `${f.name.replace(/\.json$/i, "")}: ${what}`,
+        undo: () => patchDealFile(fid, back(a, b), { noHist: true }),
+        redo: () => patchDealFile(fid, back(b, a), { noHist: true }),
+      });
+    }
   };
   const logLine = (text) => ({ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, auto: true });
   const setChecklistItem = (ck, id, patch) => (mg) => ({ ...mg, checklists: { ...mg.checklists, [ck]: (mg.checklists[ck] || []).map((i) => (i.id === id ? { ...i, ...patch } : i)) } });
@@ -4369,8 +4647,10 @@ function App() {
     }
     setDocUploading(true);
     try {
+      histFlush();
       const r = await withAuthRetry((tok) => driveUploadFile(tok, settings.folderId, file));
       const doc = { id: uid(), type: "drive_file", driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size, kind: kind || "", date: todayISO(), ...(extra || {}) };
+      histUploaded([r.id]);
       setMgmt((mm) => ({ ...mm, docs: [...mm.docs, doc] }));
       setDriveMsg("✓ File uploaded");
       clearMsgLater(2000);
@@ -4964,6 +5244,8 @@ function App() {
         }
         return results;
       });
+      histFlush();
+      histUploaded(uploaded.map((u) => u.driveFileId));
       setActuals((prev) => prev.map((a) => (a.id === entryId ? { ...a, files: [...(a.files || []), ...uploaded] } : a)));
       setDriveMsg(`✓ ${uploaded.length} file(s) uploaded`);
       clearMsgLater(2500);
@@ -5028,10 +5310,13 @@ function App() {
     if (folder && into) folder = into; // v101: a subfolder of it, chosen on the Photo log
     const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "");
     let n = 0;
+    const upIds = []; // v147: what Undo moves to Drive's trash (a folder made for them goes with them)
+    histBegin();
     try {
       if (!folder && !asDocs) {
         const r = await withAuthRetry((tok) => driveCreateFolder(tok, settings.folderId, `${qaStreet} - Photos`));
         folder = r.id;
+        upIds.push(r.id);
         setPhotosUrl(`https://drive.google.com/drive/folders/${r.id}`);
       }
       let nv = 0;
@@ -5045,7 +5330,8 @@ function App() {
         if (asDocs) {
           if (await uploadDealDoc(named, "Site photo")) n++;
         } else {
-          await withAuthRetry((tok) => (vid && named.size > 4000000 ? driveUploadResumable(tok, folder, named, (x) => onProgress && onProgress(i, x)) : driveUploadFile(tok, folder, named)));
+          const up = await withAuthRetry((tok) => (vid && named.size > 4000000 ? driveUploadResumable(tok, folder, named, (x) => onProgress && onProgress(i, x)) : driveUploadFile(tok, folder, named)));
+          if (up && up.id && !upIds.includes(folder)) upIds.push(up.id);
           n++;
           if (vid) nv++;
         }
@@ -5058,12 +5344,16 @@ function App() {
       clearMsgLater(2500);
     } catch (e) {
       setDriveMsg("❌ " + e.message);
+    } finally {
+      if (upIds.length) histFx({ label: `Site ${n === 1 ? "photo" : "photos"} added (${n})`, undo: () => histTrash(upIds, true), redo: () => histTrash(upIds, false), undoLog: `${n} site photo${n === 1 ? "" : "s"} or video${n === 1 ? "" : "s"} taken off (Undo: moved to Drive's trash)`, redoLog: `${n} site photo${n === 1 ? "" : "s"} or video${n === 1 ? "" : "s"} put back (Redo)` });
+      histEnd();
     }
     return n;
   };
   // v146: the Photo log's Delete: each marked photo or video to Drive's trash; one kept as a document also leaves the
   // project's documents. Returns what was deleted and what Drive refused.
   const qaDeletePhotos = async (items) => {
+    histFlush();
     const ok = [],
       failed = [];
     for (const p of items) {
@@ -5079,7 +5369,11 @@ function App() {
       const gone = items.filter((p) => ok.includes(p.id));
       const nv = gone.filter((p) => /^video\//.test(p.mimeType || "")).length,
         np = gone.length - nv;
-      addLogEntry(`${[np ? `${np} site photo${np === 1 ? "" : "s"}` : "", nv ? `${nv} site video${nv === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} deleted (moved to Drive's trash)`);
+      const what = [np ? `${np} site photo${np === 1 ? "" : "s"}` : "", nv ? `${nv} site video${nv === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+      addLogEntry(`${what} deleted (moved to Drive's trash)`);
+      // v147: Undo takes them back out of the trash (and a photo kept as a document goes back to the documents)
+      const ids = ok.slice();
+      histFx({ label: `${what} deleted`, undo: () => histTrash(ids, false), redo: () => histTrash(ids, true), undoLog: `${what} brought back from Drive's trash (Undo)`, redoLog: `${what} deleted again (moved to Drive's trash)` });
       setDriveMsg(`✓ ${ok.length} deleted`);
       clearMsgLater(2500);
     }
@@ -5180,9 +5474,13 @@ function App() {
     setActuals((prev) => prev.map((a) => (a.id === entryId ? { ...a, files: [...(a.files || []), entry] } : a)));
   };
   const removeAttachment = async (entryId, fileRef) => {
+    // v147: to Drive's trash (it used to be deleted for good), so Undo can bring it back
+    histFlush();
     if (fileRef.driveFileId && accessToken) {
       try {
-        await withAuthRetry((tok) => driveDelete(tok, fileRef.driveFileId));
+        await withAuthRetry((tok) => driveTrash(tok, fileRef.driveFileId));
+        const ids = [fileRef.driveFileId];
+        histFx({ undo: () => histTrash(ids, false), redo: () => histTrash(ids, true) });
       } catch {}
     }
     setActuals((prev) =>
@@ -5746,6 +6044,7 @@ function App() {
           collapsed={railCollapsed}
           onToggle={toggleRail}
         />
+        <UndoCtx.Provider value={histApi}>
         <main className="app-main">
           <TopBar
             crumbs={
@@ -5778,6 +6077,7 @@ function App() {
             onConnect={signIn}
             onMenu={() => setDrawer(true)}
             onBack={navIndex > 0 ? goBack : null}
+            undo={histApi}
             finder={{ files: driveFiles, summaries, onOpen: (f) => loadDeal(f), onDelete: deleteDeal, onRefresh: () => refreshFiles() }}
             bell={accessToken ? <TaskBell tasks={allTasks} seenAt={tasksSeen} onSeen={markTasksSeen} onOpenTask={openTasksScreen} onOpenAll={() => openTasksScreen(null)} /> : null}
             tabs={view === "deal" ? <ProjectTabs mode={mode} go={goProject} counts={{ expenses: actuals.length, comps: cmpCount(mgmt) }} hide={projectHidden(stage)} /> : null}
@@ -6855,6 +7155,7 @@ function App() {
         </footer>
           </div>
         </main>
+        </UndoCtx.Provider>
       </div>
     </div>
   );

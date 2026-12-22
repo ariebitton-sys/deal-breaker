@@ -665,6 +665,9 @@ const lwNos = (ns) => {
 // ---------- the tab ----------
 function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals, onReadContract, onOpenContact }) {
   const t0 = todayISO();
+  // v147: what goes to the signing service (an email to the contractor) can't be called back: Undo stops there
+  const U = React.useContext(UndoCtx);
+  const sentOut = (what) => U && U.wall(what);
   const C = cfg || {};
   const esign = !!(C.url && C.key);
   const started = !!mgmt.liens;
@@ -839,6 +842,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
       if (r.w && r.w.status === "sent" && !r.changed && r.w.token) {
         await lwApi(C, "remind", { token: r.w.token });
         addLog(`Lien waiver reminder sent to ${lwName(p)} (${p.email})`);
+        sentOut(`Lien waiver reminder sent to ${lwName(p)}`);
         say(`Reminder sent to ${lwName(p)}`);
         return true;
       }
@@ -866,6 +870,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         waivers: [...cur.waivers.map((x) => (x.key === r.key && x.status === "sent" ? { ...x, status: "void" } : x)), record(r, { status: "sent", via: "esign", token, sentAt: new Date().toISOString(), hash: doc.hash })],
       }));
       addLog(`Lien waiver sent to ${lwName(p)} (${p.email}): ${LW_KINDS[r.kind].title}, ${fmt(r.amount)}`);
+      sentOut(`Lien waiver sent to ${lwName(p)}`);
       return true;
     } catch (e) {
       say(`Couldn't send to ${lwName(p)}: ${e.message}`, true);
@@ -893,6 +898,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     if (r.w.status === "sent" && esign && r.w.token) lwApi(C, "void", { token: r.w.token }).catch(() => {});
     setL((cur) => ({ waivers: cur.waivers.map((x) => (x.id === r.w.id ? { ...x, status: "void" } : x)) }));
     addLog(`Lien waiver cancelled: ${lwName(partyOf(r.party))}, ${LW_KINDS[r.kind].title}, ${fmt(r.amount)}`);
+    if (r.w.status === "sent" && esign && r.w.token) sentOut(`Lien waiver cancelled at the signing service: ${lwName(partyOf(r.party))}`);
   };
 
   // ---------- coming back signed ----------
@@ -910,6 +916,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
       ),
     }));
     addLog(`Lien waiver signed by ${claimant.name} for ${lwName(p)}: ${LW_KINDS[w.kind].title}, ${fmt(w.amount)}`);
+    sentOut(`Signed lien waiver from ${lwName(p)} filed`);
   };
   const poll = async (loud) => {
     if (!esign || !pending.length) return;
@@ -959,6 +966,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
         waivers: [...cur.waivers.map((x) => (x.key === r.key && x.status !== "void" ? { ...x, status: "void" } : x)), record(r, { status: "complete", via: "paper", signedAt: new Date().toISOString(), file })],
       }));
       addLog(`Signed lien waiver uploaded for ${lwName(partyOf(r.party))}: ${LW_KINDS[r.kind].title}, ${fmt(r.amount)}`);
+      if (r.w && r.w.status === "sent" && esign && r.w.token) sentOut(`Lien waiver request withdrawn at the signing service: ${lwName(partyOf(r.party))}`);
       say("Signed copy saved");
     } catch (er) {
       say("Couldn't upload: " + er.message, true);
@@ -1063,6 +1071,7 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
       setL((cur) => ({ waivers: cur.waivers.map((x) => (x.id === w.id ? { ...x, status: "void" } : x)) }));
     }
     addLog(`Contractor payment ${n} marked unpaid${w ? "; its unconditional waiver request was withdrawn" : ""}`);
+    if (w && esign && w.token) sentOut(`Lien waiver request withdrawn at the signing service (payment ${n})`);
   };
   // what a payment covers; once it's paid, its Expenses line follows (unless someone retitled that line by hand)
   const setNote = (p, v) => {

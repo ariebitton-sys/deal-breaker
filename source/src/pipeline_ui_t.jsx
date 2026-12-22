@@ -462,6 +462,12 @@ function DriveVideo({ p, api }) {
     );
   return <video className="phl-video" src={src} controls autoPlay playsInline preload="metadata" onError={readWhole} aria-label={p.name} />;
 }
+// v147: Undo and Redo move files in and out of Drive's trash: every photo list on screen reads its folder again
+const photoListeners = new Set();
+function photoRefreshAll() {
+  Object.keys(photoCache).forEach((k) => delete photoCache[k]);
+  photoListeners.forEach((f) => f());
+}
 function usePhotos(folderId, api) {
   const [state, setState] = useState(() => (folderId && photoCache[folderId] ? { list: photoCache[folderId].list, busy: false, err: "" } : { list: [], busy: !!folderId, err: "" }));
   const load = async (force) => {
@@ -480,6 +486,13 @@ function usePhotos(folderId, api) {
   useEffect(() => {
     load();
   }, [folderId]);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    const f = () => loadRef.current(true);
+    photoListeners.add(f);
+    return () => photoListeners.delete(f);
+  }, []);
   return { ...state, reload: () => load(true) };
 }
 // v146: Select marks photos and videos (a tap on each, or a whole day); Delete moves the marked ones to Drive's trash,

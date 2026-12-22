@@ -252,7 +252,7 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, projectMenu, o
   );
 }
 // Sticky header: Back, breadcrumb with the property switcher, search, account; the deal's tabs below.
-function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs, bell, onMenu }) {
+function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs, bell, onMenu, undo }) {
   const [open, setOpen] = useState(null); // "search" | "switch" | null
   const initials = (userEmail || "")
     .split("@")[0]
@@ -316,6 +316,7 @@ function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs,
           ))}
         </nav>
         <div className="tb-right">
+          {undo && <UndoButtons h={undo} />}
           <div style={{ position: "relative" }}>
             <button
               className="tb-search"

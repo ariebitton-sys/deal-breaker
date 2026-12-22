@@ -421,7 +421,15 @@ function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
 
   // ---------- changes, with undo ----------
   const snap = () => ({ milestones: r.milestones, groups: r.groups || [], sched: r.sched || {}, targetEnd: r.targetEnd || "" });
+  // v147: the app's own Undo (every change, everywhere) takes over the Schedule's: one history, one Ctrl+Z
+  const U = React.useContext(UndoCtx);
   const commit = (fn, log) => {
+    if (U) {
+      U.step();
+      setMgmt((mm) => ({ ...mm, rehab: { ...mm.rehab, ...fn(mm.rehab) } }));
+      if (log) addLog(log);
+      return;
+    }
     const h = hist.current;
     h.undo.push(snap());
     if (h.undo.length > 80) h.undo.shift();
@@ -438,8 +446,10 @@ function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
     setMgmt((mm) => ({ ...mm, rehab: { ...mm.rehab, ...s } }));
     bump((n) => n + 1);
   };
-  const undo = () => restore("undo", "redo");
-  const redo = () => restore("redo", "undo");
+  const undo = () => (U ? U.undo() : restore("undo", "redo"));
+  const redo = () => (U ? U.redo() : restore("redo", "undo"));
+  const canUndo = U ? U.canUndo : !!hist.current.undo.length;
+  const canRedo = U ? U.canRedo : !!hist.current.redo.length;
   const setTask = (id, patch) => commit((rh) => ({ milestones: rh.milestones.map((x) => (x.id === id ? gtPatch(x, patch) : x)) }));
   const setStatus = (k, st) => {
     if (k.status === st) return;
@@ -557,7 +567,7 @@ function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
         delTask(sel);
         return;
       }
-      if (typing || !(e.ctrlKey || e.metaKey)) return;
+      if (typing || !(e.ctrlKey || e.metaKey) || U) return;
       const key = String(e.key).toLowerCase();
       if (key === "z") {
         e.preventDefault();
@@ -1052,8 +1062,8 @@ function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
 
       <section className="dcard gt-card" style={panel ? { minHeight: 560 } : undefined}>
         <div className="gt-tools">
-          {tool("Undo", "undo", undo, { disabled: !hist.current.undo.length, title: "Undo (Ctrl+Z)" })}
-          {tool("Redo", "redo", redo, { disabled: !hist.current.redo.length, title: "Redo (Ctrl+Y)" })}
+          {tool("Undo", "undo", undo, { disabled: !canUndo, title: "Undo (Ctrl+Z)" })}
+          {tool("Redo", "redo", redo, { disabled: !canRedo, title: "Redo (Ctrl+Y)" })}
           {flash && (
             <span className="gt-flash" role="status">
               {flash} ·{" "}

@@ -3145,3 +3145,9 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .phl-ph.picked .phl-mark{background:#B91C1C}
 .phl-ph.picked img,.phl-ph.picked .ph-novid{opacity:.8}
 @media (max-width:640px){.phl-pick{top:4px;padding:8px 10px}.phl-mark{width:20px;height:20px;left:5px;top:5px}}
+/* v147 · Undo and Redo for every change, in the top bar */
+.tb-undo{display:flex;align-items:center;gap:2px}
+.tb-ur{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:1px solid transparent;border-radius:8px;background:none;color:var(--soft);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tb-ur:hover:not(:disabled){background:var(--hover);color:var(--ink)}
+.tb-ur:disabled{opacity:.35;cursor:default}
+@media (max-width:640px){.tb-ur{width:34px;height:40px}.tb-undo{gap:0}}
