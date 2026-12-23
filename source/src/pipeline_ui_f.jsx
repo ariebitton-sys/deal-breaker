@@ -364,8 +364,8 @@ function ProjectTabs({ mode, go, counts, hide }) {
 const AUTO_BLOCKED = {
   connect: "Not saved: connect Google to save",
   address: "Not saved yet: add the full address",
-  conflict: "Not saved: this deal was changed elsewhere. Click Save deal to choose",
-  exists: "Not saved: another deal already has this address",
+  exists: "Not saved: another deal already has this address. Click Save deal to choose",
+  gone: "Not saved: this deal was deleted",
   folder: "Not saved: set the Drive folder in Settings",
 };
 // copies the property address in one click; a check shows it worked
@@ -402,11 +402,13 @@ function CopyAddress({ text }) {
     </button>
   );
 }
-function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, actions }) {
+function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, briefOld, actions }) {
   const [menu, setMenu] = useState(false);
   const st = autoSave || {};
   const auto =
-    autoBlocked && dirty
+    autoBlocked === "gone"
+      ? [AUTO_BLOCKED.gone, T.red]
+      : autoBlocked && dirty
       ? [AUTO_BLOCKED[autoBlocked], T.amber]
       : st.status === "error"
         ? ["Not saved, retrying: " + (st.msg || "Drive error"), T.red]
@@ -437,11 +439,12 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
             {msg}
           </span>
           {onBrief && (
-            <button onClick={onBrief} className="band-btn ib-band" title="A one-page brief in Hebrew for investors: link and PDF">
+            <button onClick={onBrief} className={"band-btn ib-band" + (briefOld ? " old" : "")} title={briefOld ? "The link investors have shows other numbers than this deal has now. Open to see what's different and update it" : "A one-page brief in Hebrew for investors: link and PDF"}>
               <Icon name="briefcase" /> Investor brief
+              {briefOld && <i className="ib-dot" aria-label="The link shows older numbers" />}
             </button>
           )}
-          <button onClick={onSave} disabled={saving} title="Changes save themselves; this saves right now (Ctrl+S)" className={"band-btn" + (dirty && autoBlocked ? " primary" : "")}>
+          <button onClick={onSave} disabled={saving || autoBlocked === "gone"} title={autoBlocked === "gone" ? "This deal was deleted. Restore it first, above" : "Changes save themselves; this saves right now (Ctrl+S)"} className={"band-btn" + (dirty && autoBlocked && autoBlocked !== "gone" ? " primary" : "")}>
             <Icon name="save" /> {saving ? "Saving…" : "Save deal"}
           </button>
           <div style={{ position: "relative" }}>
@@ -552,10 +555,11 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   useEffect(() => setStageF("all"), [filter]);
   const today = todayISO();
   const year = today.slice(0, 4);
+  const isDup = dupDeals(files);
   const deals = files.map((f) => {
     const s = summaries[f.id] || null;
     const [street, city] = splitAddress(f.name);
-    return { f, s, street, city, att: attentionFor(s, today), h: healthOf(s, today) };
+    return { f, s, street, city, dup: isDup(f), att: attentionFor(s, today), h: healthOf(s, today) };
   });
   const inDash = (d) => (d.s ? meta.stages.includes(d.s.st) : filter === "overview");
   const mine = deals.filter(inDash);
@@ -1034,7 +1038,10 @@ function BudgetBar({ spent, budget, work, h = 6 }) {
 function DealTable({ filter, deals, today, onOpen }) {
   const prop = (d) => (
     <div className="dt-prop">
-      <b>{d.street}</b>
+      <b>
+        {d.street}
+        {d.dup && <DupTag />}
+      </b>
       <span>{d.city}</span>
     </div>
   );

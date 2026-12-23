@@ -27,7 +27,8 @@ function makeDrive() {
     bins[id] = { id, name, mimeType, bytes: Buffer.from(text), modifiedTime: tick(), size: String(Buffer.byteLength(text)) };
     return id;
   };
-  const meta = (f) => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, appProperties: f.appProperties, lastModifyingUser: f.lastModifyingUser, parents: f.parents });
+  const meta = (f) => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, appProperties: f.appProperties, lastModifyingUser: f.lastModifyingUser, parents: f.parents, trashed: !!f.trashed });
+  const api = { slow: null }; // v150: api.slow = async (method, url) => …: hold an answer back (a slow connection)
   const parseMultipart = (body) => {
     const text = typeof body === "string" ? body : Buffer.from(body).toString("utf8");
     const parts = text.split(/--[^\r\n]+\r\n/).filter((p) => p.includes("\r\n\r\n"));
@@ -42,6 +43,7 @@ function makeDrive() {
     const method = (opts.method || "GET").toUpperCase();
     const auth = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || "";
     calls.push({ method, url, auth });
+    if (api.slow) await api.slow(method, url);
     const u = new URL(url);
     const json = (o, status = 200) => ({ ok: status < 400, status, json: async () => o, text: async () => JSON.stringify(o) });
     if (rejected.has(String(auth).replace(/^Bearer\s+/, ""))) return json({ error: { code: 401, message: "Invalid Credentials" } }, 401);
@@ -67,6 +69,7 @@ function makeDrive() {
       const ap = q.match(/appProperties has \{ key='([^']+)' and value='([^']+)' \}/);
       if (par && folders.size && !folders.has(par)) return json({ files: [] }); // a folder this account can't see
       const list = Object.values(files)
+        .filter((f) => !f.trashed)
         .filter((f) => (!nm || f.name === nm) && (!par || !f.parents || f.parents.includes(par)) && ((!nm && !ap) || (f.parents && (!f.hidden))))
         .filter((f) => !ap || (f.appProperties && f.appProperties[ap[1]] === ap[2]))
         .sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime))
@@ -84,6 +87,13 @@ function makeDrive() {
     if (m && method === "DELETE") {
       delete files[m[1]];
       return json({});
+    }
+    // v150: to Drive's trash and back (a file in the trash is still there, and still takes a save)
+    if (m && method === "PATCH" && files[m[1]] && /"trashed"/.test(opts.body || "")) {
+      const f = files[m[1]];
+      f.trashed = !!JSON.parse(opts.body).trashed;
+      f.modifiedTime = tick();
+      return json(meta(f));
     }
     if (u.pathname === "/drive/v3/files" && method === "POST") {
       // a new folder (v90: a project's photos folder)
@@ -115,7 +125,7 @@ function makeDrive() {
     }
     throw new Error("Unhandled fetch " + method + " " + url);
   };
-  return { files, bins, folders, made, addBinary, add, handle, calls, rejected, touch: (id, by) => ((files[id].modifiedTime = tick()), (files[id].lastModifyingUser = { displayName: by || "Partner", emailAddress: "partner@kappainv.com" })) };
+  return Object.assign(api, { files, bins, folders, made, addBinary, add, handle, calls, rejected, touch: (id, by) => ((files[id].modifiedTime = tick()), (files[id].lastModifyingUser = { displayName: by || "Partner", emailAddress: "partner@kappainv.com" })) });
 }
 
 // Default answers from the free map services, for a property at 4623 Carrollton Ave, Indianapolis.

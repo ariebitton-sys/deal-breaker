@@ -144,6 +144,25 @@ function Modal({ kicker, title, children, onClose, width = 480, footer }) {
     </div>
   );
 }
+// v150: a question with more than one way forward (the browser's own window has only OK and Cancel).
+// actions: [[label, onClick, "main" | "danger" | undefined]…], the recommended one last
+function AskWindow({ kicker, title, children, actions, onClose }) {
+  return (
+    <Modal kicker={kicker} title={title} width={500} onClose={onClose}>
+      <div className="ask-t">{children}</div>
+      <div className="ask-a">
+        <button style={btnGhost()} onClick={onClose}>
+          Cancel
+        </button>
+        {actions.map(([l, fn, kind]) => (
+          <button key={l} style={kind === "main" ? btnPrimary() : kind === "danger" ? { ...btnPrimary(), background: T.red, borderColor: T.red } : btnGhost()} onClick={fn}>
+            {l}
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
 function Note({ children, tone }) {
   const c = tone || T.teal;
   return (
@@ -480,44 +499,107 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   );
 }
 
-// ---------- Save conflict modal ----------
-function ConflictModal({ conflict, onOverwrite, onOpenTheirs, onClose }) {
-  const who = (conflict.meta && conflict.meta.lastModifyingUser && (conflict.meta.lastModifyingUser.displayName || conflict.meta.lastModifyingUser.emailAddress)) || "someone";
+// ---------- another deal already has this address ----------
+// v150: it used to offer "Overwrite with mine", which wrote this deal into the other one's file and lost it. Now both can
+// be kept (each in its own file, marked on the lists), and nothing is ever written over another deal.
+function ConflictModal({ conflict, onKeepBoth, onOpenTheirs, onClose }) {
+  const u = (conflict.meta && conflict.meta.lastModifyingUser) || {};
+  const who = u.displayName || u.emailAddress || "";
   const when = conflict.meta && conflict.meta.modifiedTime ? fmtTs(conflict.meta.modifiedTime) : "";
-  const exists = conflict.type === "exists";
   return (
     <Modal
       kicker="Save to Drive"
-      title={exists ? "A deal with this address already exists" : "This deal changed since you opened it"}
+      title="A deal with this address already exists"
       onClose={onClose}
+      width={520}
       footer={
         <React.Fragment>
           <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
             Cancel
           </button>
-          <button onClick={onOpenTheirs} style={bs(T.glass, T.teal)}>
-            {exists ? "Open the existing deal" : "Open their version"}
+          <button onClick={onKeepBoth} style={bs(T.glass, T.teal)}>
+            Keep both
           </button>
-          <button onClick={onOverwrite} style={{ ...bs(T.red, "#fff"), border: "none" }}>
-            Overwrite with mine
+          <button onClick={onOpenTheirs} style={{ ...bs(T.teal, "#fff"), border: "none" }}>
+            Open the existing deal
           </button>
         </React.Fragment>
       }
     >
+      <p style={{ fontSize: "calc(14.5px * var(--fs, 1))", lineHeight: 1.6, color: T.txtDim, margin: "0 0 8px" }}>
+        “{conflict.name.replace(/\.json$/, "")}” is already in Drive{who || when ? ", last saved" : ""}
+        {who ? (
+          <React.Fragment>
+            {" "}
+            by <b>{who}</b>
+          </React.Fragment>
+        ) : null}
+        {when ? ` on ${when}` : ""}.
+      </p>
       <p style={{ fontSize: "calc(14.5px * var(--fs, 1))", lineHeight: 1.6, color: T.txtDim, margin: 0 }}>
-        {exists ? (
-          <React.Fragment>
-            “{conflict.name.replace(/\.json$/, "")}” is already in Drive — last saved by <b>{who}</b> {when ? `on ${when}` : ""}. Saving now would replace
-            it with this analysis.
-          </React.Fragment>
-        ) : (
-          <React.Fragment>
-            <b>{who}</b> saved this deal {when ? `on ${when}` : ""} after you opened it. Saving now would overwrite their changes. Opening their version
-            discards your unsaved edits.
-          </React.Fragment>
-        )}
+        <b>Open the existing deal</b> leaves {conflict.saved ? "the change of address and anything typed after it" : "what you typed here"} unsaved. <b>Keep both</b> saves this one in its own file and marks the two on the lists. The existing deal isn't changed either way.
       </p>
     </Modal>
+  );
+}
+
+// ---------- v150: a deal on its way from Drive ----------
+// The deal it replaces stays under it, but nothing can be typed there any more. It shows after a moment, so a quick load
+// doesn't flash.
+function OpeningCover({ name, onCancel }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShow(true), 350);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className={"opn no-print" + (show ? " on" : "")} role="status" aria-live="polite">
+      {show && (
+        <div className="opn-c">
+          <span className="ib-spin" />
+          <div>
+            <b>Opening {name || "the deal"}</b>
+            <span>Reading it from Google Drive…</span>
+          </div>
+          <button className="link-btn" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- v150: the open deal was deleted ----------
+function GoneBanner({ gone, dirty, onRestore, onKeepNew, onLeave }) {
+  const noFile = gone.missing;
+  return (
+    <div className="gone no-print" role="alert">
+      <Icon name="alert" size={20} stroke={2} />
+      <div className="gone-t">
+        <b>{gone.mine ? "You deleted this deal" : noFile ? "This deal is no longer in Google Drive" : "This deal was deleted"}</b>
+        <span>
+          {noFile ? "Its file isn't in Drive any more, or isn't shared with you now, so nothing you change here is saved." : "It's in Google Drive's trash, where it's kept for 30 days. Nothing you change here is saved."}
+          {dirty ? " Your last changes aren't saved." : ""}
+        </span>
+        {gone.err && <em>{gone.err}</em>}
+      </div>
+      <div className="gone-a">
+        {!noFile && (
+          <button style={btnPrimary()} onClick={onRestore} disabled={gone.busy}>
+            {gone.busy ? "Restoring…" : "Restore the deal"}
+          </button>
+        )}
+        {(noFile || gone.err) && (
+          <button style={noFile ? btnPrimary() : btnGhost()} onClick={onKeepNew} disabled={gone.busy}>
+            Save it as a new file
+          </button>
+        )}
+        <button style={btnGhost()} onClick={onLeave} disabled={gone.busy}>
+          Close it
+        </button>
+      </div>
+    </div>
   );
 }
 

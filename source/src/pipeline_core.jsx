@@ -801,10 +801,30 @@ function attentionFor(s, today) {
   return out;
 }
 
+// ---------- v150: the deal on screen, as a token ----------
+// id: its file in Drive (null until a new deal is saved for the first time). ops: what finished after another deal was
+// opened (an upload, a lookup), waiting to be written to this deal's own file.
+let dealTokSeq = 0;
+const dealTokOf = (id, name) => ({ n: ++dealTokSeq, id: id || null, name: name || "", ops: [], busy: null });
+// v150: refreshing the page (v26 to v149) put a blank deal's $1,200 over an investor amount typed by hand, and saved
+// it. The activity log still has the amount it replaced: the last change of that amount, if it's that one. (Only what an
+// older version saved: a tab left open may go on for a few days. After that, $1,200 is what someone typed.)
+const INV_BLANK = 1200;
+const INV_FIXED = "2026-12-31";
+function investorLost(auto, amount, log) {
+  if (auto !== false || num(amount) !== INV_BLANK) return null;
+  for (const e of log || []) {
+    const c = (e.changes || []).find((x) => x && x.k === "investorAmount");
+    if (!c) continue;
+    return num(c.to) === INV_BLANK && num(c.from) > 0 && num(c.from) !== INV_BLANK && String(e.ts || "") < INV_FIXED ? { amount: num(c.from), at: e.ts || "" } : null;
+  }
+  return null;
+}
+
 // ---------- Google Drive: metadata + multipart update ----------
 async function driveGetMeta(token, fileId) {
   const r = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${encodeURIComponent("id,name,modifiedTime,lastModifyingUser(displayName,emailAddress)")}`,
+    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${encodeURIComponent("id,name,modifiedTime,trashed,lastModifyingUser(displayName,emailAddress)")}`,
     { headers: { Authorization: `Bearer ${token}` } },
   );
   if (!r.ok) {
@@ -1131,6 +1151,8 @@ async function extractClosingStatement(apiKey, payload) {
   };
   return out;
 }
+// v150: a document with no statement line in it (no amount for the buyer or the seller) isn't a closing statement
+const stmtHasLines = (o) => !!o && (o.lines || []).some((l) => l.buyer_debit || l.buyer_credit || l.seller_debit || l.seller_credit);
 // Where each statement category lands, per side. "txn:<key>" = a Buying/Selling cost row.
 const STMT_TARGETS = {
   buy: [

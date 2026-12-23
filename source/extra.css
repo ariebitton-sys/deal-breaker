@@ -3160,3 +3160,80 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .vc-inline{padding:4px 16px 16px}
 .vc-inline .vc-report{margin:0;border:1px solid var(--line);box-shadow:none}
 .vc-snap .vc-more{gap:16px}
+/* v150 · nothing is lost or sent by itself */
+/* a deal on its way from Drive: the one on screen is covered, so nothing is typed into it */
+.opn{position:fixed;inset:0;z-index:390;display:flex;align-items:flex-start;justify-content:center;padding:22vh 16px 0;cursor:progress}
+.opn.on{background:rgba(243,244,246,.66);backdrop-filter:blur(1.5px)}
+.opn-c{display:flex;align-items:center;gap:14px;max-width:100%;padding:16px 20px;border:1px solid var(--line2);border-radius:16px;background:#fff;box-shadow:0 24px 60px rgba(17,24,39,.2);cursor:default}
+.opn-c>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.opn-c b{font-size:calc(15.5px*var(--fs,1));color:var(--ink);overflow-wrap:anywhere}
+.opn-c div span{font-size:calc(13.5px*var(--fs,1));color:var(--soft)}
+.opn-c .ib-spin{flex:0 0 auto;width:20px;height:20px}
+.opn-c .link-btn{flex:0 0 auto;margin-left:8px;min-height:36px}
+/* the open deal was deleted */
+.gone{display:flex;align-items:center;flex-wrap:wrap;gap:12px 14px;margin-bottom:14px;padding:14px 16px;border:1px solid #FECACA;border-radius:14px;background:var(--neg-bg);color:#7F1D1D}
+.gone>svg{flex:0 0 auto;color:var(--neg)}
+.gone-t{display:flex;flex-direction:column;gap:2px;flex:1 1 220px;min-width:0;font-size:calc(14px*var(--fs,1));line-height:1.5}
+.gone-t b{font-size:calc(15.5px*var(--fs,1))}
+.gone-t em{font-style:normal;font-weight:600}
+.gone-a{display:flex;flex-wrap:wrap;gap:8px}
+/* a question with more than one way forward */
+.ask-t p{margin:0 0 10px;font-size:calc(14.5px*var(--fs,1));line-height:1.55;color:var(--ink2)}
+.ask-t p.ib-mut,.ask-t p.lw-hint{font-size:calc(13.5px*var(--fs,1));color:var(--soft)}
+.ask-a{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:9px;margin-top:16px}
+@media (max-width:560px){.ask-a{flex-direction:column-reverse}.ask-a button{justify-content:center;min-height:44px}}
+/* one expense in a line, and "is this the payment?" */
+.lw-eline{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 10px;padding:9px 12px;border:1px solid var(--line2);border-radius:10px;background:#fff}
+.lw-eline>span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.lw-eline b{font-size:calc(14px*var(--fs,1));font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.lw-eline em{font-style:normal;font-size:calc(13px*var(--fs,1));color:var(--soft)}
+.lw-eline strong{flex:0 0 auto;font-size:calc(14.5px*var(--fs,1));color:var(--ink);font-variant-numeric:tabular-nums}
+.lw-like{margin:10px 0;padding:11px 12px 6px;border:1px solid #FDE68A;border-radius:11px;background:#FFFBEB}
+.lw-like>b{display:block;margin-bottom:8px;font-size:calc(14px*var(--fs,1));font-weight:600;color:#78350F}
+.lw-like .lw-check{align-items:flex-start;margin-bottom:8px;line-height:1.45}
+.lw-like .lw-check input{margin-top:3px;flex:0 0 auto}
+/* two deals with one address */
+.dup-tag{display:inline-flex;align-items:center;gap:4px;margin-left:7px;padding:1px 7px;border-radius:999px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:calc(12px*var(--fs,1));font-weight:600;white-space:nowrap;vertical-align:1px}
+/* the Investor brief: the link investors have, and what's different here */
+.ib-dot{width:9px;height:9px;border-radius:50%;background:#D97706;box-shadow:0 0 0 2px #fff;flex:0 0 auto}
+.ib-st.ok{color:#15803D;font-weight:600}.ib-st.warn{color:#B45309;font-weight:600}.ib-st.bad{color:var(--neg);font-weight:600}
+.ib-link{background:var(--subtle)}
+.ib-link.old{background:#FFFBEB;border-color:#FDE68A}
+.ib-link p{margin:4px 0 0;font-size:calc(14px*var(--fs,1));line-height:1.5;color:var(--ink2)}
+.ib-link p.ib-mut{font-size:calc(13.5px*var(--fs,1));color:#78350F}
+.ib-url{font-size:calc(14px*var(--fs,1));font-weight:600;color:var(--accent);overflow-wrap:anywhere}
+.link-btn.ib-rm{color:var(--neg)}
+.ib-diff{margin-top:10px}
+.ib-diff>b{font-size:calc(13.5px*var(--fs,1));color:var(--ink)}
+.ib-diff table{width:100%;border-collapse:collapse;margin-top:4px;font-size:calc(14px*var(--fs,1))}
+.ib-diff th,.ib-diff td{padding:5px 0;border-bottom:1px solid #FDE68A;text-align:left;font-weight:400;color:var(--ink2)}
+.ib-diff td{text-align:right;padding-left:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ib-diff td:nth-child(2){color:var(--mut);text-decoration:line-through}
+.ib-diff td:last-child{font-weight:700;color:var(--ink)}
+.ib-wr{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 14px}
+.ib-flagn{margin:0 0 8px}
+.ib-f .ib-flag{display:flex;gap:6px;align-items:flex-start;font-size:calc(13px*var(--fs,1));font-weight:400;line-height:1.45;color:#92400E}
+.ib-flag svg{flex:0 0 auto;margin-top:3px}
+.ib-flag bdi{font-weight:600}
+.ib-all{grid-column:1/-1;margin:-3px 0 9px}
+.ib-en{font-style:normal;font-size:calc(12.5px*var(--fs,1));color:var(--soft)}
+.ib-miss{align-items:flex-start}
+.ib-miss svg{margin-top:3px}
+.ib-miss span{flex:1 1 240px}
+.ib-f input:disabled,.ib-f textarea:disabled{background:var(--subtle);color:var(--soft)}
+/* the save status can be a sentence: on a phone it takes as many lines as it needs (it pushed the page wider) */
+@media (max-width:640px){.dh-save{white-space:normal;min-width:0;line-height:1.4}}
+/* the brief's bar on a phone: the status with the X beside it, then the buttons, two in a row */
+@media (max-width:640px){
+.ib-bar-st{padding-right:52px;min-height:40px}
+.ib-btn.ib-x{position:absolute;top:10px;right:24px}
+.ib-bar .ib-btn:not(.ib-x){flex:1 1 auto;justify-content:center;white-space:nowrap;padding:9px 10px}
+.gone{align-items:flex-start}
+}
+/* Mark paid: room between its lines, and each hint under its own tick */
+.lw-pw{display:flex;flex-direction:column;gap:10px}
+.lw-pw .lw-check{align-items:flex-start;line-height:1.4}
+.lw-pw .lw-check input{margin-top:2px;flex:0 0 auto}
+.lw-pw .lw-check+.lw-hint{margin:-6px 0 0 22px}
+.lw-pw .lw-like{margin:0}
+.lw-pw .lw-win-f{margin-top:6px}

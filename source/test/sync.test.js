@@ -117,7 +117,7 @@ const OFER = "partner@kappainv.com";
 (async () => {
   const drive = makeDrive();
   // the team contacts know Dan; Pine has him from before the link (no dirId, older phone): opening Pine links him
-  // to the team's card on its own, and that isn't anybody's edit
+  // to the team's card on its own (the same name and company), and that isn't anybody's edit
   drive.add("Deal Breaker contacts.json", { kind: "deal-breaker-contacts", v: 1, contacts: [{ id: "dk", role: "Contractor", name: "Dan Kowalski", company: "DK Renovations", phone: "216-555-0142", email: "dan@dkreno.com", docs: [] }] });
   const pine = drive.add("18 Pine St, Cleveland, OH 44102.json", deal("18 Pine St, Cleveland, OH 44102", "rehab", []));
   {
@@ -156,12 +156,13 @@ const OFER = "partner@kappainv.com";
   let f = file();
 
   assert(f.arv === 250000 && f.mgmt.log[0].kind === "edit" && f.mgmt.log[0].by === "arie@kappainv.com" && f.mgmt.log[0].text === "ARV: $240,000 → $250,000", "saved, and logged: ARV $240,000 → $250,000, by Arie");
-  assert(f.mgmt.log.length === 1, "only what changed (opening an older deal doesn't log its defaults)");
+  assert(f.mgmt.log.length === 2, "only what changed (opening an older deal doesn't log its defaults), and the contact below");
   assert(f.mgmt.contacts[0].dirId === "dk" && f.mgmt.contacts[0].phone === "216-555-0142" && !f.mgmt.log[0].changes.some((c) => /^contacts/.test(c.k)), "Dan linked to the team's card with its phone, not logged as an edit");
+  assert(f.mgmt.log[1].text === "From the team's contacts: Dan Kowalski's phone (was 216-555-0100)", "but the log says it changed, and what it was (v150)");
   await setVal(field(/After repair value/), "255000");
   await wait();
   f = file();
-  assert(f.mgmt.log.length === 1 && f.mgmt.log[0].text === "ARV: $240,000 → $255,000", "typed again in the same session: one line, first → last");
+  assert(f.mgmt.log.length === 2 && f.mgmt.log[0].text === "ARV: $240,000 → $255,000", "typed again in the same session: one line, first → last");
 
   console.log("4. Ofer saves meanwhile: merged, no window");
   ofer((v) => {
@@ -216,7 +217,7 @@ const OFER = "partner@kappainv.com";
   await wait(200);
   const rows = () => [...d.querySelectorAll(".ac-row")];
   const txt = (r) => r.querySelector(".ac-line").textContent;
-  assert(rows().length === 5 && /Team contacts: added Nina Reyes/.test(txt(rows()[0])) && /Team contacts/.test(rows()[0].querySelector(".ac-proj-b").textContent), "newest first: the contact just added, on top");
+  assert(rows().length === 6 && /Team contacts: added Nina Reyes/.test(txt(rows()[0])) && /Team contacts/.test(rows()[0].querySelector(".ac-proj-b").textContent), "newest first: the contact just added, on top");
   const all = rows().map(txt).join(" || ");
   assert(/Contractor needs one more month/.test(all) && /Renegotiated the price/.test(all) && /ARV: \$240,000 → \$258,000, and 1 more change/.test(all) && /^Ofer/.test(rows()[1].querySelector(".ac-line b").textContent) && !/Listed at \$250,000/.test(all), "both people's entries on Pine (the last 30 days by default: Elm's older entry isn't shown)");
   const cr = rows().find((r) => r.classList.contains("clash"));

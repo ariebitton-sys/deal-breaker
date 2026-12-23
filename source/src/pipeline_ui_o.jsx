@@ -662,12 +662,58 @@ const lwNos = (ns) => {
   return a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : String(a[0]);
 };
 
+// ---------- v150: a contractor payment and its line in Expenses ----------
+// The line carries the payment's id (lwPay), so a change to one asks about the other.
+const lwEntryOf = (actuals, payId) => (actuals || []).find((a) => a && a.lwPay === payId) || null;
+// an expense that may be this payment, logged by hand: the same amount within 10 days. The line of another payment (last
+// week's equal draw) isn't it, nor one paid directly to a supplier, nor a line of a closing statement.
+const lwLikeEntry = (actuals, net, date) =>
+  (actuals || []).find((a) => a && !a.lwPay && !a.onBehalf && (!a.tag || a.tag === "invoice") && Math.round(num(a.amount)) === Math.round(net) && a.date && Math.abs(daysBetween(a.date, date) || 0) <= 10) || null;
+// is it this contractor's by its "Paid to", its vendor or its description
+const lwEntryIs = (a, who) => {
+  if (!a || !who) return false;
+  if (a.payee && ctIs(a.payee, who)) return true;
+  if (a.vendor && ctIs({ company: a.vendor }, who)) return true;
+  const t = ctNorm(a.label);
+  return [ctCo(who.company), ctNorm(who.name)].some((x) => x && x.length > 3 && ctCo(t).includes(x));
+};
+// one payment as the Lien waivers tab knows it: { p, n (its number in its contractor's payments), who, up (its
+// unconditional waiver still waiting for a signature) }
+function lwPayInfo(mg, id) {
+  if (!mg || !mg.liens || !id) return null;
+  const L = lwOf(mg);
+  const p = (L.payments || []).find((x) => x.id === id);
+  if (!p) return null;
+  const c = lwChainOf(L, p);
+  const gc = lwPayee(L, p);
+  return {
+    p,
+    n: L.payments.filter((x) => lwChainOf(L, x) === c).indexOf(p) + 1,
+    who: gc ? lwName(gc) : "the contractor",
+    up: (gc && (L.waivers || []).find((w) => w.key === `up|${gc.id}|${p.id}` && w.status === "sent")) || null,
+  };
+}
+// the deal with that payment not paid after all: an unconditional waiver still waiting for a signature is void
+function lwUnpaid(mg, id) {
+  const x = lwPayInfo(mg, id);
+  if (!x) return mg;
+  const L = lwOf(mg);
+  return {
+    ...mg,
+    liens: {
+      ...L,
+      payments: L.payments.map((p) => (p.id === id ? { ...p, paidOn: "", override: undefined } : p)),
+      waivers: x.up ? L.waivers.map((w) => (w.id === x.up.id ? { ...w, status: "void" } : w)) : L.waivers,
+    },
+  };
+}
+
 // ---------- the tab ----------
-function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, removeFile, setActuals, actuals, onReadContract, onOpenContact }) {
+function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, upload, live, removeFile, setActuals, actuals, onReadContract, onOpenContact }) {
   const t0 = todayISO();
   // v147: what goes to the signing service (an email to the contractor) can't be called back: Undo stops there
   const U = React.useContext(UndoCtx);
-  const sentOut = (what) => U && U.wall(what);
+  const sentOut = (what) => U && (!live || live()) && U.wall(what);
   const C = cfg || {};
   const esign = !!(C.url && C.key);
   const started = !!mgmt.liens;
@@ -1010,13 +1056,17 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     if (!r || r.ok || !(r.st === "none" || r.changed) || !(num(r.amount) > 0) || !partyOf(r.party).email) return null;
     return { r, n: payNo(nx.id), who: partyOf(r.party) };
   };
-  const markPaid = async (p, date, toLedger, why, sendUp, sendNext) => {
+  // led: what happens in Expenses: { mode: "add" } a new line, "own" its line is there already (paid before, then marked
+  // unpaid): it takes the date and the amount, "link" the line id was this payment all along, "none"
+  const markPaid = async (p, date, led, why, sendUp, sendNext) => {
     const n = payNo(p.id);
     const note = String(p.note || "").trim();
     setL((cur) => ({ payments: cur.payments.map((x) => (x.id === p.id ? { ...x, paidOn: date, ...(why ? { override: why } : {}) } : x)) }));
     // v115: the contractor gets what's left after what was paid directly to suppliers for it
     const net = lwNet(p);
-    if (toLedger) setActuals((prev) => [...prev, { id: Date.now(), cat: "Rehab / Construction", label: ledgerLabel(p), amount: net, date, files: [], lwPay: p.id }]);
+    if (led.mode === "add") setActuals((prev) => [...prev, { id: Date.now(), cat: "Rehab / Construction", label: ledgerLabel(p), amount: net, date, files: [], lwPay: p.id }]);
+    else if (led.mode === "own" || led.mode === "link")
+      setActuals((prev) => prev.map((a) => (a.id === led.id ? { ...a, lwPay: p.id, unpaid: undefined, ...(led.mode === "own" ? { amount: net, date } : {}) } : a)));
     addLog(`Contractor payment ${n} paid ${fmtDate(date)}: ${fmt2(net)}${p.direct ? ` (${fmt2(num(p.amount))} less ${fmt2(p.direct)} paid directly to suppliers)` : ""}${note ? ` (${note})` : ""}${why ? `, without ${why}` : ""}`);
     const who = lwPayee(L, p);
     const nx = sendNext ? nextCond(p) : null;
@@ -1062,16 +1112,18 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
     setDirect(null);
   };
   // not paid after all: an unconditional waiver still waiting for a signature is withdrawn
-  const markUnpaid = (p) => {
+  // v150: its line in Expenses is asked about first (it used to stay, and the money still counted as spent)
+  const [unpay, setUnpay] = useState(null); // the payment being asked about (its id)
+  const markUnpaid = (p) => (lwEntryOf(actuals, p.id) ? setUnpay(p.id) : doUnpaid(p, false));
+  const doUnpaid = (p, dropLine) => {
     const n = payNo(p.id);
-    const w = lwPayee(L, p) && (L.waivers || []).find((x) => x.key === upKey(p) && x.status === "sent");
-    setPay(p.id, { paidOn: "", override: undefined });
-    if (w) {
-      if (esign && w.token) lwApi(C, "void", { token: w.token }).catch(() => {});
-      setL((cur) => ({ waivers: cur.waivers.map((x) => (x.id === w.id ? { ...x, status: "void" } : x)) }));
-    }
-    addLog(`Contractor payment ${n} marked unpaid${w ? "; its unconditional waiver request was withdrawn" : ""}`);
+    const { up: w } = lwPayInfo(mgmt, p.id) || {};
+    setMgmt((mm) => lwUnpaid(mm, p.id));
+    if (dropLine) setActuals((prev) => prev.filter((a) => a.lwPay !== p.id));
+    if (w && esign && w.token) lwApi(C, "void", { token: w.token }).catch(() => {});
+    addLog(`Contractor payment ${n} marked unpaid${dropLine ? ", and its line taken off Expenses" : ""}${w ? "; its unconditional waiver request was withdrawn" : ""}`);
     if (w && esign && w.token) sentOut(`Lien waiver request withdrawn at the signing service (payment ${n})`);
+    setUnpay(null);
   };
   // what a payment covers; once it's paid, its Expenses line follows (unless someone retitled that line by hand)
   const setNote = (p, v) => {
@@ -1973,11 +2025,34 @@ function LienTab({ mgmt, setMgmt, addLog, userEmail, address, cfg, onSaveCfg, up
               miss={lwPayNeeds(V, p).miss}
               partyOf={partyOf}
               actuals={actuals}
+              payee={lwPayee(L, p)}
               upTo={esign && upOpen(p) && (lwPayee(L, p) || {}).email ? lwPayee(L, p) : null}
               next={nextCond(p)}
-              onPaid={(date, toLedger, why, sendUp, sendNext) => (markPaid(p, date, toLedger, why, sendUp, sendNext), setPaying(null))}
+              onPaid={(date, led, why, sendUp, sendNext) => (markPaid(p, date, led, why, sendUp, sendNext), setPaying(null))}
               onClose={() => setPaying(null)}
             />
+          );
+        })()}
+      {unpay &&
+        (() => {
+          const p = L.payments.find((x) => x.id === unpay);
+          const e = p && lwEntryOf(actuals, p.id);
+          if (!e) return null;
+          const nf = (e.files || []).length;
+          return (
+            <AskWindow
+              kicker={`${lwName(lwPayee(L, p))} · payment ${payNo(p.id)}`}
+              title={`Mark payment ${payNo(p.id)} unpaid`}
+              onClose={() => setUnpay(null)}
+              actions={[
+                ["Keep the line", () => doUnpaid(p, false)],
+                ["Take it off Expenses too", () => doUnpaid(p, true), "main"],
+              ]}
+            >
+              <p>Expenses has this payment's line, and it counts as money spent:</p>
+              <LwEntryLine a={e} />
+              {nf > 0 && <p className="lw-hint">Its {nf === 1 ? "file stays" : `${nf} files stay`} in Drive. Undo brings the line back.</p>}
+            </AskWindow>
           );
         })()}
       {signerOpen && (
@@ -2044,18 +2119,37 @@ function LienPreview({ L, r, address, state, party, onDownload, onClose }) {
   );
 }
 
-function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, next, onPaid, onClose }) {
+// one expense in a line: what it was for, its date and its amount
+function LwEntryLine({ a }) {
+  return (
+    <div className="lw-eline">
+      <span>
+        <b>{a.label || "No description"}</b>
+        <em>{[a.date ? fmtDate(a.date) : "No date", a.cat].filter(Boolean).join(" · ")}</em>
+      </span>
+      <strong>{fmt2(num(a.amount))}</strong>
+    </div>
+  );
+}
+function LienPaidWindow({ p, n, miss, partyOf, payee, actuals, upTo, next, onPaid, onClose }) {
   const [date, setDate] = useState(p.planned && p.planned <= todayISO() ? p.planned : todayISO());
   // v115: what the contractor itself gets (less what was paid directly to suppliers for it)
   const net = lwNet(p);
-  const dup = (actuals || []).some((a) => !a.onBehalf && Math.round(num(a.amount)) === Math.round(net) && a.date && Math.abs(daysBetween(a.date, date) || 0) <= 10);
-  const [toLedger, setToLedger] = useState(!dup);
+  // v150: each payment is its own expense, also when last week's was for the same amount. Only a line that isn't tied to
+  // any payment may be this one, logged by hand: it's shown, with the choice, and never left out quietly.
+  const own = lwEntryOf(actuals, p.id);
+  const like = own ? null : lwLikeEntry(actuals, net, date);
+  const [toLedger, setToLedger] = useState(true);
+  const [isLike, setIsLike] = useState(null); // { id, yes }: what was chosen, for that line (another date may show another line)
+  const same = !!like && (isLike && isLike.id === like.id ? isLike.yes : lwEntryIs(like, payee));
+  const led = own ? { mode: "own", id: own.id } : same ? { mode: "link", id: like.id } : { mode: like || toLedger ? "add" : "none" };
   const [sendUp, setSendUp] = useState(!!upTo);
   const [sendNext, setSendNext] = useState(!!next);
   const [anyway, setAnyway] = useState(false);
   const ok = !miss.length || anyway;
   return (
     <Modal kicker={p.dl ? `${fmt2(net)} to the contractor` : `${fmt(num(p.amount))}`} title={`Mark payment ${n} paid`} width={520} onClose={onClose}>
+      <div className="lw-pw">
       {p.dl && (
         <p className="lw-hint lw-dl-pay">
           {fmt2(num(p.amount))} less {fmt2(p.direct)} paid directly to {p.dl.map((d) => d.who || "a supplier").join(", ")}: the contractor gets <b>{fmt2(net)}</b>.
@@ -2084,10 +2178,27 @@ function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, next, onPaid, onCl
         <span>Paid on</span>
         <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Paid on" />
       </label>
-      <label className="lw-check">
-        <input type="checkbox" checked={toLedger} onChange={(e) => setToLedger(e.target.checked)} /> Add it to Expenses (Rehab / Construction){p.dl ? `: ${fmt2(net)}` : ""}
-      </label>
-      {dup && <p className="lw-hint">Expenses already has {fmt(net)} within 10 days of that date, so it's left unticked.</p>}
+      {own ? (
+        <div className="lw-like">
+          <b>Its line is already in Expenses. It takes this date and amount:</b>
+          <LwEntryLine a={{ ...own, date, amount: net }} />
+        </div>
+      ) : like ? (
+        <div className="lw-like" role="radiogroup" aria-label="Is this expense the payment?">
+          <b>Expenses already has a line for the same amount. Is it this payment?</b>
+          <LwEntryLine a={like} />
+          <label className="lw-check">
+            <input type="radio" name="lw-like" checked={same} onChange={() => setIsLike({ id: like.id, yes: true })} /> Yes: nothing is added, and the line is tied to this payment
+          </label>
+          <label className="lw-check">
+            <input type="radio" name="lw-like" checked={!same} onChange={() => setIsLike({ id: like.id, yes: false })} /> No, it's something else: add this payment to Expenses too, {fmt2(net)}
+          </label>
+        </div>
+      ) : (
+        <label className="lw-check">
+          <input type="checkbox" checked={toLedger} onChange={(e) => setToLedger(e.target.checked)} /> Add it to Expenses (Rehab / Construction){p.dl ? `: ${fmt2(net)}` : ""}
+        </label>
+      )}
       {upTo && (
         <>
           <label className="lw-check">
@@ -2109,9 +2220,10 @@ function LienPaidWindow({ p, n, miss, partyOf, actuals, upTo, next, onPaid, onCl
         <button style={btnGhost()} onClick={onClose}>
           Cancel
         </button>
-        <button style={btnPrimary()} disabled={!ok} onClick={() => onPaid(date, toLedger, miss.length ? `${miss.length} waiver${miss.length === 1 ? "" : "s"}` : "", !!upTo && sendUp, !!next && sendNext)}>
+        <button style={btnPrimary()} disabled={!ok} onClick={() => onPaid(date, led, miss.length ? `${miss.length} waiver${miss.length === 1 ? "" : "s"}` : "", !!upTo && sendUp, !!next && sendNext)}>
           Mark paid
         </button>
+      </div>
       </div>
     </Modal>
   );

@@ -113,7 +113,21 @@ function stageCounts(files, summaries) {
   c.portfolio = c.sold || 0;
   return c;
 }
+// v150: two deal files with one address (the email automation and one of us, or both of us, at the same time): each is
+// saved to its own file, and the lists mark the two
+const dupDeals = (files) => {
+  const key = (f) => String((f && f.name) || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const n = {};
+  (files || []).forEach((f) => (n[key(f)] = (n[key(f)] || 0) + 1));
+  return (f) => n[key(f)] > 1;
+};
+const DupTag = () => (
+  <span className="dup-tag" title="Two deals have this address. Open both, keep the one with the right numbers and delete the other: it goes to Google Drive's trash">
+    Same address twice
+  </span>
+);
 function DealFinder({ files, summaries, onOpen, onDelete, onRefresh, onClose }) {
+  const isDup = dupDeals(files);
   const [q, setQ] = useState("");
   useEffect(() => {
     onRefresh && onRefresh();
@@ -144,6 +158,7 @@ function DealFinder({ files, summaries, onOpen, onDelete, onRefresh, onClose }) 
                     </span>
                   )}
                   <span>{f.modifiedTime ? fmtDateShort(isoOf(new Date(f.modifiedTime))) : ""}</span>
+                  {isDup(f) && <DupTag />}
                 </div>
               </div>
               <button onClick={(e) => onDelete(f, e)} title="Delete this deal from Drive" aria-label="Delete deal" style={{ ...iconBtn(T.red), fontSize: "calc(13px * var(--fs, 1))" }}>

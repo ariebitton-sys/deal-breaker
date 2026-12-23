@@ -80,7 +80,10 @@ function DealCard({ d, today, onOpen }) {
       </div>
       <div style={{ minWidth: 0 }}>
         <div className="dc-street">{d.street}</div>
-        <div className="dc-city">{d.city || " "}</div>
+        <div className="dc-city">
+          {d.city || " "}
+          {d.dup && <DupTag />}
+        </div>
       </div>
       {s.st === "rehab" ? (
         <div className="dc-rows">

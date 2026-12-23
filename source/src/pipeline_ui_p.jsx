@@ -1,7 +1,7 @@
 // ---------- Contacts: the team's directory (v78) ----------
 // One list for the whole team, kept as a JSON file in the deals folder next to the deal files (and left out of
 // the deal list). Each deal still keeps its own copy of the people on it (mgmt.contacts); a copy linked to the
-// directory (dirId, or the same email / name and company) takes the directory's details when the deal is open.
+// directory (dirId) takes the directory's details when the deal is open (v150: not on a sold or dead deal).
 const CONTACTS_FILE = "Deal Breaker contacts.json";
 const DIR_CACHE_KEY = "kappa_contacts_dir_v1";
 const readDirCache = () => {
@@ -194,23 +194,48 @@ const ctInitials = (c) =>
     .map((w) => w[0])
     .join("") || "?").toUpperCase();
 const CT_FIELDS = ["name", "company", "phone", "email"];
+// v150: surely the same card: the same person (or, with no person named on either, the same company), and no other
+// company against it. An email or a phone in common isn't enough: two people at one office share a phone, and one man who
+// is both the contractor and the agent, in two companies, has one email on both cards.
+const ctSame = (a, b) => {
+  const na = ctNorm(a.name),
+    nb = ctNorm(b.name),
+    ca = ctNorm(a.company),
+    cb = ctNorm(b.company);
+  if (na !== nb) return false;
+  return na ? !ca || !cb || ca === cb : !!ca && ca === cb;
+};
 // A deal's contacts brought up to date from the directory; null when nothing changes.
 // The directory wins where it has a value; a blank there keeps what the deal has.
+// v150: a contact follows the card it's linked to (dirId). One that isn't linked, or whose card is gone, is linked only
+// to a card that is surely the same one (ctMatch and ctSame), when that card has something newer; else it stays as the
+// deal has it.
 function syncDealContacts(list, dir) {
   if (!Array.isArray(list) || !list.length || !Array.isArray(dir) || !dir.length) return null;
   let changed = false;
   const out = list.map((c) => {
-    const d = (c.dirId && dir.find((x) => x.id === c.dirId)) || dir.find((x) => ctMatch(x, c));
+    const d = (c.dirId && dir.find((x) => x.id === c.dirId)) || dir.find((x) => ctMatch(x, c) && ctSame(x, c));
     if (!d) return c;
     const n = { ...c, dirId: d.id };
     CT_FIELDS.forEach((k) => (n[k] = d[k] || c[k] || ""));
-    if (n.dirId !== c.dirId || CT_FIELDS.some((k) => (n[k] || "") !== (c[k] || ""))) {
-      changed = true;
-      return n;
-    }
-    return c;
+    if (!CT_FIELDS.some((k) => (n[k] || "") !== (c[k] || ""))) return c;
+    changed = true;
+    return n;
   });
   return changed ? out : null;
+}
+// what that changed, for the activity log: "Dan Kowalski's phone (was 216-555-0100)"
+const CT_FIELD_WORD = { name: "name", company: "company", phone: "phone", email: "email" };
+function ctSyncText(before, after) {
+  const by = new Map((before || []).map((c) => [c.id, c]));
+  const out = [];
+  (after || []).forEach((c, i) => {
+    const o = by.get(c.id) || (before || [])[i];
+    if (!o || o === c) return;
+    const f = CT_FIELDS.filter((k) => (o[k] || "") !== (c[k] || ""));
+    if (f.length) out.push(`${ctLabel(c)}'s ${f.map((k) => `${CT_FIELD_WORD[k]}${o[k] ? ` (was ${o[k]})` : ""}`).join(", ")}`);
+  });
+  return out.join("; ");
 }
 // The role's color, as in the rest of the app
 const CT_TONE = {

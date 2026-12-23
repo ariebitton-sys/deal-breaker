@@ -165,6 +165,8 @@ async function fetchResearch(token, address, rec) {
 const rsFact = (v) =>
   rsClean(v)
     .replace(/\s*\([^)]*\b(?:sources?|listings?|differs?|vary|varies|reported|according)\b[^)]*\)/gi, "")
+    // v150: "Redfin says partially finished" → "partially finished"
+    .replace(/\b(?:zillow|redfin|realtor(?:\.com)?|homes\.com|trulia|movoto|the listing|(?:the )?county(?: records?)?)\s+(?:says?|lists?|shows?|reports?|states?)\s+(?:it(?:'s| is)\s+)?/gi, "")
     .split(/\s*;\s*/)
     .filter((p) => p && !/\b(?:not (?:stated|given|specified|provided|reported|quantified)|unknown|n\/a|sources?)\b/i.test(p))
     .join("; ")
@@ -335,8 +337,8 @@ function briefFactsOf(rs, rec, sqft, yearBuilt) {
     baths: baths || "",
     sqft: num(sqft) || rsNum(v("living_sqft")) || r.sqft || "",
     year: num(yearBuilt) || rsNum(v("year_built")) || r.year || "",
-    basement: v("basement"),
-    parking: v("garage") || v("parking"),
+    basement: rsFact(v("basement")),
+    parking: rsFact(v("garage") || v("parking")),
   };
 }
 function briefNumbersOf(m, arv, holdMonths) {
@@ -369,25 +371,138 @@ const briefHash = (str) => {
   for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 };
-async function saveBriefOnline(token, id, deal, data) {
+// v150: action "status": what a link shows now, and how many times it was opened; "remove": take it down for good; none:
+// save the page under its id (a new one without an id, or when that one was removed).
+async function briefCall(token, body) {
   let r;
   try {
-    r = await fetch(BRIEF_SAVE_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ googleToken: token || "", id: id || "", deal, data }) });
+    r = await fetch(BRIEF_SAVE_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ googleToken: token || "", ...body }) });
   } catch (e) {
-    throw new Error("Couldn't reach Kappa's n8n to save the short link.");
+    throw new Error("Couldn't reach Kappa's n8n.");
   }
   let j = null;
   try {
     j = await r.json();
   } catch (e) {}
-  if (r.ok && j && j.ok && /^[A-Za-z0-9]{10}$/.test(j.id || "")) return j.id;
+  if (r.ok && j && j.ok) return j;
   if (r.status === 401) {
     const e = new Error("Google sign-in expired.");
     e.status = 401;
     throw e;
   }
   if (r.status === 404) throw new Error("The short-link service isn't switched on in n8n yet.");
-  throw new Error(`The short link wasn't saved (${r.status || "no answer"}${j && j.error ? `: ${j.error}` : ""}).`);
+  throw new Error(j && j.error === "missing_numbers" ? "The brief has no rehab, sale price or hold time, so it wasn't put online." : `n8n didn't take it (${r.status || "no answer"}${j && j.error ? `: ${j.error}` : ""}).`);
+}
+async function saveBriefOnline(token, id, deal, data) {
+  const j = await briefCall(token, { id: id || "", deal, data, own: true });
+  if (/^[A-Za-z0-9]{10}$/.test(j.id || "")) return j.id;
+  throw new Error("The short link wasn't saved: n8n's answer had no link.");
+}
+// ---------- v150: the link investors have, against the brief as it is here ----------
+const listAnd = (xs) => (xs.length < 2 ? xs[0] || "" : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const briefTotal = (n) => num(n.b) + num(n.r) + num(n.h) + num(n.s);
+// the page's content in a word, without the day it was sent or the map's exact point (looked up again each time)
+const briefKey = (p, map) => briefHash(JSON.stringify({ ...p, d: "", g: map ? 1 : 0 }));
+// a link from before v150 has a key with its day in it: the same page gives the same key with that day
+const briefOldKey = (pub, p) => {
+  if (!pub || !pub.key || !pub.at) return false;
+  const at = new Date(pub.at);
+  return [String(pub.at).slice(0, 10), isNaN(at) ? "" : isoOf(at)].some((d) => d && briefHash(JSON.stringify({ ...p, d })) === pub.key);
+};
+// what an investor would see as zero: nothing goes out without these four
+const briefMissing = (m, arv, holdMonths) => [!(num(m.purchase) > 0) && "the purchase price", !(num(m.repair) > 0) && "the rehab estimate", !(num(arv) > 0) && "the sale price (ARV)", !(num(holdMonths) > 0) && "the hold time"].filter(Boolean);
+// what the link shows (was) against the page as it is here (now): { l, was, now } for a figure, { l } for a text
+function briefDiff(was, now, map) {
+  const out = [];
+  const a = was || {},
+    n = a.n || {},
+    N = now.n;
+  const money = (l, x, y) => num(x) !== num(y) && out.push({ l, was: fmt(num(x)), now: fmt(num(y)) });
+  const mon = (x) => (num(x) ? `${num(x)} month${num(x) === 1 ? "" : "s"}` : "none");
+  money("Expected sale price", n.v, N.v);
+  money("Purchase, with closing costs", n.b, N.b);
+  money("Rehab", n.r, N.r);
+  money("Holding and financing", n.h, N.h);
+  const sell = (x) => (x == null ? "not shown" : fmt(num(x)));
+  if (sell(n.s) !== sell(N.s)) out.push({ l: "Selling costs", was: sell(n.s), now: sell(N.s) });
+  if (briefTotal(n) !== briefTotal(N)) out.push({ l: "Total costs", was: fmt(briefTotal(n)), now: fmt(briefTotal(N)) });
+  if (num(n.m) !== num(N.m)) out.push({ l: "How long it takes", was: mon(n.m), now: mon(N.m) });
+  const f = a.f || {},
+    F = now.f;
+  [
+    ["Bedrooms", "bd"],
+    ["Bathrooms", "ba"],
+    ["Sq ft", "sf"],
+    ["Year built", "yr"],
+  ].forEach(([l, k]) => String(f[k] || "") !== String(F[k] || "") && out.push({ l, was: String(f[k] || "none"), now: String(F[k] || "none") }));
+  const J = (x) => JSON.stringify(x == null ? null : x);
+  const text = (l, x, y) => x !== y && out.push({ l });
+  text("the address", `${a.a || ""}, ${a.c || ""}`, `${now.a}, ${now.c}`);
+  text("the headline", a.t || "", now.t);
+  text("the text about the location", a.i || "", now.i);
+  text("the points", J(a.p || []), J(now.p));
+  text("the basement", f.bs || "", F.bs);
+  text("the parking", f.pk || "", F.pk);
+  text("the area's market numbers", J(a.k), J(now.k));
+  text("the map", !!a.g, !!map);
+  text("the contact line", a.o || "", now.o);
+  return out;
+}
+// "Opened 3 times, last on 12/25/2026." Opens are counted since this went live, so an older link says from when.
+function briefOpens(o) {
+  const day = (x) => (x ? fmtDate(isoOf(new Date(x))) : "");
+  const n = num(o.opens);
+  const from = o.partial && o.since ? ` since ${day(o.since)}, when counting began` : "";
+  if (!n) return from ? `Not opened${from}.` : "Not opened yet.";
+  const stale = o.lastOpen && o.updatedAt && Date.parse(o.lastOpen) < Date.parse(o.updatedAt);
+  return `Opened ${n === 1 ? "once" : `${n} times`}${from}, last on ${day(o.lastOpen)}${stale ? ", before the last update" : ""}. Your own opens count too.`;
+}
+const briefPubText = (kept, diff) => {
+  if (!kept) return "Investor brief: a link was created, the page is online";
+  const f = (diff || []).filter((x) => x.was !== undefined).slice(0, 3);
+  return `Investor brief: the link was updated${f.length ? ` (${f.map((x) => `${x.l.toLowerCase()} ${x.was} → ${x.now}`).join("; ")})` : ""}`;
+};
+// What an investor shouldn't read, in text that is already here: shown under its field, never taken out by itself.
+// Where a fact came from, and that something isn't known (Arie: the brief states facts, without sources or reservations).
+const HE_END = "(?=[\\s,.;:!?)\"'״”–-]|$)";
+const HE_START = "(?:^|[\\s(\"'״“–-])";
+const BRIEF_SRC = [
+  new RegExp(`${HE_START}(?:לפי|על[ -]פי|בהתאם ל)\\s?ה?(?:מודע|מקור|אתר|נתוני|פרסומ?|רישומ?|תיאור|הנחיות)[^\\s,.;:!?]*(?:\\s+[^\\s,.;:!?]+){0,3}`, "g"),
+  new RegExp(`${HE_START}(?:ו|ש|וש)?(?:ב|ה|מה|מ|של ה)?מודע(?:ה|ות)(?:\\s+(?:אחרת|אחרות|של|בשכונה|נכתב|מציינ\\S*|מצוין|צוין)(?:\\s+[^\\s,.;:!?]+){0,2})?${HE_END}`, "g"),
+  new RegExp(`${HE_START}(?:ה|ו|וה|ש|שה|ב|מה)?מקורות?(?!\\s+(?:תעסוקה|הכנסה|פרנסה|מים|אנרגיה|לינה))${HE_END}`, "g"),
+  /\b(?:homes\.com|zillow|redfin|realtor(?:\.com)?|trulia|propertyshark|movoto|estately|rocket homes|loopnet|niche\.com|bestplaces|city-data|walk ?score|google maps)\b/gi,
+];
+const BRIEF_RES = [
+  new RegExp(`${HE_START}(?:ש|ו)?(?:לא|אינו|אינה|אינם|אינן|טרם)\\s+(?:מ)?(?:אומת|נבדק|צוי|צוין|פורט|נמסר|ידוע)[א-ת]*${HE_END}`, "g"),
+  new RegExp(`${HE_START}(?:ו)?לא מדידה${HE_END}`, "g"),
+  new RegExp(`${HE_START}(?:אך |אם כי )?(?:ללא|בלי|אין)\\s+(?:נתונים|מידע|פרטים)(?:\\s+[^\\s,.;:!?]+){0,3}`, "g"),
+];
+function briefFlagsOf(text) {
+  const t = String(text || "");
+  const out = [];
+  const take = (res, why) =>
+    res.forEach((re) => {
+      for (const x of t.matchAll(re)) {
+        const what = x[0].replace(/^[\s("'״“–-]+/, "").trim();
+        if (what && out.length < 5 && !out.some((y) => y.what.includes(what) || what.includes(y.what))) out.push({ why, what });
+      }
+    });
+  take(BRIEF_SRC, "Says where a fact came from:");
+  take(BRIEF_RES, "Says something isn't known:");
+  return out;
+}
+function briefFlags(b, facts) {
+  const he = (x) => /[א-ת]/.test(x);
+  const line = (x) => (String(x || "").trim() && !he(x) && /[A-Za-z]/.test(x) ? [{ why: "In English, on a page in Hebrew:", what: String(x).trim() }] : briefFlagsOf(x));
+  const ba = rsNum(facts.baths);
+  return {
+    title: briefFlagsOf(b.title),
+    intro: briefFlagsOf(b.intro),
+    points: (b.points || []).flatMap(briefFlagsOf),
+    basementHe: line(b.basementHe),
+    parkingHe: line(b.parkingHe),
+    baths: ba > 0 && ba < 1 ? [{ why: `${ba} of a bathroom doesn't look right. Correct it above before sending.` }] : [],
+  };
 }
 // v122: investor links on Kappa's own address, flip.kappainv.com (GitHub Pages, repo ariebitton-sys/kappa-invest,
 // DNS CNAME flip → ariebitton-sys.github.io). The app uses it once it answers (flip.json); until then, and if it
@@ -455,7 +570,7 @@ function briefPrompt(ctx) {
     "- basement and parking: the house's basement and parking in short Hebrew (e.g. “מרתף מלא, לא גמור”, “גראז' נפרד ל-2 רכבים”), or an empty string when unknown.",
     "",
     "Rules: natural, professional Israeli Hebrew; keep place and street names in English letters; use only the facts given here and invent no numbers; no promises, guarantees or superlatives; do not describe who lives there (race, religion, origin, family status), crime, safety or schools.",
-    "Never name websites, apps or data sources (Homes.com, Zillow, Redfin, Realtor.com, Trulia, city or neighborhood guides…), and never write about the information itself: nothing about what a source says or doesn't say, how places are labelled, which figures are missing, or how a figure was measured (weekly, monthly). Leave out what isn't known, without saying so.",
+    "Never name websites, apps or data sources (Homes.com, Zillow, Redfin, Realtor.com, Trulia, city or neighborhood guides…), and never write about the information itself: nothing about what a source says or doesn't say, how places are labelled, which figures are missing, or how a figure was measured (weekly, monthly). Leave out what isn't known, without saying so. Never write that a distance or a detail wasn't verified or measured (“לא אומת”, “לא נבדק”), and never mention another property's listing.",
     "Hebrew word order: start every sentence and every point with a Hebrew word; use English letters only for the proper names of streets, places and businesses.",
     "State every fact directly, as the brief's own words. Never say where a fact came from or that it was reported: no “לפי המודעה”, “על פי המודעה”, “לפי המקורות”, “לפי Zillow”, “המודעה מציינת”, “כפי שמופיע”, “מדווח”, “נטען”, and no mention of listings, ads, websites, sources or research. Leave out a fact rather than hedge it. This text goes to investors.",
   ];
@@ -488,7 +603,9 @@ const SCRUB = [
 const META_SENT = new RegExp(
   [
     "\\b(?:homes\\.com|zillow|redfin|realtor(?:\\.com)?|trulia|propertyshark|movoto|estately|rocket homes|compass\\.com|loopnet|niche\\.com|bestplaces|city-data|walk score|walkscore|google maps)\\b",
-    "(?:^|[\\s(\"'])(?:ה|ו|וה|ש|שה|ב|מה)?מקורות?(?=[\\s,.;:)\"']|$)",
+    "(?:^|[\\s(\"'])(?:ה|ו|וה|ש|שה|ב|מה)?מקורות?(?!\\s+(?:תעסוקה|הכנסה|פרנסה|מים|אנרגיה|לינה))(?=[\\s,.;:)\"']|$)",
+    // v150: what an early brief told investors: "המרחק המדויק לא אומת", "ובמודעה אחרת נכתב", "ולא מדידה"
+    "(?:לא|טרם|אינו|אינה|אינם) (?:מ)?(?:אומת|נבדק)|לא מדידה|(?:^|[\\s(\"'])(?:ו|ש)?(?:ב|ה|מה|של ה)?מודע(?:ה|ות)(?=[\\s,.;:)\"']|$)",
     "מדריכי (?:ה)?(?:עיר|שכונות)",
     "(?:ה)?תיוג|מתויג|מתוייג",
     "אינ(?:ם|ו|ן|נה) מציינ|לא (?:מ)?צויי?[ןנ]|לא ידוע|נתון שבועי|חציון חודשי|נתונים חלקיים",
@@ -508,14 +625,8 @@ const briefScrub = (t) => {
     .join(" ");
   return x.replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim();
 };
-const briefScrubAll = (b) => ({
-  ...b,
-  title: briefScrub(b.title),
-  intro: briefScrub(b.intro),
-  points: (b.points || []).map(briefScrub).filter(Boolean),
-  ...(b.basementHe != null ? { basementHe: briefScrub(b.basementHe) } : {}),
-  ...(b.parkingHe != null ? { parkingHe: briefScrub(b.parkingHe) } : {}),
-});
+// (v150: only what Claude has just written goes through briefScrub. It used to run over the whole brief each time it
+// opened, and took out sentences written by hand.)
 async function writeBriefHebrew(apiKey, ctx) {
   const call = async (structured) => {
     const body = { model: CLAUDE_MODEL, max_tokens: 2000, messages: [{ role: "user", content: briefPrompt(ctx) + (structured ? "" : "\n\nAnswer with JSON only: {\"title\", \"intro\", \"points\": [], \"basement\", \"parking\"}.") }] };
@@ -555,7 +666,7 @@ async function writeBriefHebrew(apiKey, ctx) {
   };
 }
 
-function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, brief, setBrief, apiKey, userEmail, onLog, onClose, onGoResearch, saveBrief, googleOn }) {
+function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, brief, setBrief, setPub, apiKey, userEmail, onLog, onClose, onNote, onGoResearch, onGoNumbers, saveBrief, askBrief, removeBrief, googleOn }) {
   const b = brief || {};
   const nums = briefNumbersOf(m, arv, holdMonths);
   const auto = briefFactsOf(rs, rec, sqft, yearBuilt);
@@ -567,6 +678,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   const [err, setErr] = useState("");
   const [link, setLink] = useState("");
   const [copied, setCopied] = useState(false);
+  const [ask, setAsk] = useState(""); // "write" | "remove": a question over the brief
   const [geo, setGeo] = useState((rec && rec.geo && rec.geo.lat ? rec.geo : null) || null);
   const contact = b.contact != null ? b.contact : (() => {
     try {
@@ -575,8 +687,14 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
       return "";
     }
   })() || BRIEF_CONTACT_DEFAULT;
-  const set = (k, v) => setBrief({ ...b, [k]: v });
-  const setFact = (k, v) => setBrief({ ...b, facts: { ...auto, ...(b.facts || {}), [k]: v } });
+  // v150: every change is made on the brief as it is at that moment, so one made while Claude writes isn't put back
+  const touched = useRef(false);
+  const change = (fn) => {
+    touched.current = true;
+    setBrief(fn);
+  };
+  const set = (k, v) => change((cur) => ({ ...cur, [k]: v }));
+  const setFact = (k, v) => change((cur) => ({ ...cur, facts: { ...(cur.facts || {}), [k]: v } }));
   // v129: off unless it is ticked for this deal (Arie, Dec 2026: no more costs on the brief than these three)
   const showSell = b.showSell === true;
   const showMarket = hasMarket && b.showMarket !== false;
@@ -604,6 +722,8 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
       gone = true;
     };
   }, [address, showMap]);
+  // v150: a basement or parking nobody wrote in Hebrew stays off the page (it used to show the research's English,
+  // website names and all)
   const payload = {
     v: 1,
     d: todayISO(),
@@ -612,8 +732,8 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     g: showMap && geo && geo.lat ? [Math.round(geo.lat * 1e5) / 1e5, Math.round(geo.lon * 1e5) / 1e5] : null,
     t: b.title || "",
     i: b.intro || "",
-    p: (b.points || []).filter(Boolean),
-    f: { bd: rsNum(facts.beds) || "", ba: rsNum(facts.baths) || "", sf: rsNum(facts.sqft) || "", yr: rsNum(facts.year) || "", bs: b.basementHe != null ? b.basementHe : facts.basement || "", pk: b.parkingHe != null ? b.parkingHe : facts.parking || "" },
+    p: (b.points || []).filter((x) => String(x || "").trim()),
+    f: { bd: rsNum(facts.beds) || "", ba: rsNum(facts.baths) || "", sf: rsNum(facts.sqft) || "", yr: rsNum(facts.year) || "", bs: b.basementHe || "", pk: b.parkingHe || "" },
     n: { b: nums.buy, r: nums.rehab, pm: nums.pm ? 1 : 0, h: nums.hold, s: showSell ? nums.sell : null, v: nums.sale, m: nums.months },
     k: showMarket ? { pr: mk.price, dom: mk.dom, yoy: mk.yoy, as: mk.asOf, ar: mk.area } : null,
     o: contact,
@@ -629,57 +749,100 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
       clearTimeout(t);
     };
   }, [key]);
+  const textOf = (x) => ({ title: x.title || "", intro: x.intro || "", points: x.points || [], basementHe: x.basementHe || "", parkingHe: x.parkingHe || "" });
+  const textKey = (x) => briefHash(JSON.stringify(textOf(x)));
+  const hasText = !!(b.title || b.intro || (b.points || []).some((x) => String(x || "").trim()));
   const write = async () => {
+    setAsk("");
     setBusy(true);
     setErr("");
     try {
       const out = await writeBriefHebrew(apiKey, { address, facts: auto, rs, nums });
-      setBrief({ ...b, title: out.title, intro: out.intro, points: out.points, basementHe: out.basement || null, parkingHe: out.parking || null, at: new Date().toISOString(), by: userEmail || "" });
+      // v150: only the text is replaced (a tick or a number changed meanwhile stays), and the text that was there is kept,
+      // to put back
+      change((cur) => {
+        const next = { ...cur, title: out.title, intro: out.intro, points: out.points, basementHe: out.basement || cur.basementHe || "", parkingHe: out.parking || cur.parkingHe || "", at: new Date().toISOString(), by: userEmail || "" };
+        const was = textOf(cur);
+        return { ...next, ai: textKey(next), ...(was.title || was.intro || was.points.length ? { prev: { ...was, ai: cur.ai || "" } } : {}) };
+      });
     } catch (e) {
       setErr(e.message || "Claude didn't answer");
     }
     setBusy(false);
   };
+  // text changed by hand since Claude wrote it (or from before v150, when that wasn't kept): asked about before it's replaced
+  const edited = hasText && b.ai !== textKey(b);
+  const putBack = () => change((cur) => (cur.prev ? { ...cur, ...textOf(cur.prev), ai: cur.prev.ai || "", prev: { ...textOf(cur), ai: cur.ai || "" } } : cur));
   // opened with no text yet: Claude writes it right away (no extra click)
-  // text written before v118 may still say "לפי המודעה…": cleaned once when the brief opens
-  useEffect(() => {
-    if (!b.title && !b.intro && !(b.points || []).length) return;
-    const clean = briefScrubAll(b);
-    if (JSON.stringify(clean) !== JSON.stringify(b)) setBrief(clean);
-  }, []);
   const autoTried = useRef(false);
   useEffect(() => {
     if (autoTried.current) return;
     autoTried.current = true;
-    if (apiKey && !b.title && !b.intro && !(b.points || []).filter(Boolean).length) write();
+    if (apiKey && !hasText) write();
   }, []);
-  // the short link: saved a moment after the text is ready, and again (same link) after each change
-  const keyHash = briefHash(key);
+
+  // ---------- v150: the link investors have ----------
+  // It changes only when someone presses the button (it used to be saved again each time the brief opened, with that
+  // day's date and numbers). What it shows now is read from n8n, so the editor can say what's different here.
   const pub = b.pub && b.pub.id ? b.pub : null;
-  const [pubSt, setPubSt] = useState({ busy: false, err: "" });
-  const idRef = useRef(pub ? pub.id : "");
-  const chain = useRef(Promise.resolve());
-  const hasText = !!(b.title || b.intro);
   const canSave = !!(saveBrief && googleOn);
+  const [online, setOnline] = useState(null); // null: not asked | { busy } | { found, data, opens, … } | { err }
+  const [work, setWork] = useState(""); // "save" | "remove"
+  const [pubErr, setPubErr] = useState("");
+  const pubId = pub ? pub.id : "";
   useEffect(() => {
-    if (!canSave || busy || !hasText || (pub && pub.key === keyHash)) return;
-    const k = keyHash;
-    const data = payload;
-    const t = setTimeout(() => {
-      setPubSt({ busy: true, err: "" });
-      chain.current = chain.current.then(async () => {
-        try {
-          const id = await saveBrief(idRef.current, data);
-          idRef.current = id;
-          setBrief((cur) => ({ ...cur, pub: { id, key: k, at: new Date().toISOString() } }));
-          setPubSt({ busy: false, err: "" });
-        } catch (e) {
-          setPubSt({ busy: false, err: e.message || "The short link wasn't saved." });
-        }
-      });
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [keyHash, canSave, busy, hasText, pub ? pub.key : ""]);
+    if (!pubId || !canSave || !askBrief) return;
+    if (online && online.id === pubId) return;
+    let gone = false;
+    setOnline({ id: pubId, busy: true });
+    askBrief(pubId)
+      .then((j) => !gone && setOnline({ ...j, id: pubId, found: !!j.found }))
+      .catch((e) => !gone && setOnline({ id: pubId, err: e.message || "no answer" }));
+    return () => {
+      gone = true;
+    };
+  }, [pubId, canSave]);
+  const on = online && online.id === pubId ? online : null;
+  const down = !!(on && on.found === false && !on.busy && !on.err); // taken down by a teammate, or in n8n
+  const isUp = !!pub && !down;
+  const ck = briefKey(payload, showMap);
+  const diff = on && on.found && on.data ? briefDiff(on.data, payload, showMap) : null;
+  const diffText = diff ? listAnd(diff.filter((x) => x.was === undefined).map((x) => x.l)) : "";
+  const same = isUp && (diff ? !diff.length : pub.ck ? pub.ck === ck : briefOldKey(pub, payload));
+  const asOf = (on && on.found && on.data && on.data.d) || (pub && (pub.d || String(pub.at || "").slice(0, 10))) || "";
+  const missing = briefMissing(m, arv, holdMonths);
+  const flags = briefFlags(b, facts);
+  const nFlags = Object.values(flags).reduce((t, x) => t + x.length, 0);
+  const canPublish = canSave && hasText && !missing.length && !busy && !work;
+  const publish = async () => {
+    setWork("save");
+    setPubErr("");
+    // the map's point still being looked up: the one the link has
+    const data = { ...payload, d: todayISO(), g: payload.g || (showMap && on && on.data && on.data.g) || null };
+    const from = isUp ? pub : null;
+    try {
+      const id = await saveBrief(from ? from.id : "", data);
+      const kept = !!from && id === from.id;
+      setPub({ id, at: new Date().toISOString(), d: data.d, ck, n: data.n }, briefPubText(kept, diff));
+      setOnline({ id, found: true, data, opens: kept && on ? on.opens : 0, lastOpen: kept && on ? on.lastOpen : "", since: kept && on ? on.since : "", updatedAt: new Date().toISOString() });
+    } catch (e) {
+      setPubErr(e.message || "The link wasn't saved.");
+    }
+    setWork("");
+  };
+  const takeDown = async () => {
+    setAsk("");
+    setWork("remove");
+    setPubErr("");
+    try {
+      await removeBrief(pub.id);
+      setPub(null, "Investor brief: the link was removed, it no longer opens");
+      setOnline(null);
+    } catch (e) {
+      setPubErr(e.message || "The link wasn't removed.");
+    }
+    setWork("");
+  };
   const [flipOk, setFlipOk] = useState(false);
   useEffect(() => {
     let gone = false;
@@ -688,11 +851,12 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
       gone = true;
     };
   }, []);
-  const shortUrl = pub && pub.key === keyHash ? (flipOk ? `${FLIP_SITE}?b=${pub.id}` : `${briefPage()}?b=${pub.id}`) : "";
+  const shortUrl = isUp ? (flipOk ? `${FLIP_SITE}?b=${pub.id}` : `${briefPage()}?b=${pub.id}`) : "";
   // without a Google sign-in, or when n8n can't save it, the long link (everything in it) still works
-  const shareLink = shortUrl || (!canSave || pubSt.err ? link : "");
-  const pending = canSave && hasText && !shortUrl && !pubSt.err;
+  const longOk = hasText && !missing.length && !!link;
+  const shareLink = shortUrl || (longOk && (!canSave || pubErr) ? link : "");
   const ready = !!shareLink && !busy;
+  const pdfReady = longOk && !busy;
   const logged = useRef(false);
   const shared = (how) => {
     if (logged.current) return;
@@ -709,19 +873,27 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
       window.prompt("Copy the link", shareLink);
     }
   };
-  // the WhatsApp message: what the deal is, in a few lines, then the short link
+  // the WhatsApp message: what the deal is, in a few lines, then the short link. v150: the figures of the version the
+  // link shows (the numbers here may have moved on); when that isn't known, no figures
   const total = nums.buy + nums.rehab + nums.hold + (showSell ? nums.sell : 0);
+  const shown = !shortUrl || same ? payload : on && on.found && on.data ? on.data : null;
   const waText = [
-    `*${b.title || "הזדמנות השקעה"}*`,
-    `${street}${city ? ", " + city : ""}`,
-    `סך העלויות הצפויות ${fmt(total)} · מחיר מכירה צפוי ${fmt(nums.sale)}${nums.months ? ` · כ-${nums.months} חודשים` : ""}`,
+    `*${(shown ? shown.t : b.title) || "הזדמנות השקעה"}*`,
+    shown ? `${shown.a}${shown.c ? ", " + shown.c : ""}` : `${street}${city ? ", " + city : ""}`,
+    shown && shown.n ? `סך העלויות הצפויות ${fmt(briefTotal(shown.n))} · מחיר מכירה צפוי ${fmt(shown.n.v)}${shown.n.m ? ` · ${shown.n.m === 1 ? "כחודש" : `כ-${shown.n.m} חודשים`}` : ""}` : "",
     shareLink,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
   const saveContact = (v) => {
     set("contact", v);
     try {
       localStorage.setItem(BRIEF_CONTACT_KEY, v);
     } catch (e) {}
+  };
+  const close = () => {
+    if (touched.current && isUp && !same && onNote) onNote(`The link investors have still shows the version of ${fmtDate(asOf)}. To change it: Investor brief, Update the link`);
+    onClose();
   };
   const numRows = [
     ["Purchase, with closing costs", nums.buy],
@@ -731,46 +903,126 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     ["Total costs", total, "total"],
     ["Expected sale price (ARV)", nums.sale],
   ];
+  const spin = <span className="ib-spin" />;
+  const st = busy ? (
+    <React.Fragment>{spin} Claude is writing the text in Hebrew…</React.Fragment>
+  ) : work ? (
+    <React.Fragment>
+      {spin} {work === "remove" ? "Removing the link…" : isUp ? "Updating the link…" : "Creating the link…"}
+    </React.Fragment>
+  ) : !hasText ? (
+    apiKey ? "No text yet." : "Write the headline and the text below, then create the link."
+  ) : missing.length && !isUp ? (
+    <span className="ib-st bad">Can't be sent yet: {listAnd(missing)} missing</span>
+  ) : !canSave ? (
+    "Connect Google for a short link; the long link works meanwhile."
+  ) : isUp ? (
+    same ? (
+      <span className="ib-st ok">Online, as of {fmtDate(asOf)}</span>
+    ) : on && on.busy ? (
+      <React.Fragment>{spin} Checking what the link shows…</React.Fragment>
+    ) : (
+      <span className="ib-st warn">Online, but not the version here</span>
+    )
+  ) : (
+    <span className="ib-st">Not online: nobody can see it until you create the link</span>
+  );
+  const Flag = ({ k }) =>
+    (flags[k] || []).map((x, i) => (
+      <span className="ib-flag" key={i}>
+        <Icon name="alert" size={13} /> <span>{x.why} {x.what && <bdi dir="rtl">“{x.what}”</bdi>}</span>
+      </span>
+    ));
   return (
-    <Modal kicker="Flip analysis" title="Investor brief" width={1060} onClose={onClose}>
+    <Modal kicker="Flip analysis" title="Investor brief" width={1060} onClose={close}>
       <div className="ib-bar">
-        <span className="ib-bar-st">
-          {busy ? (
-            <React.Fragment>
-              <span className="ib-spin" /> Claude is writing the text in Hebrew…
-            </React.Fragment>
-          ) : pending ? (
-            <React.Fragment>
-              <span className="ib-spin" /> Saving the short link…
-            </React.Fragment>
-          ) : hasText && pubSt.err ? (
-            `${pubSt.err} The long link works meanwhile.`
-          ) : hasText && !canSave ? (
-            "Connect Google for a short link; the long link works meanwhile."
-          ) : hasText ? (
-            "Ready: open it to save a PDF, or send the short link."
-          ) : apiKey ? (
-            "No text yet."
-          ) : (
-            "Write the headline and the text below, then send it."
-          )}
+        <span className="ib-bar-st" role="status">
+          {st}
         </span>
-        <a className={"ib-btn ib-main" + (ready ? "" : " dis")} href={ready ? shareLink : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("opened")}>
-          <Icon name="print" size={14} /> Open · save PDF
-        </a>
-        <a className={"ib-btn" + (ready ? "" : " dis")} href={ready ? `https://wa.me/?text=${encodeURIComponent(waText)}` : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("sent on WhatsApp")}>
+        {canSave && (!isUp || !same) && (
+          <button className="ib-btn ib-main" onClick={publish} disabled={!canPublish || !!(on && on.busy)} data-act="brief-publish">
+            <Icon name="link" size={14} /> {isUp ? "Update the link" : "Create the link"}
+          </button>
+        )}
+        <a className={"ib-btn" + (isUp && same ? " ib-main" : "") + (ready ? "" : " dis")} href={ready ? `https://wa.me/?text=${encodeURIComponent(waText)}` : undefined} target="_blank" rel="noopener noreferrer" onClick={() => ready && shared("sent on WhatsApp")}>
           <Icon name="chat" size={14} /> WhatsApp
         </a>
         <button className="ib-btn" onClick={copy} disabled={!ready}>
           <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy link"}
         </button>
-        <button className="ib-btn ib-x" onClick={onClose} aria-label="Close" title="Close">
+        <a className={"ib-btn" + (pdfReady ? "" : " dis")} href={pdfReady ? link : undefined} target="_blank" rel="noopener noreferrer" title="The page as it is here now, to look at or save as a PDF. It doesn't change the link investors have." onClick={() => pdfReady && shared("opened")}>
+          <Icon name="print" size={14} /> Open · save PDF
+        </a>
+        <button className="ib-btn ib-x" onClick={close} aria-label="Close" title="Close">
           <Icon name="x" size={15} />
         </button>
       </div>
       <div className="ib">
         <div className="ib-form">
-          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF from the same page. The numbers are the Flip analysis's as they are now; a link keeps them as of the day it was made. Everything below can be changed before sending.</p>
+          {missing.length > 0 && (
+            <div className="rs-warn ib-miss">
+              <Icon name="alert" size={14} />
+              <span>
+                An investor would see zeros: {listAnd(missing)} {missing.length === 1 ? "isn't" : "aren't"} in the Flip analysis yet.{" "}
+                {onGoNumbers && (
+                  <button className="link-btn" onClick={onGoNumbers}>
+                    Flip analysis
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
+          {(isUp || down || pubErr) && (
+            <div className={"ib-sec ib-link" + (isUp && !same && !(on && on.busy) ? " old" : "")}>
+              <div className="ib-sec-h">
+                <b>The link investors have</b>
+                {isUp && canSave && removeBrief && (
+                  <button className="link-btn ib-rm" onClick={() => setAsk("remove")} disabled={!!work}>
+                    Remove the link
+                  </button>
+                )}
+              </div>
+              {down && <p>It was taken down and no longer opens. You can create a new one.</p>}
+              {isUp && (
+                <React.Fragment>
+                  <a className="ib-url" href={shortUrl} target="_blank" rel="noopener noreferrer">
+                    {shortUrl.replace(/^https:\/\//, "")}
+                  </a>
+                  <p>
+                    {asOf ? `Shows the version of ${fmtDate(asOf)}.` : ""} {on && on.busy ? "Checking what it shows…" : on && on.err ? "Couldn't check with n8n what it shows." : on && on.found ? briefOpens(on) : ""}
+                  </p>
+                  {!same && diff && diff.length > 0 && (
+                    <div className="ib-diff">
+                      <b>What's different here now</b>
+                      <table>
+                        <tbody>
+                          {diff
+                            .filter((x) => x.was !== undefined)
+                            .map((x) => (
+                              <tr key={x.l}>
+                                <th scope="row">{x.l}</th>
+                                <td>{x.was}</td>
+                                <td>{x.now}</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                      {diffText && <p>{diff.some((x) => x.was !== undefined) ? `Also: ${diffText}` : diffText[0].toUpperCase() + diffText.slice(1)}.</p>}
+                    </div>
+                  )}
+                  {!same && !diff && !(on && on.busy) && <p>The brief here has changed since.</p>}
+                  {!same && !(on && on.busy) && <p className="ib-mut">It stays as it is until you press Update the link.</p>}
+                </React.Fragment>
+              )}
+              {pubErr && (
+                <div className="tk-err">
+                  {pubErr}
+                  {!isUp && longOk ? " The long link works meanwhile." : ""}
+                </div>
+              )}
+            </div>
+          )}
+          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF of the same page. The numbers are the Flip analysis's as they are now. Nothing here reaches an investor until you create or update the link.</p>
           {!rs && (
             <div className="rs-warn">
               <Icon name="alert" size={14} /> No web research for this address yet, so there's no neighborhood overview to write from.{" "}
@@ -785,25 +1037,36 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
             <div className="ib-sec-h">
               <b>The text (Hebrew)</b>
               {apiKey ? (
-                <button style={btnPrimary()} onClick={write} disabled={busy}>
-                  <Icon name="edit" size={14} /> {busy ? "Claude is writing…" : b.title ? "Write it again with Claude" : "Write it with Claude"}
-                </button>
+                <span className="ib-wr">
+                  {b.prev && !busy && (
+                    <button className="link-btn" onClick={putBack} title="The text that was here before the last change of version. Press again to come back to this one">
+                      Put back the previous text
+                    </button>
+                  )}
+                  <button style={btnPrimary()} onClick={() => (edited ? setAsk("write") : write())} disabled={busy}>
+                    <Icon name="edit" size={14} /> {busy ? "Claude is writing…" : hasText ? "Write it again with Claude" : "Write it with Claude"}
+                  </button>
+                </span>
               ) : (
                 <span className="ib-mut">Add the Claude API key in Settings to have it written; or write it here.</span>
               )}
             </div>
             {err && <div className="tk-err">{err}</div>}
+            {nFlags > 0 && !busy && <div className="ib-mut ib-flagn">{nFlags === 1 ? "One thing" : `${nFlags} things`} to look at before sending, marked below. Nothing is taken out by itself.</div>}
             <label className="ib-f">
               <span>Headline</span>
-              <input dir="rtl" value={b.title || ""} onChange={(e) => set("title", e.target.value)} placeholder="בית לשיפוץ ב…" />
+              <input dir="rtl" value={b.title || ""} onChange={(e) => set("title", e.target.value)} placeholder="בית לשיפוץ ב…" disabled={busy} />
+              <Flag k="title" />
             </label>
             <label className="ib-f">
               <span>Why the location</span>
-              <textarea dir="rtl" rows={4} value={b.intro || ""} onChange={(e) => set("intro", e.target.value)} />
+              <textarea dir="rtl" rows={4} value={b.intro || ""} onChange={(e) => set("intro", e.target.value)} disabled={busy} />
+              <Flag k="intro" />
             </label>
             <label className="ib-f">
               <span>Points (one per line)</span>
-              <textarea dir="rtl" rows={4} value={(b.points || []).join("\n")} onChange={(e) => set("points", e.target.value.split("\n"))} />
+              <textarea dir="rtl" rows={4} value={(b.points || []).join("\n")} onChange={(e) => set("points", e.target.value.split("\n"))} disabled={busy} />
+              <Flag k="points" />
             </label>
           </div>
           <div className="ib-sec">
@@ -822,14 +1085,22 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
                   <input inputMode="decimal" value={facts[k] || ""} onChange={(e) => setFact(k, e.target.value)} />
                 </label>
               ))}
-              <label className="ib-f ib-wide">
-                <span>Basement</span>
-                <input dir="rtl" value={b.basementHe != null ? b.basementHe : facts.basement || ""} onChange={(e) => set("basementHe", e.target.value)} />
-              </label>
-              <label className="ib-f ib-wide">
-                <span>Parking</span>
-                <input dir="rtl" value={b.parkingHe != null ? b.parkingHe : facts.parking || ""} onChange={(e) => set("parkingHe", e.target.value)} />
-              </label>
+              {(flags.baths || []).length > 0 && (
+                <div className="ib-all">
+                  <Flag k="baths" />
+                </div>
+              )}
+              {[
+                ["basementHe", "Basement", rsFact(auto.basement)],
+                ["parkingHe", "Parking", rsFact(auto.parking)],
+              ].map(([k, l, en]) => (
+                <label className="ib-f ib-wide" key={k}>
+                  <span>{l}</span>
+                  <input dir="rtl" value={b[k] || ""} onChange={(e) => set(k, e.target.value)} disabled={busy} placeholder="לא מופיע בעמוד" />
+                  {!b[k] && en && <em className="ib-en">Research: {en}</em>}
+                  <Flag k={k} />
+                </label>
+              ))}
             </div>
           </div>
           <div className="ib-sec">
@@ -851,7 +1122,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
             ))}
             <div className="ib-num">
               <span>How long the deal takes</span>
-              <b>{nums.months ? `${nums.months} months` : "—"}</b>
+              <b>{nums.months ? `${nums.months} month${nums.months === 1 ? "" : "s"}` : "—"}</b>
             </div>
             {showSell ? null : <div className="ib-mut ib-note">Without the selling costs, sale price less the other costs reads higher than the deal's profit.</div>}
           </div>
@@ -872,10 +1143,23 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
           </div>
         </div>
         <div className="ib-prev">
-          <div className="ib-prev-h">Preview</div>
+          <div className="ib-prev-h">Preview of what's here now</div>
           {link ? <iframe title="Investor brief preview" src={link} className="ib-frame" /> : <div className="ib-frame ib-frame-ph">Preparing…</div>}
         </div>
       </div>
+      {ask === "write" && (
+        <AskWindow kicker="Investor brief" title="Write it again with Claude?" onClose={() => setAsk("")} actions={[["Write it again", write, "main"]]}>
+          <p>
+            Claude writes the headline, the text and the points again, in place of the ones here. {b.ai ? "They were changed by hand since Claude wrote them." : "They may have been changed by hand."} “Put back the previous text” brings them back.
+          </p>
+        </AskWindow>
+      )}
+      {ask === "remove" && (
+        <AskWindow kicker="Investor brief" title="Remove the link?" onClose={() => setAsk("")} actions={[["Remove the link", takeDown, "danger"]]}>
+          <p>Whoever has it will see that the page isn't available. It can't be brought back; you can create a new link, with a new address, whenever you want.</p>
+          <p className="ib-mut">The brief itself stays with the deal.</p>
+        </AskWindow>
+      )}
     </Modal>
   );
 }

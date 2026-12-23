@@ -310,8 +310,26 @@ const GT_TEMPLATES = {
     ],
   },
 };
-// mode "replace": the template's tasks become the schedule; "append": added after the current ones (the
-// template's first tasks then follow the current last task)
+// v150: a stage read from the contractor's document (it's in a work package) isn't a planning task to swap: its budget,
+// its line items, the package's total and the payments hang on it, so a template never takes it off
+const gtContractor = (x) => !!(x && x.pk);
+// the stages left when the ones in `gone` are taken off: one that waited for a task taken off waits for what that one
+// waited for (as when a single task is deleted)
+function gtWithout(r, gone) {
+  const { order } = gtRows(r);
+  const at = new Map(order.map((x, i) => [x.id, i]));
+  const predsOf = (id) => {
+    const i = at.get(id),
+      x = order[i];
+    return !x ? [] : Array.isArray(x.after) ? x.after : i > 0 ? [order[i - 1].id] : [];
+  };
+  const through = (id, seen) => (seen.has(id) ? [] : (seen.add(id), gone.has(id) ? predsOf(id).flatMap((p) => through(p, seen)) : at.has(id) ? [id] : []));
+  return ((r && r.milestones) || [])
+    .filter((x) => !gone.has(x.id))
+    .map((x) => (Array.isArray(x.after) && x.after.some((a) => gone.has(a)) ? { ...x, after: [...new Set(x.after.flatMap((a) => through(a, new Set())))].filter((a) => a !== x.id) } : x));
+}
+// mode "replace": the template's tasks take the place of the current ones (v150: the contractor's stages stay);
+// "append": added after the current ones (the template's first tasks then follow the current last task)
 function gtApplyTemplate(r, key, mode) {
   const tp = GT_TEMPLATES[key];
   const gid = {},
@@ -326,7 +344,9 @@ function gtApplyTemplate(r, key, mode) {
     return x;
   });
   const groups = Object.values(gid);
-  return mode === "append" ? { milestones: [...cur, ...tasks], groups: [...((r && r.groups) || []), ...groups] } : { milestones: tasks, groups };
+  if (mode === "append") return { milestones: [...cur, ...tasks], groups: [...((r && r.groups) || []), ...groups] };
+  const stay = gtWithout(r, new Set(cur.filter((x) => !gtContractor(x)).map((x) => x.id)));
+  return { milestones: [...stay, ...tasks], groups: [...((r && r.groups) || []).filter((g) => stay.some((x) => x.group === g.id)), ...groups] };
 }
 
 // ---------- view settings (per browser) ----------
@@ -393,7 +413,7 @@ function GtNum({ value, onCommit, ...rest }) {
   );
 }
 
-function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
+function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, today }) {
   const t0 = today || todayISO();
   const r = mgmt.rehab;
   const S = schedOf(mgmt, t0);
@@ -537,13 +557,34 @@ function GanttTab({ mgmt, setMgmt, addLog, userEmail, address, stage, today }) {
   const autoAll = () => commit((rh) => ({ milestones: rh.milestones.map((x) => (x.auto === false || x.start ? gtPatch(x, { auto: undefined, start: undefined }) : x)) }));
   const applyTemplate = (key, mode) => {
     const tp = GT_TEMPLATES[key];
-    const n = r.milestones.length;
-    if (mode === "replace" && n) {
-      const done = S.tasks.filter((k) => k.done).length;
-      const pm = ((mgmt.pm && mgmt.pm.installments) || []).some((i) => String(i.when || "").startsWith("ms:"));
-      const msg = `Replace the ${n} current task${n === 1 ? "" : "s"} with the ${tp.label} template?${done ? ` ${done} of them ${done === 1 ? "is" : "are"} marked done.` : ""}${
-        pm ? " Project manager payments tied to a milestone will need a new one." : ""
-      } You can undo this.`;
+    if (mode === "replace" && r.milestones.length) {
+      // v150: what stays and what goes, in full: it used to name only the number of tasks, and took the contractor's
+      // budgets, line items and payments with them
+      const stay = r.milestones.filter(gtContractor),
+        go = r.milestones.filter((x) => !gtContractor(x));
+      const ids = new Set(go.map((x) => x.id));
+      const s = (n) => (n === 1 ? "" : "s");
+      const done = go.filter((x) => x.status === "done").length;
+      const bud = sumBy(go, (x) => num(x.budget));
+      const pays = ((mgmt.liens && mgmt.liens.payments) || []).filter((p) => p.ms && ids.has(p.ms) && !p.paidOn).length;
+      const pm = ((mgmt.pm && mgmt.pm.installments) || []).filter((i) => String(i.when || "").startsWith("ms:") && ids.has(String(i.when).slice(3))).length;
+      const ex = (actuals || []).filter((a) => a.bl && String(a.bl).startsWith("ms:") && ids.has(String(a.bl).slice(3))).length;
+      const lost = [
+        done && `${done} marked done`,
+        bud > 0 && `${fmt(bud)} of budget`,
+        pays && `the date of ${pays} contractor payment${s(pays)} tied to them`,
+        pm && `the date of ${pm} project manager payment${s(pm)} tied to them`,
+        ex && `the budget line of ${ex} expense${s(ex)}`,
+      ].filter(Boolean);
+      const kept = stay.length ? `The contractor's ${stay.length} stage${s(stay.length)} stay${stay.length === 1 ? "s" : ""}, with ${stay.length === 1 ? "its" : "their"} budget (${fmt(sumBy(stay, (x) => num(x.budget)))}), line items and payments.` : "";
+      const msg = [
+        go.length ? `Replace ${stay.length ? "the other " : "the "}${go.length} task${s(go.length)} with the ${tp.label} template's ${tp.tasks.length}?` : `Add the ${tp.label} template's ${tp.tasks.length} tasks?`,
+        kept,
+        lost.length ? `What goes with the ${go.length === 1 ? "task" : `${go.length} tasks`}: ${lost.join(", ")}.` : "",
+        "You can undo this while the app is open.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       if (!window.confirm(msg)) return;
     }
     commit((rh) => gtApplyTemplate(rh, key, mode), `Schedule: ${mode === "append" ? "added" : "applied"} the ${tp.label} template`);

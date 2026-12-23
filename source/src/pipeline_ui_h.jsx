@@ -699,7 +699,7 @@ function PayeeSelect({ a, people, onPatch }) {
     </label>
   );
 }
-function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools, people, credit }) {
+function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools, people, credit, pay, onOpenLiens }) {
   const [d, setD] = useState(() => (a ? { label: a.label || "", amount: String(amtOf(a)) } : null));
   const [fi, setFi] = useState(0);
   const [link, setLink] = useState(null);
@@ -883,7 +883,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
               </label>
               <label>
                 <span>Status</span>
-                <select value={a.unpaid ? "unpaid" : "paid"} onChange={(e) => onPatch(a.id, { unpaid: e.target.value === "unpaid" ? true : undefined })} aria-label="Paid or not">
+                <select value={a.unpaid ? "unpaid" : "paid"} onChange={(e) => onPatch(a.id, { unpaid: e.target.value === "unpaid" ? true : undefined }, e.target.value === "unpaid")} aria-label="Paid or not">
                   <option value="paid">Paid</option>
                   <option value="unpaid">Not paid yet</option>
                 </select>
@@ -927,6 +927,19 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
                 <span>
                   Paid directly for the contractor: that payment pays the contractor {fmt2(amtOf(a))} less, and its lien waivers list this.{" "}
                   {a.onBehalf.party ? "The supplier's own lien waiver is asked for on the Lien waivers tab." : "Choose who it was paid to (Paid to), so the supplier's lien waiver can be asked for."}
+                </span>
+              </div>
+            )}
+            {pay && (
+              <div className="xw-ob">
+                <Icon name="link" size={14} />
+                <span>
+                  Payment {pay.n} to {pay.who} on the Lien waivers tab, {pay.p.paidOn ? `marked paid ${fmtDate(pay.p.paidOn)}` : "not marked paid there"}.{" "}
+                  {onOpenLiens && (
+                    <button className="link-btn" onClick={() => (close(), onOpenLiens())}>
+                      Open Lien waivers
+                    </button>
+                  )}
                 </span>
               </div>
             )}
@@ -1048,7 +1061,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
               </button>
             </span>
           ) : (
-            <button className="xw-del" onClick={() => setConfirmDel(true)}>
+            <button className="xw-del" onClick={() => (pay && pay.p.paidOn ? onDelete(a.id) : setConfirmDel(true))}>
               Delete expense
             </button>
           )}
@@ -1536,12 +1549,22 @@ function ExpensesDocs(p) {
     return { ...(a.onBehalf && a.onBehalf.for != null ? { for: a.onBehalf.for } : {}), pay, party: hit.id };
   };
   const credit = { choices: [], of: (a, pay) => creditFor(a, pay) };
-  const patchEntry = (id, patch) => {
+  // v150: the line of a contractor payment marked paid on Lien waivers: deleting it, or setting it to "Not paid yet",
+  // asks about the payment too (each used to change alone, and the two screens disagreed)
+  const [ask, setAsk] = useState(null); // { kind: "del" | "unpaid", id }
+  const payOf = (a) => (a && a.lwPay && lwPayInfo(mgmt, a.lwPay)) || null;
+  const paidPay = (a) => {
+    const x = payOf(a);
+    return x && x.p.paidOn ? x : null;
+  };
+  const patchEntry = (id, patch, asking) => {
     const cur = actuals.find((x) => x.id === id);
+    if (asking && cur && paidPay(cur)) return setAsk({ kind: "unpaid", id });
     const pt = cur && cur.onBehalf && cur.onBehalf.pay && "payee" in patch ? { ...patch, onBehalf: creditFor(cur, cur.onBehalf.pay, patch.payee || null) } : patch;
     setActuals((prev) => prev.map((a) => (a.id === id ? { ...a, ...pt } : a)));
   };
-  const del = (a) => setActuals((prev) => prev.filter((x) => x.id !== a.id));
+  const drop = (id) => setActuals((prev) => prev.filter((x) => x.id !== id));
+  const del = (a) => (paidPay(a) ? setAsk({ kind: "del", id: a.id }) : drop(a.id));
   const budgetLines = rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs: p.repairs, useRepairBuilder: p.useRepairBuilder, repairTotal: p.repairTotal }).lines;
   // opened from somewhere else (a cross-project search result): show that expense
   useEffect(() => {
@@ -1785,7 +1808,9 @@ function ExpensesDocs(p) {
           budgetLines={budgetLines}
           focusItem={win.item || null}
           onPatch={patchEntry}
-          onDelete={(id) => setActuals((prev) => prev.filter((x) => x.id !== id))}
+          onDelete={(id) => del(winEntry)}
+          pay={payOf(winEntry)}
+          onOpenLiens={p.onGo ? () => p.onGo("liens") : null}
           onClose={() => setWin(null)}
           onBack={win.back === "group" && purchaseGroup ? () => setWin({ group: true }) : null}
           onOpenSource={(k) => {
@@ -1797,6 +1822,38 @@ function ExpensesDocs(p) {
           credit={{ ...credit, choices: lwCreditChoices(mgmt, winEntry.onBehalf && winEntry.onBehalf.pay) }}
         />
       )}
+      {ask &&
+        (() => {
+          const a = actuals.find((x) => x.id === ask.id);
+          const x = a && paidPay(a);
+          if (!x) return null;
+          const isDel = ask.kind === "del";
+          const go = (both) => {
+            if (isDel) {
+              drop(a.id);
+              setWin((w) => (w && w.id === a.id ? null : w));
+            } else patchEntry(a.id, { unpaid: true });
+            if (both && p.onUnpayLien) p.onUnpayLien(a.lwPay);
+            setAsk(null);
+          };
+          return (
+            <AskWindow
+              kicker={`${x.who} · payment ${x.n}`}
+              title={isDel ? "Delete this expense" : "Set to Not paid yet"}
+              onClose={() => setAsk(null)}
+              actions={[
+                [isDel ? "Delete only the line" : "Change only the line", () => go(false)],
+                [isDel ? "Delete it and mark the payment unpaid" : "Mark the payment unpaid too", () => go(true), "main"],
+              ]}
+            >
+              <p>
+                It's payment {x.n} to {x.who}, marked paid {fmtDate(x.p.paidOn)} on the Lien waivers tab.
+              </p>
+              <LwEntryLine a={a} />
+              {x.up && <p className="lw-hint">Marking the payment unpaid also withdraws its unconditional waiver, which is waiting for a signature.</p>}
+            </AskWindow>
+          );
+        })()}
     </div>
   );
 }

@@ -775,6 +775,40 @@ function applyUtilityTasks(mg, u) {
     added: { contract: c.added, rehab: r.added, market: mk.added },
   };
 }
+// v150: looked up again, what someone set stays (it used to be replaced, account numbers and all). A provider typed or
+// picked by hand, marked confirmed, or with an account number is kept as it is, and one the maps don't find this time
+// (a map that is down) is never taken away; what the maps say instead goes under "Also possible". The rest follow the
+// maps. Returns the merged lookup, the services kept as set, and the ones whose provider changed.
+function mergeUtilities(old, fresh) {
+  const kept = [],
+    changed = [];
+  if (!old || !Array.isArray(old.items)) return { u: fresh, kept, changed };
+  const items = fresh.items.map((f) => {
+    const o = old.items.find((x) => x.type === f.type);
+    if (!o || !o.name) return f;
+    const acct = String(o.account || "").trim();
+    const mine = o.source === "manual" || !!o.confirmed || !!acct;
+    if (mine) kept.push(o);
+    if (f.name && (f.id === o.id || f.name.toLowerCase() === o.name.toLowerCase()))
+      return { ...f, name: o.name, id: o.id, phone: (o.source === "manual" && o.phone) || f.phone || o.phone || "", account: o.account || "", confirmed: !!o.confirmed, source: o.source === "manual" ? "manual" : f.source };
+    if (mine || !f.name) return { ...o, alt: [...new Set([f.name, ...(o.alt || [])])].filter((n) => n && n !== o.name).slice(0, 3) };
+    changed.push({ type: f.type, from: o.name, to: f.name });
+    return f;
+  });
+  return { u: { ...fresh, items }, kept, changed };
+}
+const recheckMessage = (old, fresh, kept, changed, added) => {
+  const n = kept.filter((x) => String(x.account || "").trim()).length;
+  return [
+    "Checked again.",
+    kept.length ? `Kept as you set ${kept.length === 1 ? "it" : "them"}: ${joinTypes(kept.map((x) => x.type))}${n ? ` (${n} account number${n === 1 ? "" : "s"})` : ""}.` : "",
+    ...changed.map((c) => `${UTIL_LABEL[c.type]} is now ${c.to} (was ${c.from}).`),
+    n && old && old.matched && fresh.matched && old.matched.toLowerCase() !== fresh.matched.toLowerCase() ? "The address isn't the one from the last lookup: check that the account numbers are this house's." : "",
+    added.contract || added.rehab || added.market ? addedMessage(added) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
 const addedMessage = (added) => {
   const parts = [
     [added.contract, "Under contract"],
@@ -924,9 +958,11 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
     setMsg("");
     try {
       const res = await findUtilities(address.trim());
-      const { added } = applyUtilityTasks(mgmtRef.current, res);
-      setMgmt((mg) => applyUtilityTasks(mg, res).mgmt);
-      setMsg(addedMessage(added));
+      const cur = mgmtRef.current;
+      const mrg = mergeUtilities(cur.utilities, res);
+      const { added } = applyUtilityTasks(cur, mrg.u);
+      setMgmt((mg) => applyUtilityTasks(mg, mergeUtilities(mg.utilities, res).u).mgmt);
+      setMsg(cur.utilities ? recheckMessage(cur.utilities, res, mrg.kept, mrg.changed, added) : addedMessage(added));
     } catch (e) {
       setMsg("Couldn't look up utilities: " + e.message);
     }
@@ -980,7 +1016,7 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
       <div className="dcard-h">
         <Icon name="plug" /> Utilities
         {u && !busy && open && (
-          <button className="dcard-link" onClick={run} title="Look the address up again and refresh the open tasks">
+          <button className="dcard-link" onClick={run} title="Look the address up again. The providers you confirmed or typed, and the account numbers, stay">
             <Icon name="refresh" size={14} /> Check again
           </button>
         )}

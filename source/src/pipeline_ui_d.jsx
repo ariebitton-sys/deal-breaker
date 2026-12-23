@@ -298,6 +298,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
   const [source, setSource] = useState(initialSource || null);
   const [step, setStep] = useState("pick"); // pick | loading | review | error
   const [err, setErr] = useState("");
+  const [notStmt, setNotStmt] = useState(null); // v150: { name, type }: the file read has no statement lines in it
   const [out, setOut] = useState(null);
   const [rec, setRec] = useState(existing || null);
   const [lines, setLines] = useState([]);
@@ -355,9 +356,18 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
     if (!source) return;
     setStep("loading");
     setErr("");
+    setNotStmt(null);
     try {
       const payload = await loadPayload(source, driveApi);
       const o = await extractClosingStatement(apiKey, payload);
+      // v150: another document (an insurance certificate, a contract): it used to open as a statement of 0 lines, whose
+      // Apply took off the closing costs already in the ledger
+      if (!stmtHasLines(o)) {
+        setNotStmt({ name: payload.name, type: String(o.document_type || "").trim() });
+        setSource(null);
+        setStep("pick");
+        return;
+      }
       const r = onAnalyzed({
         kind: "closing",
         side,
@@ -422,6 +432,12 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
   const addrMismatch = dn && an && dn !== an;
   const sideLabel = side === "buy" ? "Purchase" : "Sale";
   const o = (k) => (v) => setOpts((p) => ({ ...p, [k]: v }));
+  // v150: is there anything to put in the ledger? Nothing is replaced with nothing
+  const canApply =
+    (!!opts.addLedger && costLines.length > 0) ||
+    (!!buyS && buyS.price > 0 && !!(opts.addPurchase || opts.replacePurchase)) ||
+    (!!buyS && credits.length > 0 && !!opts.countCredits) ||
+    (!isBuy && effPrice > 0 && lines.length > 0 && !!opts.setPrice);
   const saved = (ctx.analyses || []).filter((a) => a.kind === "closing");
   const apply = () =>
     onApply({
@@ -480,6 +496,11 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             </React.Fragment>
           )}
           {step === "error" && readErrorNote(err, onOpenSettings)}
+          {notStmt && (
+            <Note tone={T.red}>
+              <b>“{notStmt.name}” isn't a closing statement.</b> {notStmt.type ? `Claude read it as “${notStmt.type}”, with ` : "It has "}no statement lines in it, so nothing was saved or changed. Choose the statement itself: a HUD-1, an ALTA settlement statement or a Closing Disclosure.
+            </Note>
+          )}
           <Note>
             Use the final statement after closing. Claude reads every line, then you review each one before it goes to the Actuals Ledger. Only the{" "}
             {side === "buy" ? "buyer's" : "seller's"} side is used. The result is saved on the deal, so you can reopen it later without uploading or paying again.
@@ -675,7 +696,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
               </CheckRow>
             </div>
           )}
-          {opts.addLedger && prevImported > 0 && (
+          {opts.addLedger && prevImported > 0 && costLines.length > 0 && (
             <div style={{ paddingLeft: 22 }}>
               <CheckRow checked={opts.replacePrev} onChange={o("replacePrev")}>
                 Replace the {prevImported} ledger entr{prevImported === 1 ? "y" : "ies"} from the previous {side === "buy" ? "purchase" : "sale"} statement import
@@ -707,6 +728,9 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
               {prevCredits > 0 ? " (replaces the credit from the previous import)" : ""}
             </CheckRow>
           )}
+          {buyS && credits.length === 0 && prevCredits > 0 && canApply && (
+            <div className="stmt-note">The seller's credit from the previous import stays in the ledger: this statement has none.</div>
+          )}
           {!isBuy && effPrice > 0 && (
             <CheckRow checked={opts.setPrice} onChange={o("setPrice")}>
               Record {fmt(effPrice)} as the final sale price
@@ -719,13 +743,15 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             </div>
           )}
           <SaveDocOption source={source} existing={rec} opts={opts} o={o} connected={ctx.connected} dealDocs={ctx.dealDocs} />
-          <div className="stmt-note">Flip analysis isn't changed: it keeps your original numbers to compare with these actuals.</div>
+          <div className="stmt-note">
+            {!lines.length ? "This reading has no statement lines in it, so there's nothing to apply." : !canApply ? "Nothing is ticked to apply." : "Flip analysis isn't changed: it keeps your original numbers to compare with these actuals."}
+          </div>
           <div style={{ display: "flex", gap: 9, justifyContent: "flex-end", marginTop: 6 }}>
             <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
               Close
             </button>
-            <button onClick={apply} disabled={!costLines.length && !(opts.setPrice && !isBuy) && !opts.addPurchase && !opts.replacePurchase} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
-              Apply {costLines.length} line{costLines.length === 1 ? "" : "s"}
+            <button onClick={apply} disabled={!canApply} style={{ ...bs(canApply ? T.violet : T.glass, canApply ? "#fff" : T.txtMute), border: "none", cursor: canApply ? "pointer" : "not-allowed" }}>
+              {costLines.length ? `Apply ${costLines.length} line${costLines.length === 1 ? "" : "s"}` : "Apply"}
             </button>
           </div>
         </React.Fragment>
