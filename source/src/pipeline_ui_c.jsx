@@ -1,25 +1,6 @@
 // ============================================================================
 // v26 — PIPELINE UI (part C): Flip Management tab
 // ============================================================================
-function solveArvForProfit(inputs, goal) {
-  let lo = 0,
-    hi = Math.max(inputs.arv || 0, inputs.purchase || 0, 1) * 3;
-  if (calcDeal({ ...inputs, arv: hi }).netProfit < goal) return null;
-  for (let k = 0; k < 60; k++) {
-    const mid = (lo + hi) / 2;
-    if (calcDeal({ ...inputs, arv: mid }).netProfit >= goal) hi = mid;
-    else lo = mid;
-  }
-  return Math.ceil(hi);
-}
-// While on the market, carrying costs run on the REAL hold (purchase closing → expected sale
-// closing; 30 days from today if there's no buyer yet), not the planned one.
-function marketProjection(mgmt, dealInputs) {
-  const closeBy = mgmt.buyer.expectedClosing || addDaysISO(todayISO(), 30);
-  const held = monthsBetween(mgmt.closing.date, closeBy);
-  const projHold = held != null ? Math.max(dealInputs.holdMonths || 0, Math.round(held * 10) / 10) : dealInputs.holdMonths || 0;
-  return { projHold, inputs: { ...dealInputs, holdMonths: projHold }, assumed: !mgmt.buyer.expectedClosing };
-}
 function MiniRow({ label, value, color, strong }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "5px 0", borderBottom: `1px solid ${T.border}`, gap: 10 }}>
@@ -152,8 +133,10 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
 // ----- Project manager payments (Expenses page) -----
 // The fee comes from Flip analysis; it's paid in installments tied to steps of the flip. Paying one
 // logs it in the ledger under Services.
-function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onEditFee, directory, onOpenContact }) {
+// v151: onFee: the fee is changed right here (a sold deal, whose Forecast tab is closed)
+function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onEditFee, onFee, directory, onOpenContact }) {
   const today = todayISO();
+  const [feeOpen, setFeeOpen] = useState(false);
   // v107: who the project manager is: the deal's contact with that role (the Project team); chosen or changed here too
   const contacts = mgmt.contacts || [];
   const pm = contacts.find((c) => ctHas(c, "Project manager") && (c.name || c.company)) || null;
@@ -279,12 +262,30 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
               <span className="pm-who-none">Add the project manager on the Overview's Project team to tie the payments to them.</span>
             )}
           </div>
-          <p>
-            Fee {fmt(fee)} ({feeNote}), paid out of pocket.{" "}
-            <button className="pm-link" onClick={onEditFee}>
-              Change the fee
-            </button>
-          </p>
+          {feeOpen && onFee ? (
+            <p className="pm-fee-ed">
+              Fee{" "}
+              <FinNum
+                value={fee}
+                onCommit={(v) => {
+                  if (v !== fee) onFee(v);
+                  setFeeOpen(false);
+                }}
+                prefix="$"
+                label="The project manager's fee"
+              />{" "}
+              <button className="pm-link" onClick={() => setFeeOpen(false)}>
+                Done
+              </button>
+            </p>
+          ) : (
+            <p>
+              Fee {fmt(fee)} ({feeNote}), paid out of pocket.{" "}
+              <button className="pm-link" onClick={() => (onFee ? setFeeOpen(true) : onEditFee())}>
+                Change the fee
+              </button>
+            </p>
+          )}
         </div>
         <div className="pm-pay-sum">
           <b>{fmt(plan.paidTotal)}</b>
@@ -492,17 +493,18 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
 }
 
 // ----- On Market section -----
-function MarketSection({ mgmt, upd, m, dealInputs, addLog }) {
+// v151: its profit, break-even and cost of waiting are the forecast's (fcCtx, while the deal is on the market); they were
+// worked out from the Flip analysis, with another hold time and another loan
+function MarketSection({ mgmt, upd, fcCtx, addLog }) {
   const today = todayISO();
   const L = mgmt.listing;
   const B = mgmt.buyer;
   const [np, setNp] = useState({ date: today, price: 0 });
   const [off, setOff] = useState({ date: today, buyer: "", amount: 0, financing: "Cash", status: "Received" });
   const listPrice = num(L.price);
-  const proj = marketProjection(mgmt, dealInputs);
-  const atList = listPrice > 0 ? calcDeal({ ...proj.inputs, arv: listPrice }).netProfit : null;
-  const breakeven = solveArvForProfit(proj.inputs, 0);
-  const carry = (m.monthlyInterest || 0) + (m.totalMonthlyHold || 0);
+  const fcm = fcCtx ? fcMain(fcCtx) : null;
+  const profitAt = (price) => fcCompute({ ...fcm.sc, price, saleDate: fcm.f.saleDate }, fcCtx).profit;
+  const atList = fcm && listPrice > 0 && Math.abs(listPrice - fcm.f.price) >= 1 ? profitAt(listPrice) : null;
   const dom = daysBetween(L.date, B.date || today);
   const changePrice = () => {
     if (!(np.price > 0)) return;
@@ -531,13 +533,18 @@ function MarketSection({ mgmt, upd, m, dealInputs, addLog }) {
       <div style={{ background: T.inputBg, borderRadius: 4, padding: "10px 14px", marginBottom: 10 }}>
         <MiniRow label="Current list price" value={fmt(listPrice)} strong />
         <MiniRow label={`Days on market${B.date ? " (until contract)" : ""}`} value={dom != null ? String(dom) : "—"} color={dom > 60 ? T.red : dom > 30 ? T.amber : null} />
-        <MiniRow
-          label={`Profit at list price (${proj.projHold} mo hold${proj.assumed ? ", if it closes in 30 days" : ""})`}
-          value={atList != null ? fmt(atList) : "—"}
-          color={atList >= 0 ? T.green : T.red}
-        />
-        <MiniRow label="Break-even sale price" value={breakeven != null ? fmt(breakeven) : "—"} />
-        <MiniRow label="Each extra month costs" value={fmt(carry)} />
+        {fcm && (
+          <React.Fragment>
+            <MiniRow
+              label={`Forecast profit: ${fmt(fcm.f.price)} on ${fmtDate(fcm.f.saleDate)}${fcSource(mgmt, fcm.sc) ? `, ${fcSource(mgmt, fcm.sc)}` : ""}`}
+              value={fmt(fcm.f.profit)}
+              color={fcm.f.profit >= 0 ? T.green : T.red}
+            />
+            {atList != null && <MiniRow label="Profit at the list price, on the same day" value={fmt(atList)} color={atList >= 0 ? T.green : T.red} />}
+            <MiniRow label="Break-even sale price" value={fmt(fcm.f.breakEven)} />
+            <MiniRow label="Each extra month costs" value={fmt(fcMonthCost(fcCtx, fcm))} />
+          </React.Fragment>
+        )}
       </div>
       <div style={subHead(STAGES[3].color)}>Price changes</div>
       {L.prices.map((p, i) => {
@@ -554,7 +561,7 @@ function MarketSection({ mgmt, upd, m, dealInputs, addLog }) {
       })}
       <div className="price-add" style={{ display: "grid", gap: 8, gridTemplateColumns: "130px 1fr auto", marginTop: 8, alignItems: "end" }}>
         <TextIn type="date" value={np.date} onChange={(v) => setNp({ ...np, date: v })} />
-        <Field label="" value={np.price} onChange={(v) => setNp({ ...np, price: v })} prefix="$" step={1000} hint={np.price > 0 ? `profit at this price: ${fmt(calcDeal({ ...proj.inputs, arv: np.price }).netProfit)}` : undefined} />
+        <Field label="" value={np.price} onChange={(v) => setNp({ ...np, price: v })} prefix="$" step={1000} hint={np.price > 0 && fcm ? `profit at this price: ${fmt(profitAt(np.price))}` : undefined} />
         <button onClick={changePrice} style={{ ...smallBtn(STAGES[3].color, "#fff"), marginBottom: 12, height: 38 }}>
           Change price
         </button>
@@ -1114,7 +1121,7 @@ function StagePanel(p) {
               onSchedule={p.onSchedule}
             />
           )}
-          {key === "market" && <MarketSection mgmt={mgmt} upd={upd} m={m} dealInputs={dealInputs} addLog={addLog} />}
+          {key === "market" && <MarketSection mgmt={mgmt} upd={upd} fcCtx={stage === "market" ? p.fcCtx : null} addLog={addLog} />}
           {key === "sold" && (
             <SoldSection
               mgmt={mgmt}

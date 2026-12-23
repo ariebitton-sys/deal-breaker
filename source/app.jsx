@@ -2168,6 +2168,10 @@ function calcDeal(i) {
   const totalCosts = purchase + repair + totalFinancing + totalHolding + totalBuying + totalSelling + pmFee;
   const netProfit = arv - totalCosts;
   const cashIn = Math.max(0, purchase + repair + totalBuying + points - loanAmount - investorAmount) + interest + drawFees + totalHolding + pmFee;
+  // v151: Kappa's money in the deal is that, and what Kappa itself lends: the internal rehab loan, and the purchase loan
+  // when Kappa is the lender. The cash-on-cash return is on all of it (it was on the out-of-pocket part alone: 400% a year)
+  const kappaLoan = (isDraws ? 0 : loanAmountRehab) + (i.purchaseLender === "kappa" ? loanAmountPurchase : 0);
+  const kappaCash = cashIn + kappaLoan;
   const roi = totalCosts > 0 ? netProfit / totalCosts : NaN;
   return {
     purchase,
@@ -2193,9 +2197,11 @@ function calcDeal(i) {
     totalCosts,
     netProfit,
     cashIn,
+    kappaLoan,
+    kappaCash,
     roi,
     roiAnnual: h > 0 ? (roi * 12) / h : NaN,
-    cashOnCashAnnual: cashIn > 0 && h > 0 ? ((netProfit / cashIn) * 12) / h : NaN,
+    cashOnCashAnnual: kappaCash > 0 && h > 0 ? ((netProfit / kappaCash) * 12) / h : NaN,
     costPerSqft: i.sqft ? (purchase + repair) / i.sqft : NaN,
   };
 }
@@ -2791,10 +2797,18 @@ function App() {
     setTeamFile({ id: meta.id, modifiedTime: meta.modifiedTime, by: meta.lastModifyingUser ? meta.lastModifyingUser.displayName || meta.lastModifyingUser.emailAddress : "" });
     return changed;
   };
-  const refreshFiles = async (token) => {
+  // v151: quiet: an open dashboard keeping up by itself. It only uses the sign-in it has (it never asks Google for another,
+  // which could open a window), changes nothing on screen when nothing changed, and steps aside for a save
+  const listSeqRef = useRef(0); // the last read of the list that started
+  const listAtRef = useRef(0); // when the list was last read
+  const saveCountRef = useRef(0); // deals written since the page opened
+  const refreshFiles = async (token, quiet) => {
     if (!settingsRef.current.folderId) return;
+    const seq = ++listSeqRef.current;
+    const saves = saveCountRef.current;
     try {
-      const all = await withAuthRetry((tok) => driveList(tok, settingsRef.current.folderId), token);
+      const all = quiet ? await driveList(token, settingsRef.current.folderId) : await withAuthRetry((tok) => driveList(tok, settingsRef.current.folderId), token);
+      if (quiet && (seq !== listSeqRef.current || savingRef.current || saves !== saveCountRef.current)) return;
       const team = all.find((f) => f.name === TEAM_FILE);
       const files = all.filter((f) => f.name !== TEAM_FILE && f.name !== CONTACTS_FILE);
       const dirF = all.find((f) => f.name === CONTACTS_FILE);
@@ -2826,14 +2840,16 @@ function App() {
           console.error(e);
         }
       }
-      setDriveFiles(files);
+      const key = (f) => [f.id, f.name, f.modifiedTime, f.lastModifyingUser ? f.lastModifyingUser.displayName || f.lastModifyingUser.emailAddress : ""].join("|");
+      setDriveFiles((cur) => (quiet && cur.length === files.length && cur.every((f, i) => key(f) === key(files[i])) ? cur : files));
       const m = {};
       files.forEach((f) => {
         m[f.name] = f.id;
       });
       fileIdMap.current = m;
+      listAtRef.current = Date.now();
     } catch (e) {
-      console.error(e);
+      if (!quiet) console.error(e);
     }
   };
   const afterConnect = async (token) => {
@@ -3485,6 +3501,7 @@ function App() {
       await doSaveRef.current(accessTokenRef.current || accessToken, { cb });
     } finally {
       savingRef.current = false;
+      saveCountRef.current++;
     }
   };
   const getState = () => ({
@@ -3845,6 +3862,7 @@ function App() {
       return await doSaveRef.current(accessTokenRef.current, { auto: true });
     } finally {
       savingRef.current = false;
+      saveCountRef.current++;
     }
   };
   // before switching to another deal: save what's pending; false when it can't be saved
@@ -4018,7 +4036,7 @@ function App() {
         restoredRef.current = true;
       }
       baseDataRef.current = draft.loaded ? draft.base || null : null;
-      restoreBaselineRef.current = typeof draft.baseline === "string" ? draft.baseline : undefined;
+      restoreBaselineRef.current = typeof draft.baseline === "string" && !draftClean(draft) ? draft.baseline : undefined;
       setDriveMsg("\u21ba Restored your last session");
       clearMsgLater(3000);
     }
@@ -4196,6 +4214,7 @@ function App() {
       return await doSaveRef.current(accessTokenRef.current, {});
     } finally {
       savingRef.current = false;
+      saveCountRef.current++;
     }
   };
   const leaveGone = () => {
@@ -4323,9 +4342,9 @@ function App() {
   const mao = useMemo(
     () => ({
       target: solvePurchaseFor(dealInputs, deal.threshold),
-      walk: solvePurchaseFor(dealInputs, deal.threshold * 0.6),
+      walk: solvePurchaseFor(dealInputs, deal.clear),
     }),
-    [m, deal.threshold],
+    [m, deal.threshold, deal.clear],
   );
   const pctNum = (x) => `${+((x || 0) * 100).toFixed(2)}%`;
   // the terms the Financing card and the Position today statement read
@@ -4539,6 +4558,7 @@ function App() {
       return { before: d, data, sum, props, res, f: { id: fid, name: meta.name } };
     });
     if (!out) return null;
+    saveCountRef.current++;
     const mt = out.res.modifiedTime;
     summaryCacheRef.current[fid] = { modifiedTime: mt, sum: out.sum };
     saveSummaryCache(summaryCacheRef.current);
@@ -4690,6 +4710,8 @@ function App() {
     goPortfolio();
   };
   const summaryReadsRef = useRef(new Set());
+  // v151: today, as the dashboards count it: an active deal's summary is good for the day it was worked out on
+  const [day, setDay] = useState(todayISO);
   useEffect(() => {
     if (!accessToken || !driveFiles.length) return;
     const cache = summaryCacheRef.current;
@@ -4700,8 +4722,11 @@ function App() {
       // and summaries before v65 don't know the forecast's rehab budget (fr): re-read the active deals once
       // and summaries before v71 don't say where an active deal's money came from (fs): re-read those once too
       // and summaries before v149 (fs 1) don't name the outside lender: re-read the active deals once
+      // and summaries before v151 (fs 2) have no forecast, loan date or late tasks: re-read every live deal once; an
+      // active one again each day, since its forecast and what's late depend on the date
       const fresh = (sm) =>
-        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && ((sm.fr !== undefined && sm.fs >= 2) || !["contract", "rehab", "market"].includes(sm.st));
+        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && (sm.st === "dead" || sm.fs >= 3) && (!ACTIVE_STAGES.includes(sm.st) || sm.fd === day);
+      const readKey = f.id + f.modifiedTime + day;
       const fromProps = propsToSummary(f.appProperties);
       const cached = cache[f.id] && cache[f.id].modifiedTime === f.modifiedTime ? cache[f.id].sum : null;
       // v145: the summary in appProperties is the one this app wrote at its last save. appProperties are private to each
@@ -4710,14 +4735,16 @@ function App() {
       if (fresh(fromProps) && !summaryBehind(fromProps, f.modifiedTime)) next[f.id] = fromProps;
       else if (fresh(cached)) next[f.id] = cached;
       else {
-        if (fromProps || cached) next[f.id] = fromProps || cached; // show what's there while the file is read
-        if (!summaryReadsRef.current.has(f.id + f.modifiedTime)) toRead.push(f);
+        // show what's there while the file is read: of the two, the one worked out last
+        const had = [fromProps, cached].filter(Boolean).sort((a, b) => String(b.fd || "").localeCompare(String(a.fd || "")))[0];
+        if (had) next[f.id] = had;
+        if (!summaryReadsRef.current.has(readKey)) toRead.push(f);
       }
     });
     setSummaries((s) => ({ ...s, ...next }));
     if (!toRead.length) return;
     let cancelled = false;
-    toRead.forEach((f) => summaryReadsRef.current.add(f.id + f.modifiedTime));
+    toRead.forEach((f) => summaryReadsRef.current.add(f.id + f.modifiedTime + day));
     setSummaryBusy(true);
     const queue = [...toRead];
     (async () => {
@@ -4732,7 +4759,7 @@ function App() {
             cache[f.id] = { modifiedTime: f.modifiedTime, sum };
             setSummaries((s) => ({ ...s, [f.id]: sum }));
           } catch (e) {
-            summaryReadsRef.current.delete(f.id + f.modifiedTime);
+            summaryReadsRef.current.delete(f.id + f.modifiedTime + day);
           }
         }
       };
@@ -4742,13 +4769,43 @@ function App() {
     })();
     return () => {
       cancelled = true;
-      queue.splice(0).forEach((f) => summaryReadsRef.current.delete(f.id + f.modifiedTime)); // let the next run pick these up
+      queue.splice(0).forEach((f) => summaryReadsRef.current.delete(f.id + f.modifiedTime + day)); // let the next run pick these up
       setSummaryBusy(false);
     };
-  }, [driveFiles, accessToken]);
+  }, [driveFiles, accessToken, day]);
   useEffect(() => {
     if (view === "portfolio" && accessToken) refreshFiles();
   }, [view, accessToken]);
+  // v151: an open dashboard follows what the others do, and the deals that come in by email: the list is read again on
+  // coming back to the window, on changing dashboards, and every minute and a half while it's in front
+  const peekRef = useRef(null);
+  peekRef.current = (gap) => {
+    const d = todayISO();
+    if (d !== day) setDay(d);
+    const tok = accessTokenRef.current;
+    if (!tok || document.hidden || savingRef.current || Date.now() - listAtRef.current < gap) return;
+    listAtRef.current = Date.now();
+    refreshFiles(tok, true);
+  };
+  useEffect(() => {
+    if (view !== "portfolio" || !accessToken) return;
+    const every = (typeof window !== "undefined" && window.__DB_LIST_MS) || 90000;
+    const back = () => peekRef.current(Math.min(15000, every / 2));
+    const id = setInterval(() => peekRef.current(every / 2), every);
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, [view, accessToken]);
+  const dashRef = useRef(pfFilter);
+  useEffect(() => {
+    if (dashRef.current === pfFilter) return;
+    dashRef.current = pfFilter;
+    if (view === "portfolio" && accessToken) peekRef.current(5000);
+  }, [pfFilter]);
   const addLogEntry = (text, extra) =>
     setMgmt((mm) => ({ ...mm, log: [{ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, auto: true, ...(extra || {}) }, ...mm.log] }));
   const pushActuals = (entries) => setActuals((p) => [...p, ...entries.map((e) => ({ files: [], ...e, id: numId() }))]);
@@ -4828,6 +4885,8 @@ function App() {
       const add = [];
       if (f.addInvestor && f.investorAmt > 0)
         add.push({ cat: "Financing", label: "Investor return", amount: f.investorAmt, date: f.saleDate, tag: "investor_return" });
+      if (f.addKappaInt && f.kappaIntAmt > 0)
+        add.push({ cat: "Financing", label: "Interest on Kappa's loan", amount: f.kappaIntAmt, date: f.saleDate, tag: "kappa_loan_interest" });
       if (f.addRehabInt && f.rehabIntAmt > 0)
         add.push({ cat: "Financing", label: "Internal rehab-loan interest", amount: f.rehabIntAmt, date: f.saleDate, tag: "rehab_loan_interest" });
       if (f.addPurchInt && f.purchIntAmt > 0)
@@ -4845,10 +4904,21 @@ function App() {
       const prev = STAGES[stageIdx(stage) - 1];
       if (!prev) return;
       if (prev.key === "analyzing") setUwBaseline(null);
-      if (stage === "sold") setActualSale(0);
+      let gone = [];
+      if (stage === "sold") {
+        setActualSale(0);
+        setMgmt((mm) => ({ ...mm, sale: { ...mm.sale, date: "" } }));
+        // v151: and, unless told not to, the interest and returns the sale had added
+        const drop = (a) => (f && f.dropSale && SALE_TAGS.includes(a.tag)) || (f && f.dropStmt && a.tag === "stmt_sell");
+        gone = actuals.filter(drop);
+        if (gone.length) setActuals((p) => p.filter((a) => !drop(a)));
+      }
       setStage(prev.key);
       hist(prev.key);
-      addLogEntry(`Moved back from ${stageMeta(stage).label} to ${prev.label}`);
+      addLogEntry(
+        `Moved back from ${stageMeta(stage).label} to ${prev.label}` +
+          (gone.length ? `; ${gone.length} ledger ${gone.length === 1 ? "line" : "lines"} of the sale removed: ${gone.map((a) => `${entryTitle(a).title} ${fmt(amtOf(a))}`).join(", ")}` : ""),
+      );
     } else if (kind === "restore") {
       const to = (mgmt.dead && mgmt.dead.fromStage) || "analyzing";
       setMgmt((mm) => ({ ...mm, dead: null }));
@@ -5695,15 +5765,17 @@ function App() {
     sw.addEventListener("message", onMsg);
     return () => sw.removeEventListener("message", onMsg);
   }, []);
+  // the scenario the project manager's fee comes from, once one is saved: also after the sale (pmFeeFor)
+  const pmFrom = forecastScenario(mgmt, stage === "sold" ? "market" : stage);
   // v96: the Forecast tab's numbers (its main scenario) and the plan, for the Overview and the Profit statement
+  // v151: and for every other screen that shows the deal's expected profit
+  const forecastCtx = () => fcCtxOf({ stage, inputs: dealInputs, m, mgmt, actuals, uwBaseline, grade: deal.grade });
   const forecastNow = () => {
-    const today = todayISO();
-    const P = positionToday({ actuals, mgmt, uw: posUw, m, stage, today });
-    const ctx = { P, actuals, mgmt, uw: posUw, m, sellingAt: positionProps.sellingAt, position: positionProps, today, uwBaseline, holdMonths, arv, grade: deal.grade, purchase: m.purchase };
+    const ctx = forecastCtx();
     const plan = fcPlan(ctx);
-    if (!FC_STAGES.includes(stage)) return { plan, fc: null };
-    const { sc, f } = fcMain(ctx);
-    return { plan, fc: { ...f, name: Array.isArray(mgmt.scenarios) && mgmt.scenarios.length ? sc.name || "" : "" } };
+    if (!FC_STAGES.includes(stage)) return { ctx, plan, fc: null };
+    const main = fcMain(ctx);
+    return { ctx, plan, fc: { ...main.f, sc: main.sc, name: fcSource(mgmt, main.sc), monthCost: fcMonthCost(ctx, main) } };
   };
   // the app's shortcuts (long-press its icon): Add an expense, Tasks, Contacts
   useEffect(() => {
@@ -5821,7 +5893,15 @@ function App() {
       [],
       ["KEY METRICS"],
       ["Net profit", n(m.netProfit), "ROI", pc(m.roi), "ROI annualized", pc(m.roiAnnual)],
-      ["Cash-on-cash (ann.)", pc(m.cashOnCashAnnual), "Kappa cash in", n(m.cashIn), "Loan amount", n(m.loanAmount)],
+      ["Cash-on-cash (ann.)", pc(m.cashOnCashAnnual), "Kappa cash in", n(m.kappaCash), "Loan amount", n(m.loanAmount)],
+      ["Of it, lent by Kappa", n(m.kappaLoan), "Other cash", n(m.cashIn)],
+      // v151: an active deal's expected profit is the forecast's; the numbers above are the Flip analysis's
+      ...(FC_STAGES.includes(stage)
+        ? (() => {
+            const { fc } = forecastNow();
+            return [["Forecast profit (Forecast tab)", n(fc.profit), "Sale price", n(fc.price), "Sale date", fc.saleDate, "Grade", fc.grade]];
+          })()
+        : []),
       ["Max allowable offer", n(mao.target), "Walk-away price", n(mao.walk), "Cost per sq ft", n(m.costPerSqft)],
       [],
       ["PROFIT & LOSS"],
@@ -6096,6 +6176,7 @@ function App() {
             purchaseLender,
             intRateRehab,
             intRatePurchase,
+            inputs: dealInputs,
             preview: (p) => {
               const s = snapshotFor({ purchase: p });
               return { netProfit: s.m.netProfit, grade: s.grade };
@@ -6506,10 +6587,10 @@ function App() {
             dealInputs={dealInputs}
             projected={(() => {
               // the Forecast tab's projected profit (its main scenario), as on the Expenses numbers
-              if (!FC_STAGES.includes(stage) || stage === "market") return null;
+              if (!FC_STAGES.includes(stage)) return null;
               try {
                 const { fc } = forecastNow();
-                return fc ? { profit: fc.profit, name: fc.name } : null;
+                return fc && fc.price > 0 ? { profit: fc.profit, name: fc.name, saleDate: fc.saleDate, price: fc.price, monthCost: fc.monthCost } : null;
               } catch (e) {
                 return null;
               }
@@ -6616,7 +6697,7 @@ function App() {
         ) : mode === "profit" && !projectHidden(stage).includes("profit") ? (
           (() => {
             const { plan, fc } = forecastNow();
-            return <ProfitStatement address={address} stage={stage} mgmt={mgmt} actuals={actuals} actualSale={actualSale} m={m} uwBaseline={uwBaseline} fc={stage === "sold" ? null : fc} plan={plan} onGo={goProject} />;
+            return <ProfitStatement address={address} stage={stage} mgmt={mgmt} actuals={actuals} actualSale={actualSale} m={m} uwBaseline={uwBaseline} fc={stage === "sold" ? null : fc} plan={plan} inputs={dealInputs} onGo={goProject} />;
           })()
         ) : mode === "tasks" && PT_STAGES.includes(stage) ? (
           <ProjectTasks
@@ -6637,7 +6718,16 @@ function App() {
           />
         ) : mode === "underwrite" ? (
           <React.Fragment>
-            <BaselineBanner uwBaseline={uwBaseline} current={m.netProfit} grade={deal.grade} stage={stage} onRefreeze={refreezeBaseline} onFreeze={freezeBaseline} />
+            <BaselineBanner
+              uwBaseline={uwBaseline}
+              current={m.netProfit}
+              grade={deal.grade}
+              stage={stage}
+              onRefreeze={refreezeBaseline}
+              onFreeze={freezeBaseline}
+              result={stage === "sold" && actualSale > 0 ? { sold: true, profit: actualProfit } : forecastNow().fc}
+              onForecast={() => goProject("forecast")}
+            />
             <div className="uw-layout">
               <div className="uw-main">
                 <section className="uw-basics">
@@ -7267,25 +7357,7 @@ function App() {
             </div>
           </React.Fragment>
         ) : mode === "forecast" && FC_STAGES.includes(stage) ? (
-          <ForecastTab
-            ctx={{
-              P: positionToday({ actuals, mgmt, uw: posUw, m, stage, today: todayISO() }),
-              actuals,
-              mgmt,
-              uw: posUw,
-              m,
-              sellingAt: positionProps.sellingAt,
-              position: positionProps,
-              today: todayISO(),
-              uwBaseline,
-              holdMonths,
-              arv,
-              grade: deal.grade,
-              purchase,
-            }}
-            setMgmt={setMgmt}
-            addLog={addLogEntry}
-          />
+          <ForecastTab ctx={forecastCtx()} setMgmt={setMgmt} addLog={addLogEntry} onGo={goProject} />
         ) : mode === "liens" && LW_STAGES.includes(stage) ? (
           <LienTab
             key={(loadedRef.current && loadedRef.current.id) || "new"}
@@ -7308,7 +7380,7 @@ function App() {
           <GanttTab key={(loadedRef.current && loadedRef.current.id) || "new"} mgmt={mgmt} setMgmt={setMgmt} actuals={actuals} addLog={addLogEntry} userEmail={userEmail} address={address} stage={stage} />
         ) : (
           <React.Fragment>
-          <MoneyStrip actuals={actuals} mgmt={mgmt} uw={posUw} m={m} stage={stage} uwBaseline={uwBaseline} grade={deal.grade} position={positionProps} actualSale={actualSale} />
+          <MoneyStrip ctx={forecastCtx()} stage={stage} actualSale={actualSale} />
           <ExpensesDocs
             contacts={mgmt.contacts || []}
             directory={directory}
@@ -7347,6 +7419,7 @@ function App() {
             focus={ledgerFocus}
             onFocused={() => setLedgerFocus(null)}
             position={positionProps}
+            fc={forecastNow().fc}
             setMgmt={setMgmt}
             onSearchAll={accessToken ? searchAllProjects : null}
             onShowDocs={() => {
@@ -7364,13 +7437,21 @@ function App() {
                   pushActuals={pushActuals}
                   fee={pmFeeFor(mgmt, stage, m)}
                   feeNote={
-                    forecastScenario(mgmt, stage)
-                      ? `from the forecast (${forecastScenario(mgmt, stage).name || "scenario"})`
+                    pmFrom
+                      ? `from the forecast (${pmFrom.name || "scenario"})`
                       : pm.type === "flat"
                         ? "fixed amount"
                         : `${+(pm.val || 0)}% of the ${fmt(m.repair || 0)} rehab estimate`
                   }
                   addLog={addLogEntry}
+                  onFee={
+                    stage === "sold" && pmFrom
+                      ? (v) => {
+                          setMgmt((mm) => ({ ...mm, scenarios: (mm.scenarios || []).map((s) => (s.id === pmFrom.id ? { ...s, pm: v } : s)) }));
+                          addLogEntry(`Project manager's fee: ${fmt(num(pmFrom.pm))} → ${fmt(v)}`);
+                        }
+                      : null
+                  }
                   onEditFee={() => {
                     // with a forecast the fee is the forecast's: change it there
                     if (forecastScenario(mgmt, stage)) return goProject("forecast");
@@ -7405,6 +7486,7 @@ function App() {
             arv={arv}
             holdMonths={holdMonths}
             dealInputs={dealInputs}
+            fcCtx={FC_STAGES.includes(stage) ? forecastCtx() : null}
             rehabFunding={rehabFunding}
             userEmail={userEmail}
             onImportSow={() => setAiModal({ kind: "sow" })}

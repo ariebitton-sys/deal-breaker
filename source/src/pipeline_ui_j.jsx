@@ -143,11 +143,13 @@ function finPosition(L, investors, draws, asOf, spend) {
   };
 }
 // The payoff date to project to: the sale closing when one is set, else the plan's exit, else a month out.
-function finPayoffDefault(fin, mgmt, uw, today) {
+// v151: noBuyer: without the buyer's closing (the forecast adds the buyer's contract itself)
+function finPayoffDefault(fin, mgmt, uw, today, noBuyer) {
   if (fin && fin.payoffDate) return fin.payoffDate;
-  const c = (mgmt.buyer && mgmt.buyer.expectedClosing) || "";
+  const c = (!noBuyer && mgmt.buyer && mgmt.buyer.expectedClosing) || "";
   if (c && c >= today) return c;
-  const plan = mgmt.closing && mgmt.closing.date ? addMonthsISO(mgmt.closing.date, uw.holdMonths || 0) : "";
+  const from = (mgmt.closing && mgmt.closing.date) || (mgmt.contract && mgmt.contract.expectedClosing > today ? mgmt.contract.expectedClosing : "");
+  const plan = from ? addMonthsISO(from, uw.holdMonths || 0) : "";
   return plan && plan > today ? plan : addDaysISO(today, 30);
 }
 const finPctLabel = (r) => `${+(num(r) * 100).toFixed(2)}%`;

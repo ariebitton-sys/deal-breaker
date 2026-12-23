@@ -831,7 +831,7 @@ const PS_ROWS = [
   ["selling", "Selling", (a) => a.cat === "Selling"],
   ["other", "Other", (a) => a.tag !== "pm_fee" && (a.cat === "Services" || a.cat === "Other" || !ACTUAL_CATS.includes(a.cat))],
 ];
-function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBaseline, fc, plan, onGo }) {
+function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBaseline, fc, plan, inputs, onGo }) {
   const [open, setOpen] = useState({});
   const sold = stage === "sold" && num(actualSale) > 0;
   const rowsAct = {};
@@ -847,7 +847,9 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
   const held = close && end ? finDays(close, end) : null;
   const roi = profit != null && totEnd > 0 ? profit / totEnd : null;
   const planRoi = plan.total > 0 ? plan.profit / plan.total : null;
-  const status = sold ? "Final" : fc ? "Projected" : "Plan only";
+  // v151: final only when nothing is missing from it
+  const miss = sold ? saleMissing({ mgmt, actuals, m, inputs }) : [];
+  const status = sold ? (miss.length ? "Not final" : "Final") : fc ? "Projected" : "Plan only";
   const entriesOf = (test) => (actuals || []).filter(test).slice().sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
   // rehab by the contractor's stage the expense is assigned to
   const stageOf = (a) => {
@@ -861,7 +863,7 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
         icon="dollar"
         tone="green"
         title="Profit statement"
-        sub={sold ? "The final result: the sale less every cost on the ledger, against the plan the deal was bought on." : "The result as it stands: costs on the ledger so far plus the forecast's costs to the sale, against the plan the deal was bought on."}
+        sub={sold ? `The ${miss.length ? "result so far" : "final result"}: the sale less every cost on the ledger, against the plan the deal was bought on.` : "The result as it stands: costs on the ledger so far plus the forecast's costs to the sale, against the plan the deal was bought on."}
         right={
           <button className="no-print" style={btnGhost()} onClick={() => window.print()}>
             <Icon name="print" size={14} /> Print or save as PDF
@@ -880,6 +882,19 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
           </div>
           <span className={"ps-badge " + status.toLowerCase().replace(/\s/g, "")}>{status}</span>
         </div>
+        {miss.length > 0 && (
+          <div className="ps-miss" role="note">
+            <b>Still missing from this profit</b>
+            <ul className="miss-list">
+              {miss.map((x) => (
+                <li key={x.key}>{x.text}</li>
+              ))}
+            </ul>
+            <button className="link-btn no-print" onClick={() => onGo("expenses")}>
+              Open Expenses
+            </button>
+          </div>
+        )}
         <div className="ps-kpis">
           <div>
             <span>Net profit</span>
@@ -1098,7 +1113,8 @@ function DealMap({ deals, onOpen }) {
           const b = document.createElement("b");
           b.textContent = splitAddress(addrOf(d))[0];
           const sub = document.createElement("span");
-          const p = d.s ? (d.s.ap != null ? `actual ${fmt(d.s.ap)}` : d.s.np != null ? `forecast ${fmt(d.s.np)}` : "") : "";
+          const v = dealProfit(d.s);
+          const p = v == null ? "" : `${d.s.ap != null ? "actual" : ACTIVE_STAGES.includes(d.s.st) ? "forecast" : "projected"} ${fmt(v)}`;
           sub.textContent = `${meta.label}${p ? `, ${p}` : ""}`;
           const go = document.createElement("button");
           go.textContent = "Open the project";

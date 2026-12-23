@@ -31,7 +31,7 @@ const deal = (address, extra) => ({ address, sqft: 1500, yearBuilt: 1961, arv: 2
   // 3. The app's own save: Drive's time is seconds after the summary's, so the summary is used and the file isn't read
   drive.add("1425 Example Ave, Indianapolis, IN 46203.json",
     deal("1425 Example Ave, Indianapolis, IN 46203", { holdMonths: 5, useRepairBuilder: false, manualRepair: 99000, mgmt: { source: "Wholesaler" } }),
-    { modifiedTime: "2026-12-21T08:21:04.000Z", appProperties: props({ v: 2, st: "analyzing", arv: 250000, pp: 135000, rp: 75000, hm: 5, dk: "-", fr: 1, lu: "2026-12-21", lt: "2026-12-21T08:21:00.000Z" }) });
+    { modifiedTime: "2026-12-21T08:21:04.000Z", appProperties: props({ v: 2, st: "analyzing", arv: 250000, pp: 135000, rp: 75000, hm: 5, dk: "-", fr: 1, fs: 3, lu: "2026-12-21", lt: "2026-12-21T08:21:00.000Z" }) });
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   const { doc, click, btn, settle, sleep } = t;
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));

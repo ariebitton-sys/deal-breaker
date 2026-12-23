@@ -81,7 +81,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   await settle(10);
   // v95: the Overview's "Budget used" number (was the Accounting card's rehab budget)
   const ovTile = (k) => [...doc.querySelectorAll(".ov-now .pf-tile")].find((x) => x.querySelector(".pf-tile-b > span").textContent === k);
-  assert(/\$20,000 of \$100,000$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget: the Flip analysis while there is no forecast");
+  assert(/\$20,000 of \$100,000 \(plan\)$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget: the Flip analysis while there is no forecast");
   assert(ptab("Forecast") && ptab("Flip analysis").nextElementSibling === ptab("Comps") && ptab("Comps").nextElementSibling === ptab("Forecast"), "a Forecast tab, after Flip analysis and Comps (v132)");
   await click(ptab("Forecast"));
   assert(cards().length === 1 && /Expected/.test(cards()[0].querySelector(".fc-name").value) && cards()[0].querySelector(".fc-main"), "one scenario to start: Expected, the forecast");
@@ -124,7 +124,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   assert(tile.querySelector(".kpi-v").textContent === money(p3) && /Conservative$/.test(tile.querySelector(".kpi-h").textContent), "the Projected profit at sale (Expenses numbers) shows the forecast scenario");
   await click(ptab("Overview"));
   assert(ovTile("Forecast profit").querySelector("b").textContent === money(p3) && /^Conservative, plan /.test(ovTile("Forecast profit").querySelector("em").textContent), "the Overview's Forecast profit is the forecast scenario's");
-  assert(ovTile("Budget used").querySelector("b").textContent === "15%" && /\$20,000 of \$135,000 \(forecast\)$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget comes from the forecast: $135,000, $20,000 spent = 15%");
+  assert(ovTile("Budget used").querySelector("b").textContent === "15%" && /\$20,000 of \$135,000 \(forecast, plan \$100,000\)$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget comes from the forecast: $135,000 (the plan's beside it), $20,000 spent = 15%");
   await sleep(1700);
   await settle(6);
   s = saved();

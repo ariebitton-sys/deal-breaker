@@ -12,6 +12,50 @@ const FC_STAGES = ["contract", "rehab", "market"];
 // Schedule tab (or its actual completion) plus the days to sell (sellDays: listing, days on market, closing).
 // It applies under contract and in rehab, once the schedule is set up; after that the stored date stands.
 const FC_SELL_DAYS = 60;
+// v151: what the forecast needs, built from the deal itself in one place. The Overview, Expenses, the Profit statement,
+// this tab, the deal's stages and the summary the dashboards read all ask here, so they show the same profit.
+// calc(over): the plan's own arithmetic (calcDeal) with other numbers in it.
+function fcCtxOf({ stage, inputs, m, mgmt, actuals, uwBaseline, grade, today }) {
+  const t = today || todayISO();
+  const acts = actuals || [];
+  return {
+    P: positionToday({ actuals: acts, mgmt, uw: inputs, m, stage, today: t }),
+    actuals: acts, mgmt, uw: inputs, m, today: t, uwBaseline, grade,
+    holdMonths: inputs.holdMonths, arv: inputs.arv, purchase: inputs.purchase,
+    calc: (over) => calcDeal({ ...inputs, ...over }),
+    sellingAt: (price) => calcDeal({ ...inputs, arv: price }).totalSelling,
+  };
+}
+// v151: the purchase. Until it closes (before) the plan stands in for it: the contract's price, closing on the expected
+// day (today when there is none, or when it has passed).
+function fcBuy(ctx) {
+  const { mgmt, today, P } = ctx;
+  const c = mgmt.contract || {},
+    cl = mgmt.closing || {};
+  const before = P.stage === "contract" && !(cl.date && cl.date <= today);
+  const price = num(cl.price) || num(c.price) || num(ctx.purchase);
+  if (before) {
+    const on = cl.date || c.expectedClosing || "";
+    return { before, price, start: on > today ? on : today };
+  }
+  const start = cl.date || (c.expectedClosing && c.expectedClosing <= today ? c.expectedClosing : "") || (mgmt.rehab && mgmt.rehab.startDate) || "";
+  return { before, price, start };
+}
+// months between two dates, whole calendar months first: a deal planned for 8 months is 8, whatever their length
+function fcMonths(a, b) {
+  if (!a || !b || b <= a) return 0;
+  let n = 0;
+  while (n < 240 && addMonthsISO(a, n + 1) <= b) n++;
+  return n + finDays(addMonthsISO(a, n), b) / 30.4375;
+}
+// v151: a buyer under contract: the main scenario takes the price and the closing date from their contract
+function fcBuyer(ctx) {
+  const b = ctx.mgmt.buyer || {};
+  if (ctx.P.stage !== "market") return null;
+  const price = num(b.price),
+    date = b.expectedClosing || "";
+  return (price > 0 || date) && (b.date || (price > 0 && date)) ? { price, date } : null;
+}
 function fcSchedSale(ctx, days) {
   const st = ctx.P && ctx.P.stage;
   const r = ctx.mgmt && ctx.mgmt.rehab;
@@ -23,12 +67,15 @@ function fcSchedSale(ctx, days) {
 }
 
 function fcDefaults(ctx) {
-  const { m, mgmt, uw, today, position, actuals } = ctx;
+  const { m, mgmt, uw, today, actuals } = ctx;
   const rehabIn = actuals.filter((a) => a.cat === "Rehab / Construction").reduce((t, a) => t + amtOf(a), 0);
   const fromSched = fcSchedSale(ctx);
+  const buy = fcBuy(ctx);
+  const fin = mgmt.financing || {};
   return {
-    price: Math.round(num(position && position.defaultPrice) || num(m.arv) || 0),
-    saleDate: fromSched ? fromSched.date : finPayoffDefault(mgmt.financing || {}, mgmt, uw, today),
+    price: Math.round(num(mgmt.listing && mgmt.listing.price) || num(ctx.arv) || 0),
+    // v151: before the purchase closes, the sale is the closing expected plus the plan's hold time
+    saleDate: fromSched ? fromSched.date : buy.before && !fin.payoffDate ? addMonthsISO(buy.start, num(uw.holdMonths)) : finPayoffDefault(fin, mgmt, uw, today, true),
     saleFrom: fromSched ? "schedule" : undefined,
     sellDays: fromSched ? FC_SELL_DAYS : undefined,
     rehab: Math.round(Math.max(num(m.repair), rehabIn)),
@@ -43,16 +90,82 @@ function fcScenarios(ctx) {
     const x = fcSchedSale(ctx, s.sellDays);
     return x ? { ...s, saleDate: x.date, sched: x } : s;
   };
+  // v151: the buyer's contract over the main scenario's own price and date (kept in own; they're back if it falls
+  // through). ownSale: someone chose to keep the scenario's numbers.
+  const buyer = fcBuyer(ctx);
+  const sold = (s) =>
+    s.main && buyer && !s.ownSale
+      ? { ...s, price: buyer.price > 0 ? buyer.price : s.price, saleDate: buyer.date || s.saleDate, sched: undefined, buyer, own: { price: s.price, saleDate: s.saleDate } }
+      : s;
   const saved = ctx.mgmt.scenarios;
   if (Array.isArray(saved) && saved.length) {
     const d = fcDefaults(ctx);
     delete d.saleFrom;
     delete d.sellDays;
-    return saved.map((s, i) => link({ ...d, ...s, main: saved.some((x) => x.main) ? !!s.main : i === 0 }));
+    return saved.map((s, i) => sold(link({ ...d, ...s, main: saved.some((x) => x.main) ? !!s.main : i === 0 })));
   }
-  return [link({ id: "expected", name: "Expected", ...fcDefaults(ctx), main: true, derived: true })];
+  return [sold(link({ id: "expected", name: "Expected", ...fcDefaults(ctx), main: true, derived: true }))];
 }
 
+// What the financing costs by the sale. The terms entered on the Financing card count by their own amounts and dates;
+// what nobody entered yet comes from the plan (v151; it was left out, so a deal bought exactly on plan showed more than
+// the plan). notes: what came from the plan, for the line on the Forecast tab.
+// x: { c: calcDeal at the scenario's numbers, buy, t0: the day the costs to come start, days: from t0 to the sale,
+//      saleDate, acqToCome: the purchase not on the ledger yet, spread: the other costs to come }
+function fcFinancing(ctx, x) {
+  const { P, mgmt, actuals, uw, today } = ctx;
+  const { c, buy, t0, days, saleDate } = x;
+  const L = P.L,
+    kappa = L.kind === "kappa";
+  const typedInv = Array.isArray((mgmt.financing || {}).investors);
+  const F = actuals.filter((a) => a.cat === "Financing");
+  const sum = (xs) => xs.reduce((t, a) => t + amtOf(a), 0);
+  const tagged = (k) => sum(F.filter((a) => a.tag === k));
+  // what the ledger has of the lender's own costs: interest (a line of the closing statement can hold fees and interest)
+  // and everything else
+  const lend = F.filter((a) => a.tag !== "investor_return" && a.tag !== "rehab_loan_interest" && !/investor/i.test(a.label || ""));
+  const isInt = (l) => /interest/i.test(l || "");
+  const intIn = lend.reduce((t, a) => t + (a.items && a.items.length ? a.items.reduce((n, i) => n + (isInt(i.label) ? num(i.amount) : 0), 0) : isInt(a.label) ? amtOf(a) : 0), 0);
+  const feesIn = sum(lend) - intIn;
+  const stmt = actuals.some((a) => a.tag === "stmt_buy");
+  const notes = [];
+  const plan = (label, v) => {
+    const n = Math.max(0, v || 0);
+    if (n > 0.5) notes.push({ label, amount: n });
+    return n;
+  };
+  let v = sum(F);
+  // the investors: entered, or the plan's. Money with no date yet comes in on the first day still ahead
+  const inv = typedInv
+    ? P.inv.map((i) => (i.date ? i : { ...i, date: t0 }))
+    : c.investorAmount > 0
+      ? [{ id: "inv", name: "Investors", amount: c.investorAmount, date: t0, rate: num(uw.investorRate), basis: "flat", paidBack: "" }]
+      : [];
+  const spend = x.acqToCome > 0.5 ? [...P.spend, { date: t0, amount: x.acqToCome }] : P.spend;
+  const at = finPosition({ ...L, start: L.start || buy.start }, inv, mgmt.draws, saleDate, spend);
+  const ret = at.inv.filter((i) => i.isIn && (!i.paidBack || i.paidBack > today)).reduce((t, i) => t + i.ret, 0);
+  v += typedInv ? ret : plan("the investors' return", ret - tagged("investor_return"));
+  // Kappa's own loan for the rehab, when another lender paid for the house: the Financing card has no line for it
+  const byDraws = uw.rehabFunding === "draws" || (L.real && L.accrual === "funded" && num(L.note) > num(L.funded));
+  const rehabLoan = () => plan("interest on Kappa's rehab loan", c.interestRehab - tagged("rehab_loan_interest"));
+  if (buy.before && !L.real) {
+    // nothing bought and nothing entered: the plan's own loan costs, by the month
+    const all = num(uw.points) + c.interestPurchase + c.drawFees + (byDraws || kappa ? c.interestRehab : 0);
+    v += plan(kappa ? "Kappa's interest" : "the lender's interest and fees", all - feesIn - intIn);
+    if (!byDraws && !kappa) v += rehabLoan();
+    return { total: v, notes };
+  }
+  // the loan as entered (or the plan's, from the closing), to the day of the sale, and interest on money still to be
+  // spent, spread evenly until then, when it is borrowed: a Kappa loan, or a note not fully released yet
+  const intDue = Math.max(0, at.interestDue - (L.real ? tagged("kappa_loan_interest") + tagged("purchase_loan_interest") : intIn));
+  const borrowed = kappa ? x.spread : L.accrual === "funded" ? at.undrawn : 0;
+  v += intDue + at.feesDue + (at.started || kappa ? (borrowed * num(P.fp.curRate || L.rate) * (days / 2)) / 365 : 0);
+  if (buy.before) v += Math.max(0, at.feesPaid - feesIn);
+  else if (!L.real && !stmt) v += plan("the lender's points", num(uw.points) - feesIn);
+  if (!L.real && uw.rehabFunding === "draws") v += plan("draw fees", c.drawFees - at.releases.reduce((t, r) => t + r.fee, 0));
+  if (!kappa && !byDraws) v += rehabLoan();
+  return { total: v, notes };
+}
 // One scenario's numbers: cost by category, profit, return, break-even, months held and grade.
 function fcCompute(sc, ctx) {
   const { P, actuals, mgmt, uw, sellingAt, today } = ctx;
@@ -62,45 +175,49 @@ function fcCompute(sc, ctx) {
     return x.paid + x.owed + x.est;
   };
   const price = num(sc.price);
-  const saleDate = sc.saleDate && sc.saleDate > today ? sc.saleDate : today;
-  const toSale = finDays(today, saleDate);
+  // v151: the costs to come are counted from today; before the purchase closes, from the day it's expected to
+  const buy = fcBuy(ctx);
+  const t0 = buy.before ? buy.start : today;
+  const saleDate = sc.saleDate && sc.saleDate > t0 ? sc.saleDate : t0;
+  const toSale = finDays(t0, saleDate);
+  const held = !buy.start ? 0 : saleDate === addMonthsISO(buy.start, num(uw.holdMonths)) ? num(uw.holdMonths) : fcMonths(buy.start, saleDate);
   const rehabIn = tot("Rehab / Construction");
   const pmIn = actuals.filter((a) => a.tag === "pm_fee").reduce((t, a) => t + amtOf(a), 0);
   const rehabToCome = Math.max(0, num(sc.rehab) - rehabIn);
   const pmToCome = Math.max(0, num(sc.pm) - pmIn);
   const months = 30.4375;
   const holdDay = num(uw.taxAnnual) / 365 + (num(uw.insMonthly) + num(uw.utilGas) + num(uw.utilWater) + num(uw.utilElec) + num(uw.hoaMonthly) + num(uw.miscHold)) / months;
-  const holdToCome = holdDay * toSale;
   const extras = (sc.extras || []).reduce((t, x) => t + num(x.amount), 0);
-  // interest from today to the sale under the real loan terms, plus interest on money still to be spent
-  // (spread evenly until the sale) when it is borrowed: a Kappa loan, or a note not fully released yet
-  const fp = P.fp;
-  const fpSale = finPosition(P.L, P.inv, mgmt.draws, saleDate, P.spend);
-  const borrowedToCome = P.L.kind === "kappa" ? rehabToCome + pmToCome + holdToCome + Math.max(0, extras) : P.L.accrual === "funded" ? fp.undrawn : 0;
-  const futureInt = fp.started || P.L.kind === "kappa" ? (borrowedToCome * num(fp.curRate || P.L.rate) * (toSale / 2)) / 365 : 0;
-  const finToCome = Math.max(0, fpSale.interestDue - fp.interestDue) + Math.max(0, fpSale.invReturn - fp.invReturn) + futureInt;
+  // the plan's arithmetic at this scenario's numbers: what stands in for anything not recorded or entered yet
+  const c = ctx.calc({ purchase: buy.price, repair: rehabIn + rehabToCome, holdMonths: held, arv: price });
+  const holdIn = tot("Holding");
+  const holdToCome = buy.before ? Math.max(0, c.totalHolding - holdIn) : holdDay * toSale;
+  // the purchase: the contract's price and the plan's buying costs, until the ledger has them (the price alone, or only
+  // the earnest money, isn't all of it; the closing statement is)
+  const acqIn = tot("Acquisition");
+  const acqAll = !buy.before && (acqIn > buy.price + 1 || actuals.some((a) => a.tag === "stmt_buy"));
+  const acqToCome = acqAll ? 0 : Math.max(0, buy.price + c.totalBuying - acqIn);
+  const fin = fcFinancing(ctx, { c, buy, t0, days: toSale, saleDate, acqToCome, spread: rehabToCome + pmToCome + holdToCome + Math.max(0, extras) });
+  const notes = [...(acqToCome > 0.5 && !buy.before ? [{ label: acqIn >= buy.price - 1 ? "the closing costs" : "the purchase price and closing costs", amount: acqToCome }] : []), ...fin.notes];
   const sellRecorded = tot("Selling");
   const sellAt = sellingAt ? sellingAt(price) : 0;
   const selling = Math.max(sellAt, sellRecorded);
   const rows = {
-    acquisition: tot("Acquisition"),
+    acquisition: acqIn + acqToCome,
     rehab: rehabIn + rehabToCome,
     pm: pmIn + pmToCome,
-    holding: tot("Holding") + holdToCome,
-    financing: tot("Financing") + finToCome,
+    holding: holdIn + holdToCome,
+    financing: fin.total,
     selling,
     other: tot("Services") - pmIn + tot("Other") + extras,
   };
   const total = Object.values(rows).reduce((t, v) => t + v, 0);
   const profit = price - total;
   const out = saleOutlook({ committed: total - selling + sellRecorded }, actuals, sellingAt, price);
-  const close = mgmt.closing && mgmt.closing.date;
-  const held = close ? finDays(close, saleDate) / months : 0;
-  const g = gradeDeal({ repair: rows.rehab, holdMonths: Math.round(held * 10) / 10, netProfit: profit, purchase: num(mgmt.closing && mgmt.closing.price) || ctx.purchase, arv: price });
+  const g = gradeDeal({ repair: rows.rehab, holdMonths: Math.round(held * 10) / 10, netProfit: profit, purchase: buy.price, arv: price });
   return {
     price, saleDate, rows, total, profit, roc: total > 0 ? profit / total : 0, breakEven: out.breakEven, held, grade: g.grade,
-    toCome: { rehab: rehabToCome, pm: pmToCome, holding: holdToCome, financing: finToCome, selling: Math.max(0, sellAt - sellRecorded), extras },
-    rehabIn, pmIn,
+    rehabIn, pmIn, notes, buy,
   };
 }
 function fcPlan(ctx) {
@@ -119,11 +236,37 @@ function fcPlan(ctx) {
   const price = uwBaseline ? num(uwBaseline.inputs.arv) : num(arv);
   return { price, breakEven: saleOutlook({ committed: total - rows.selling }, [], ctx.sellingAt, price).breakEven, rows, total, profit: num(p.netProfit), roc: total > 0 ? num(p.netProfit) / total : 0, held: uwBaseline ? num(uwBaseline.inputs.holdMonths) : num(holdMonths), grade: uwBaseline ? uwBaseline.grade : grade, saved: !!uwBaseline };
 }
-// the scenario marked as the deal's forecast (or the derived one): what the overview's numbers strip shows
+// the scenario marked as the deal's forecast (or the derived one): the deal's expected profit on every screen
 function fcMain(ctx) {
   const list = fcScenarios(ctx);
   const sc = list.find((s) => s.main) || list[0];
   return { sc, f: fcCompute(sc, ctx) };
+}
+// what selling 30 days later costs, in interest and holding
+const fcMonthCost = (ctx, { sc, f }) => f.profit - fcCompute({ ...sc, price: f.price, saleDate: addDaysISO(f.saleDate, 30) }, ctx).profit;
+// where the forecast's price and date come from, for the screens that show only the result
+const fcSource = (mgmt, sc) => (sc.buyer ? "buyer's contract" : Array.isArray(mgmt.scenarios) && mgmt.scenarios.length ? sc.name || "" : "");
+
+// v151: what a sold deal's profit is still missing: it's final once nothing is. inputs: the deal's analysis.
+function saleMissing({ mgmt, actuals, m, inputs }) {
+  const acts = actuals || [];
+  const sum = (xs) => xs.reduce((t, a) => t + amtOf(a), 0);
+  const out = [];
+  if (!acts.some((a) => a.cat === "Selling")) out.push({ key: "selling", text: "The costs of the sale: commission, title and transfer. Read the sale closing statement, or add them on Expenses." });
+  const fee = pmFeeFor(mgmt, "sold", m),
+    pmIn = sum(acts.filter((a) => a.tag === "pm_fee"));
+  if (fee - pmIn > 1) out.push({ key: "pm", text: `The project manager's balance: ${fmt(fee - pmIn)} of ${fmt(fee)}.` });
+  // the financing: nothing recorded at all though the house was bought with a loan, or an investor whose return isn't there
+  const F = acts.filter((a) => a.cat === "Financing");
+  const fin = mgmt.financing || {};
+  const L = finLenderOf(fin, inputs || {}, m, mgmt);
+  const inv = finInvestorsOf(fin, inputs || {}, m, mgmt).filter((i) => num(i.amount) > 0 && num(i.rate) > 0 && !i.paidBack);
+  const invIn = F.some((a) => a.tag === "investor_return" || /investor/i.test(a.label || ""));
+  if (!F.length && (num(L.note) > 0 || L.kind === "kappa")) out.push({ key: "financing", text: "The financing costs: interest, lender fees and the investors' return." });
+  else if (inv.length && !invIn) out.push({ key: "investor", text: "The investors' return." });
+  const due = acts.filter((a) => a.unpaid);
+  if (due.length) out.push({ key: "unpaid", text: `${due.length} ${due.length === 1 ? "expense" : "expenses"} on the ledger marked not paid yet, ${fmt(sum(due))} (counted in the profit).` });
+  return out;
 }
 
 const FC_ROWS = [
@@ -137,7 +280,44 @@ const FC_ROWS = [
 ];
 const fcSigned = (v) => (v >= 0 ? "+" : "−") + fmt(Math.abs(v));
 
-function ForecastTab({ ctx, setMgmt, addLog }) {
+// a scenario as it's saved: without what was worked out for the screen, and with its own price and date
+const fcOwn = ({ derived, sched, buyer, own, ...s }) => ({ ...s, ...(own || {}) });
+// v151: what the forecast took from the plan, in a line: the whole purchase until it closes, then whatever isn't on the
+// ledger or on the Financing card yet
+function ForecastFrom({ mgmt, f, onGo }) {
+  const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || "");
+  if (f.buy.before) {
+    const on = (mgmt.contract && mgmt.contract.expectedClosing) || "";
+    const typed = !!(mgmt.financing && mgmt.financing.lender);
+    return (
+      <div className="fc-from">
+        <Icon name="contract" size={15} />
+        <span>
+          <b>Not bought yet.</b> The price is {num(mgmt.contract && mgmt.contract.price) > 0 ? "the contract's" : "the plan's"}, {fmt(f.buy.price)}. The buying costs{typed ? " and the holding costs" : ", the holding costs and the financing"} come from the plan, and the time counts from{" "}
+          {on && on === f.buy.start ? `the closing expected on ${fmtDate(on)}` : on ? `today, since the closing expected on ${fmtDate(on)} has passed` : "today, since there's no expected closing date"}.
+        </span>
+      </div>
+    );
+  }
+  if (!f.notes.length) return null;
+  return (
+    <div className="fc-from">
+      <Icon name="calc" size={15} />
+      <span>
+        <b>From the plan until it's entered:</b> {list(f.notes.map((n) => `${n.label} ${fmt(n.amount)}`))}.
+        {onGo && (
+          <React.Fragment>
+            {" "}
+            <button className="link-btn" onClick={() => onGo("expenses")}>
+              Enter it on Expenses
+            </button>
+          </React.Fragment>
+        )}
+      </span>
+    </div>
+  );
+}
+function ForecastTab({ ctx, setMgmt, addLog, onGo }) {
   const today = ctx.today;
   const list = fcScenarios(ctx);
   const plan = fcPlan(ctx);
@@ -146,7 +326,7 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
   // the first change saves the scenarios with the deal (the derived "Expected" one included)
   const save = (fn) =>
     setMgmt((mm) => {
-      const cur = Array.isArray(mm.scenarios) && mm.scenarios.length ? mm.scenarios : list.map(({ derived, sched, ...s }) => ({ ...s, id: s.id === "expected" ? uid() : s.id }));
+      const cur = Array.isArray(mm.scenarios) && mm.scenarios.length ? mm.scenarios : list.map((s) => ({ ...fcOwn(s), id: s.id === "expected" ? uid() : s.id }));
       return { ...mm, scenarios: fn(cur) };
     });
   const upd = (i, patch) => save((cur) => cur.map((s, j) => (j === i ? { ...s, ...patch } : s)));
@@ -154,9 +334,9 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
   const add = (from) =>
     save((cur) => {
       if (cur.length >= FC_MAX) return cur;
+      // one started from the buyer's contract keeps its price and date as plain numbers
       const base = { ...(from || main.sc) };
-      delete base.derived;
-      delete base.sched;
+      ["derived", "sched", "buyer", "own", "ownSale"].forEach((k) => delete base[k]);
       const names = ["Conservative", "Best case", "Worst case", "Scenario"];
       const name = from ? `${from.name} (copy)` : names.find((n) => !cur.some((s) => s.name === n)) || `Scenario ${cur.length + 1}`;
       return [...cur, { ...base, id: uid(), name, main: false, extras: (base.extras || []).map((x) => ({ ...x, id: uid() })) }];
@@ -171,8 +351,10 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
     save((cur) => cur.map((s, j) => ({ ...s, main: j === i })));
     addLog && addLog(`Forecast set to the "${list[i].name}" scenario`);
   };
-  const reset = (i) => upd(i, fcDefaults(ctx));
+  const reset = (i) => upd(i, { ...fcDefaults(ctx), ownSale: undefined });
   const schedAvail = fcSchedSale(ctx);
+  const buyer = fcBuyer(ctx);
+  const onOf = (d) => (d ? ` on ${fmtDate(d)}` : "");
   // sensitivity of the forecast scenario: sale price × rehab
   const priceSteps = [-0.1, -0.05, 0, 0.05];
   const rehabSteps = [0, 0.1, 0.2];
@@ -187,7 +369,7 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
         </span>
         <div className="fc-head-t">
           <h2>Forecast</h2>
-          <p>What the deal makes from here: the actual costs so far, plus each scenario's assumptions until the sale. The Flip analysis stays the plan you bought on.</p>
+          <p>What the deal makes from here: the actual costs so far, plus each scenario's assumptions until the sale. The Flip analysis stays the plan you bought on. The scenario marked Forecast is the deal's profit on every screen.</p>
         </div>
         {list.length < FC_MAX && (
           <button style={btnGhost()} onClick={() => add(null)}>
@@ -195,6 +377,7 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
           </button>
         )}
       </div>
+      <ForecastFrom mgmt={ctx.mgmt} f={main.f} onGo={onGo} />
 
       <div className="fc-cards">
         {res.map(({ sc, f }, i) => (
@@ -212,18 +395,40 @@ function ForecastTab({ ctx, setMgmt, addLog }) {
             <div className={"fc-profit " + gradeTone(f.grade)}>
               <span>Net profit</span>
               <b className={f.profit < 0 ? "neg" : ""}>{fmt(f.profit)}</b>
-              <em className={f.profit - plan.profit < 0 ? "neg" : "pos"}>{fcSigned(f.profit - plan.profit)} vs plan · grade {f.grade}</em>
+              <em className={f.profit - plan.profit < 0 ? "neg" : "pos"}>{fcSigned(f.profit - plan.profit)} vs plan · grade {f.grade === "REJECT" ? "Reject" : f.grade}</em>
             </div>
             <div className="fc-fields">
               <label>
                 Sale price
-                <FinNum value={sc.price} onCommit={(v) => upd(i, { price: v })} prefix="$" label="Sale price" />
+                {sc.buyer && sc.buyer.price > 0 ? <b className="fc-ro">{fmt(sc.price)}</b> : <FinNum value={sc.price} onCommit={(v) => upd(i, { price: v })} prefix="$" label="Sale price" />}
               </label>
               <label>
                 Sale date
-                <input type="date" value={sc.saleDate || ""} onChange={(e) => e.target.value && upd(i, { saleDate: e.target.value, saleFrom: undefined })} aria-label="Sale date" />
+                {sc.buyer && sc.buyer.date ? (
+                  <b className="fc-ro">{fmtDate(f.saleDate)}</b>
+                ) : (
+                  <input type="date" value={sc.saleDate || ""} onChange={(e) => e.target.value && upd(i, { saleDate: e.target.value, saleFrom: undefined })} aria-label="Sale date" />
+                )}
               </label>
-              {sc.sched ? (
+              {sc.buyer ? (
+                <div className="fc-sched on fc-buy">
+                  <Icon name="contract" size={14} />
+                  <span>
+                    From the buyer's contract{sc.buyer.date && f.saleDate !== sc.buyer.date ? `, closing ${fmtDate(sc.buyer.date)} (passed)` : ""}. This scenario had {fmt(sc.own.price)}
+                    {onOf(sc.own.saleDate)}.
+                  </span>
+                  <button className="link-btn fc-sched-off" onClick={() => upd(i, { ownSale: true })} title="Keep this scenario's own price and date, and stop following the buyer's contract">
+                    Unlink
+                  </button>
+                </div>
+              ) : sc.main && buyer && sc.ownSale ? (
+                <div className="fc-sched">
+                  <Icon name="contract" size={14} />
+                  <button className="link-btn fc-sched-use" onClick={() => upd(i, { ownSale: undefined })}>
+                    From the buyer's contract: {[buyer.price > 0 ? fmt(buyer.price) : "", buyer.date ? fmtDate(buyer.date) : ""].filter(Boolean).join(", ")}
+                  </button>
+                </div>
+              ) : sc.sched ? (
                 <div className="fc-sched on">
                   <Icon name="gantt" size={14} />
                   <span>

@@ -1,11 +1,19 @@
 // ============================================================================
 // v26 — PIPELINE UI (part B): Portfolio home screen
 // ============================================================================
+// [label, value, color, a smaller note after it]
+// v151: the profit is the one every dashboard shows (dealProfit): an active deal's forecast, with its plan
+const profitRow = (s) => {
+  const v = dealProfit(s);
+  const active = ACTIVE_STAGES.includes(s.st);
+  const plan = dealPlan(s);
+  return [active ? "Forecast profit" : "Projected profit", v == null ? (dealWaiting(s) ? "Reading…" : "Not completed") : fmt(v), v > 0 ? T.green : v == null ? null : T.red, active && v != null && plan != null && Math.abs(plan - v) >= 1 ? `plan ${fmtK(plan)}` : ""];
+};
 function cardRows(s, today) {
   const st = s.st;
   if (st === "analyzing")
     return [
-      ["Projected profit", fmt(s.np), s.np > 0 ? T.green : T.red],
+      profitRow(s),
       ["Buy / ARV", `${fmtK(s.pp)} / ${fmtK(s.arv)}`],
       s.oa ? ["Last offer", `${fmt(s.oa)}${s.os ? `, ${s.os}` : ""}`] : ["Source", s.src || "—"],
     ];
@@ -14,7 +22,7 @@ function cardRows(s, today) {
     return [
       ["Closing", s.ecd ? `${fmtDateShort(s.ecd)}, ${relDays(dc)}` : "—", dc != null && dc < 0 ? T.red : dc != null && dc <= 7 ? T.amber : null],
       ["Contract price", fmt(s.cp || s.pp)],
-      ["Projected profit", fmt(s.np), s.np > 0 ? T.green : T.red],
+      profitRow(s),
     ];
   }
   if (st === "market") {
@@ -22,7 +30,8 @@ function cardRows(s, today) {
     return [
       ["On market", dom != null ? `${dom} day${dom === 1 ? "" : "s"}` : "—", dom > 60 ? T.red : dom > 30 ? T.amber : null],
       ["List price", s.olp && s.olp !== s.lp ? `${fmt(s.lp)} (was ${fmtK(s.olp)})` : fmt(s.lp)],
-      s.bcd ? ["Sale pending", s.bec ? `closing ${fmtDateShort(s.bec)}` : "under contract", T.green] : ["Projected profit", fmt(s.np), s.np > 0 ? T.green : T.red],
+      ...(s.bcd ? [["Sale pending", s.bec ? `closing ${fmtDateShort(s.bec)}` : "under contract", T.green]] : []),
+      profitRow(s),
     ];
   }
   if (st === "sold") {
@@ -30,7 +39,7 @@ function cardRows(s, today) {
     const v = s.ap != null && plan != null ? s.ap - plan : null;
     const months = s.acd && s.sd ? monthsBetween(s.acd, s.sd) : null;
     return [
-      ["Actual profit", s.ap != null ? fmt(s.ap) : "—", s.ap > 0 ? T.green : T.red],
+      ["Actual profit", s.ap != null ? fmt(s.ap) : "—", s.ap > 0 ? T.green : T.red, s.nf ? "not final" : ""],
       ["vs plan", v != null ? (v >= 0 ? "+" : "") + fmt(v) : "—", v != null ? (v >= 0 ? T.green : T.red) : null],
       ["Sold", `${fmtDate(s.sd)}${months != null ? `, ${months.toFixed(1)} mo` : ""}`],
     ];
@@ -74,8 +83,8 @@ function DealCard({ d, today, onOpen }) {
             {att.length} {att.length === 1 ? "alert" : "alerts"}
           </span>
         )}
-        <span className={"dc-grade " + gradeTone(s.gr)} title="Deal grade">
-          {s.gr === "REJECT" ? "Reject" : s.gr}
+        <span className={"dc-grade " + gradeTone(dealGrade(s))} title={s.fgr ? `The forecast's grade; the plan it was bought on: ${dealPlanGrade(s) === "REJECT" ? "Reject" : dealPlanGrade(s)}` : "Deal grade"}>
+          {dealGrade(s) === "REJECT" ? "Reject" : dealGrade(s)}
         </span>
       </div>
       <div style={{ minWidth: 0 }}>
@@ -113,13 +122,25 @@ function DealCard({ d, today, onOpen }) {
                   : "Not started"}
             </b>
           </div>
+          {[profitRow(s)].map(([k, v, c, note]) => (
+            <div key={k} className="dc-row">
+              <span>{k}</span>
+              <b style={{ color: c === T.red ? c : undefined }}>
+                {v}
+                {note && <small>{note}</small>}
+              </b>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="dc-rows">
-          {cardRows(s, today).map(([k, v, c]) => (
+          {cardRows(s, today).map(([k, v, c, note]) => (
             <div key={k} className="dc-row">
               <span>{k}</span>
-              <b style={{ color: c === T.green ? undefined : c || undefined }}>{v}</b>
+              <b style={{ color: c === T.green ? undefined : c || undefined }}>
+                {v}
+                {note && <small>{note}</small>}
+              </b>
             </div>
           ))}
         </div>

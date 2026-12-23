@@ -248,7 +248,7 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
   if (!inc && ratioPct != null) {
     how = `${ratioPct}% of target earns ${deal.initialGrade === "Reject" ? "Reject" : deal.initialGrade}`;
     how += adjText ? `; ${adjText} makes it ${deal.finalLetter}.` : ".";
-    if (deal.grade === "REJECT") how += ` Needs ${fmt(Math.max(0, deal.threshold * 0.6 - m.netProfit))} more profit to clear Reject.`;
+    if (deal.grade === "REJECT") how += ` Needs ${fmt(Math.max(0, deal.clear - m.netProfit))} more profit to clear Reject.`;
   }
   return (
     <aside className="rail">
@@ -266,7 +266,7 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
       <div className={"rail-profit" + (!inc && m.netProfit > 0 ? " pos" : "")} style={{ color: inc ? T.txtMute : m.netProfit > 0 ? T.txt : T.red }}>
         {inc ? "—" : fmt(m.netProfit)}
       </div>
-      <div className="rail-stats">
+      <div className={"rail-stats" + (!inc && m.kappaLoan > 0 ? " two" : "")}>
         <div title="Net profit divided by the total all-in project cost.">
           <span>ROI</span>
           <b>{inc ? "—" : pct(m.roi)}</b>
@@ -277,10 +277,20 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
           <b style={{ color: maoTone }}>{inc ? "—" : mao.target == null ? "None" : fmt(mao.target)}</b>
           <em>{inc ? "" : mao.walk != null ? `walk away above ${fmtK(mao.walk)}` : "no price works"}</em>
         </div>
-        <div title="Kappa's own out-of-pocket cash: interest, draw fees, holding, the project manager and any closing gap the investor doesn't cover.">
+        {/* v151: with what Kappa lends the deal, on a line of its own */}
+        <div className={!inc && m.kappaLoan > 0 ? "rail-kc" : ""} title="Kappa's money in the deal: what Kappa lends it (the internal rehab loan, and the purchase loan when Kappa is the lender), and the rest out of pocket: interest, draw fees, holding, the project manager and any closing gap the investor doesn't cover.">
           <span>Kappa cash</span>
-          <b>{inc ? "—" : fmt(m.cashIn)}</b>
-          <em>out of pocket</em>
+          <b>{inc ? "—" : fmt(m.kappaCash)}</b>
+          {!inc && m.kappaLoan > 0 ? (
+            <React.Fragment>
+              <em>Lent by Kappa</em>
+              <em className="v">{fmt(m.kappaLoan)}</em>
+              <em>Other cash, out of pocket</em>
+              <em className="v">{fmt(m.cashIn)}</em>
+            </React.Fragment>
+          ) : (
+            <em>out of pocket</em>
+          )}
         </div>
       </div>
       {arv > 0 && total > 0 && (

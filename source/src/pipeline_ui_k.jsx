@@ -98,7 +98,9 @@ function saleOutlook(P, actuals, sellingAt, price) {
 }
 
 // ---------- the numbers strip at the top of the project overview ----------
-function KpiStrip({ P, uw, m, uwBaseline, grade, actuals, position, mgmt, actualSale, stage, today }) {
+// ctx: the forecast's (fcCtxOf), so the profit here is the Forecast tab's
+function KpiStrip({ ctx, actualSale, stage }) {
+  const { P, uw, m, uwBaseline, grade, actuals, mgmt, today } = ctx;
   const close = (mgmt.closing && mgmt.closing.date) || "";
   if (!close || close > today || stage === "dead") return null;
   const plan = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
@@ -130,13 +132,12 @@ function KpiStrip({ P, uw, m, uwBaseline, grade, actuals, position, mgmt, actual
     tile("Profit at analysis", fmt(plan), planHint);
     tile("Spent so far", fmt(P.paid), P.owedTotal > 0.5 ? `+ ${fmt(P.owedTotal)} owed, not paid yet` : "Nothing owed");
     tile("Paying interest on", fp.started && fp.accruingOn > 0 ? fmt(fp.accruingOn) : "—", fp.started && fp.accruingOn > 0 ? `${finPctLabel(fp.curRate / 12)} a month, ${fmt2(fp.perDay)} a day` : "No loan accruing", fp.pastMaturity ? "neg" : "");
-    if (position) {
+    if (FC_STAGES.includes(stage)) {
       // the deal's forecast scenario (Forecast tab): actual costs so far, its assumptions until the sale
-      const ctx = { P, actuals, mgmt, uw, m, sellingAt: position.sellingAt, position, today, uwBaseline, holdMonths: uw.holdMonths, grade, purchase: m.purchase };
       const { sc, f } = fcMain(ctx);
-      const named = Array.isArray(mgmt.scenarios) && mgmt.scenarios.length > 0;
+      const from = fcSource(mgmt, sc);
       const why = `${fmt(f.price)} sale on ${fmtDate(f.saleDate)} − ${fmt(f.total)} total cost: ${FC_ROWS.filter(([k]) => f.rows[k]).map(([k, l]) => `${l.toLowerCase()} ${fmt(f.rows[k])}`).join(", ")}`;
-      tiles.push({ k: "Projected profit at sale", v: fmt(f.profit), h: `${signed(f.profit - plan)} vs plan${named ? `, ${sc.name}` : `, sale ${fmtDate(f.saleDate)}`}`, tone: f.profit < 0 ? "neg" : "", htone: f.profit - plan < 0 ? "neg" : "pos", title: why });
+      tiles.push({ k: "Projected profit at sale", v: fmt(f.profit), h: `${signed(f.profit - plan)} vs plan${from ? `, ${from}` : `, sale ${fmtDate(f.saleDate)}`}`, tone: f.profit < 0 ? "neg" : "", htone: f.profit - plan < 0 ? "neg" : "pos", title: why });
       tile("Break-even price", fmt(f.breakEven), f.price > 0 ? `${signed(f.price - f.breakEven)} cushion at ${fmt(f.price)}` : "", "", f.price < f.breakEven ? "neg" : "");
     }
     tile("Each extra day costs", fmt(intDay + holdDay), heldHint, "", over ? "warn" : "");

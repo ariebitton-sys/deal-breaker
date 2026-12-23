@@ -562,10 +562,8 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
 }
 
 // ---------- the money panels, now on Expenses ----------
-function MoneyStrip({ actuals, mgmt, uw, m, stage, uwBaseline, grade, position, actualSale }) {
-  const today = todayISO();
-  const P = positionToday({ actuals, mgmt, uw: uw || {}, m, stage, today });
-  return <KpiStrip P={P} uw={uw || {}} m={m} uwBaseline={uwBaseline} grade={grade} actuals={actuals} position={position} mgmt={mgmt} actualSale={actualSale} stage={stage} today={today} />;
+function MoneyStrip({ ctx, stage, actualSale }) {
+  return <KpiStrip ctx={ctx} actualSale={actualSale} stage={stage} />;
 }
 function FinancingPanel({ mgmt, setMgmt, uw, m, stage, actuals, addLog }) {
   const today = todayISO();

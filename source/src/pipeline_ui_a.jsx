@@ -261,9 +261,15 @@ function StageMenu({ prev, canKill, onAction }) {
 
 // ---------- Stage transition modal ----------
 function TransitionModal({ kind, ctx, onConfirm, onClose }) {
-  const { mgmt, purchase, arv, holdMonths, m, actuals, stage, preview, rehabFunding, intRateRehab, intRatePurchase } = ctx;
+  const { mgmt, purchase, arv, holdMonths, m, actuals, stage, preview, rehabFunding, intRateRehab, intRatePurchase, inputs } = ctx;
   const t = todayISO();
   const hasTag = (tag) => (actuals || []).some((a) => a.tag === tag);
+  // v151: the loan as entered on the Financing card (else the plan's). When Kappa is the lender it pays for everything
+  // as it's spent, so there's one interest line, on what was really paid and from the day it was
+  const saleL = finLenderOf(mgmt.financing || {}, inputs || {}, m, mgmt);
+  const saleInv = finInvestorsOf(mgmt.financing || {}, inputs || {}, m, mgmt);
+  const kappaLender = saleL.kind === "kappa";
+  const loanAt = (date) => finPosition(saleL, saleInv, mgmt.draws, date, finSpend(actuals));
   const [f, setF] = useState(() => {
     switch (kind) {
       case "contract":
@@ -301,7 +307,9 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           salePrice: num(mgmt.buyer.price) || num(mgmt.listing.price) || arv || 0,
           addInvestor: !hasTag("investor_return") && invRet > 0,
           investorAmt: Math.round(invRet),
-          addRehabInt: rehabFunding !== "draws" && !hasTag("rehab_loan_interest") && m.loanAmountRehab > 0,
+          addKappaInt: kappaLender && !hasTag("kappa_loan_interest"),
+          kappaIntAmt: null,
+          addRehabInt: !kappaLender && rehabFunding !== "draws" && !hasTag("rehab_loan_interest") && m.loanAmountRehab > 0,
           rehabIntAmt: null,
           addPurchInt: false,
           purchIntAmt: null,
@@ -310,6 +318,8 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
       }
       case "dead":
         return { reason: DEAD_REASONS[0], note: "" };
+      case "back":
+        return { dropSale: true, dropStmt: false };
       default:
         return {};
     }
@@ -319,10 +329,16 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   // sold: interest actually accrued from purchase closing to the sale
   const heldFrom = mgmt.closing.date || mgmt.contract.expectedClosing || mgmt.contract.date;
   const heldMonths = kind === "sold" ? monthsBetween(heldFrom, f.saleDate) : null;
-  const autoRehabInt = heldMonths != null ? Math.round(((m.loanAmountRehab || 0) * intRateRehab) / 12 * Math.max(0, heldMonths)) : 0;
-  const autoPurchInt = heldMonths != null ? Math.round(((m.loanAmountPurchase || 0) * intRatePurchase) / 12 * Math.max(0, heldMonths)) : 0;
+  // v151: Kappa's rehab loan is what the rehab really cost (its share of the plan's), not the estimate
+  const rehabIn = sumActuals(actuals, "Rehab / Construction");
+  const rehabLoan = rehabIn > 0 && m.repair > 0 ? rehabIn * ((m.loanAmountRehab || 0) / m.repair) : m.loanAmountRehab || 0;
+  const autoRehabInt = heldMonths != null ? Math.round((rehabLoan * intRateRehab) / 12 * Math.max(0, heldMonths)) : 0;
+  const loanSale = kind === "sold" && f.saleDate ? loanAt(f.saleDate) : null;
+  const autoPurchInt = saleL.real && loanSale ? Math.round(loanSale.interestDue) : heldMonths != null ? Math.round(((m.loanAmountPurchase || 0) * intRatePurchase) / 12 * Math.max(0, heldMonths)) : 0;
+  const autoKappaInt = kappaLender && loanSale ? Math.round(loanSale.interestDue) : 0;
   const rehabIntAmt = f.rehabIntAmt == null ? autoRehabInt : f.rehabIntAmt;
   const purchIntAmt = f.purchIntAmt == null ? autoPurchInt : f.purchIntAmt;
+  const kappaIntAmt = f.kappaIntAmt == null ? autoKappaInt : f.kappaIntAmt;
   let valid = true,
     title = "",
     body = null,
@@ -347,8 +363,8 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           </CheckRow>
         )}
         <Note>
-          The underwriting will be saved as the <b>original underwriting</b> ({pv.grade}, {fmt(pv.netProfit)} projected profit). Later edits
-          update the current forecast only; the final results always compare against this snapshot.
+          The underwriting will be saved as the <b>original underwriting</b> ({pv.grade}, {fmt(pv.netProfit)} projected profit). Later edits to the
+          Flip analysis don't change it: the forecast and the final results always compare against this snapshot.
         </Note>
       </React.Fragment>
     );
@@ -411,25 +427,32 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           <Field label="Final sale price (gross)" value={f.salePrice} onChange={set("salePrice")} prefix="$" step={1000} accent={meta.color} />
         </div>
         <div style={subHead(T.violet)}>Financing costs not on the closing statement</div>
-        {m.investorInterest > 0 && (
+        {(m.investorInterest > 0 || f.investorAmt > 0) && (
           <CheckRow checked={f.addInvestor} onChange={set("addInvestor")} disabled={hasTag("investor_return")}>
             Log investor return {fmt(f.investorAmt)} (Financing){hasTag("investor_return") ? " — already logged" : ""}
           </CheckRow>
         )}
-        {rehabFunding !== "draws" && m.loanAmountRehab > 0 && (
+        {kappaLender && (
+          <CheckRow checked={f.addKappaInt} onChange={set("addKappaInt")} disabled={hasTag("kappa_loan_interest")}>
+            Log the interest on Kappa's loan, {fmt(kappaIntAmt)} — {finPctLabel(saleL.rate)} a year on what Kappa paid for the deal, each amount from the day it was paid until the sale
+            {hasTag("kappa_loan_interest") ? " — already logged" : ""}
+          </CheckRow>
+        )}
+        {!kappaLender && rehabFunding !== "draws" && m.loanAmountRehab > 0 && (
           <CheckRow checked={f.addRehabInt} onChange={set("addRehabInt")} disabled={hasTag("rehab_loan_interest")}>
-            Log internal rehab-loan interest {fmt(rehabIntAmt)} — {fmt(m.loanAmountRehab)} at {(intRateRehab * 100).toFixed(2).replace(/\.?0+$/, "")}% for{" "}
+            Log internal rehab-loan interest {fmt(rehabIntAmt)} — {fmt(rehabLoan)} at {(intRateRehab * 100).toFixed(2).replace(/\.?0+$/, "")}% for{" "}
             {heldMonths != null ? heldMonths.toFixed(1) : "?"} months{hasTag("rehab_loan_interest") ? " — already logged" : ""}
           </CheckRow>
         )}
-        {m.loanAmountPurchase > 0 && (
+        {!kappaLender && m.loanAmountPurchase > 0 && (
           <CheckRow checked={f.addPurchInt} onChange={set("addPurchInt")} disabled={hasTag("purchase_loan_interest")}>
-            Log lender interest {fmt(purchIntAmt)} for {heldMonths != null ? heldMonths.toFixed(1) : "?"} months — only if it isn't on the sale
+            Log lender interest {fmt(purchIntAmt)}{saleL.real ? ", owed on the loan at the sale" : ` for ${heldMonths != null ? heldMonths.toFixed(1) : "?"} months`} — only if it isn't on the sale
             closing statement or already logged monthly
           </CheckRow>
         )}
-        {(f.addRehabInt || f.addPurchInt) && (
+        {(f.addKappaInt || f.addRehabInt || f.addPurchInt) && (
           <div className="field-grid-2" style={grid2}>
+            {f.addKappaInt && <Field label="Kappa's loan interest" value={kappaIntAmt} onChange={set("kappaIntAmt")} prefix="$" />}
             {f.addRehabInt && <Field label="Rehab-loan interest" value={rehabIntAmt} onChange={set("rehabIntAmt")} prefix="$" />}
             {f.addPurchInt && <Field label="Lender interest" value={purchIntAmt} onChange={set("purchIntAmt")} prefix="$" />}
           </div>
@@ -438,6 +461,22 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           Next, read the sale closing statement with AI so commissions, title and transfer fees go to the Actuals Ledger
           {hasTag("stmt_sell") ? " — one was already imported" : ""}
         </CheckRow>
+        {(() => {
+          // v151: what will still be missing from the profit after this, so nobody takes the first number as the last one
+          const fin = (tag) => ({ cat: "Financing", tag, amount: 1, label: "" });
+          const after = [...(actuals || []), ...(f.addInvestor ? [fin("investor_return")] : []), ...(f.addKappaInt ? [fin("kappa_loan_interest")] : []), ...(f.addRehabInt ? [fin("rehab_loan_interest")] : []), ...(f.addPurchInt ? [fin("purchase_loan_interest")] : [])];
+          const miss = saleMissing({ mgmt, actuals: after, m, inputs }).filter((x) => x.key !== "selling" || !f.readStmt);
+          return miss.length ? (
+            <Note tone={T.amber}>
+              The profit will say <b>Not final</b> until {miss.length === 1 ? "this is" : "these are"} on the ledger:
+              <ul className="miss-list">
+                {miss.map((x) => (
+                  <li key={x.key}>{x.text}</li>
+                ))}
+              </ul>
+            </Note>
+          ) : null;
+        })()}
       </React.Fragment>
     );
   } else if (kind === "dead") {
@@ -455,13 +494,28 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
     const prev = STAGES[stageIdx(stage) - 1];
     title = `Move back to ${prev ? prev.label.toLowerCase() : ""}?`;
     cta = "Move back";
+    // v151: what the sale put on the ledger: left there, a second sale found it "already logged" and didn't add the rest
+    const added = stage === "sold" ? (actuals || []).filter((a) => SALE_TAGS.includes(a.tag)) : [];
+    const stmt = stage === "sold" ? (actuals || []).filter((a) => a.tag === "stmt_sell") : [];
     body = (
-      <Note tone={T.amber}>
-        Dates and details you've recorded stay as they are.
-        {prev && prev.key === "analyzing"
-          ? " The Original Underwriting snapshot will be cleared and re-taken the next time the deal goes under contract."
-          : ""}
-      </Note>
+      <React.Fragment>
+        <Note tone={T.amber}>
+          {stage === "sold" ? "The sale's price and date are cleared. Everything else you've recorded stays as it is." : "Dates and details you've recorded stay as they are."}
+          {prev && prev.key === "analyzing"
+            ? " The Original Underwriting snapshot will be cleared and re-taken the next time the deal goes under contract."
+            : ""}
+        </Note>
+        {added.length > 0 && (
+          <CheckRow checked={f.dropSale} onChange={set("dropSale")}>
+            Remove what the sale added to the ledger, so the next sale works it out again: {added.map((a) => `${entryTitle(a).title} ${fmt(amtOf(a))}`).join(", ")}
+          </CheckRow>
+        )}
+        {stmt.length > 0 && (
+          <CheckRow checked={f.dropStmt} onChange={set("dropStmt")}>
+            Remove the {stmt.length} {stmt.length === 1 ? "line" : "lines"} read from the sale closing statement too, {fmt(stmt.reduce((n, a) => n + amtOf(a), 0))}: only if that sale didn't go through
+          </CheckRow>
+        )}
+      </React.Fragment>
     );
   } else if (kind === "restore") {
     const to = stageMeta((mgmt.dead && mgmt.dead.fromStage) || "analyzing");
@@ -482,7 +536,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           </button>
           <button
             disabled={!valid}
-            onClick={() => onConfirm({ ...f, rehabIntAmt, purchIntAmt })}
+            onClick={() => onConfirm({ ...f, rehabIntAmt, purchIntAmt, kappaIntAmt })}
             style={{
               ...bs(valid ? (kind === "dead" ? T.red : meta.color) : T.glass, valid ? "#fff" : T.txtMute),
               border: "none",
@@ -604,7 +658,25 @@ function GoneBanner({ gone, dirty, onRestore, onKeepNew, onLeave }) {
 }
 
 // ---------- Original-underwriting banner (Underwrite tab) ----------
-function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreeze }) {
+// v151: result: what the deal is expected to make now (the Forecast tab's profit), or what it made once sold. The numbers
+// on the Flip analysis are not the forecast: they used to be called that here, beside another number on the Forecast tab
+function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreeze, result, onForecast }) {
+  const now = !result ? null : result.sold ? (
+    <React.Fragment>
+      {" "}
+      The deal made <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(result.profit)}</b>.
+    </React.Fragment>
+  ) : (
+    <React.Fragment>
+      {" "}
+      The deal's forecast is <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(result.profit)}</b>
+      {result.name ? ` (${result.name})` : ""}, on the{" "}
+      <button className="link-btn" onClick={onForecast}>
+        Forecast tab
+      </button>
+      .
+    </React.Fragment>
+  );
   // a deal past analysis that never froze a plan (it skipped "under contract", or predates v40)
   if (!uwBaseline)
     return stage && stage !== "analyzing" && stage !== "dead" && onFreeze ? (
@@ -613,7 +685,8 @@ function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreez
           <Icon name="alert" size={18} stroke={2} />
         </span>
         <div style={{ flex: "1 1 300px", fontSize: "calc(14.5px * var(--fs, 1))", color: T.txtDim, lineHeight: 1.5 }}>
-          <b style={{ color: T.txt, fontWeight: 600 }}>No original plan is saved for this deal.</b> Save the current numbers ({fmt(current)}, {grade}) as the plan first, then update the forecast; the overview and dashboards will show the change against it.
+          <b style={{ color: T.txt, fontWeight: 600 }}>No original plan is saved for this deal.</b> Save the current numbers ({fmt(current)}, {grade}) as the plan; the overview and dashboards will show the change against it.
+          {now}
         </div>
         <button onClick={onFreeze} title="Freeze the current underwriting as this deal's original plan" style={btnGhost()}>
           <Icon name="save" size={14} /> Save as original plan
@@ -633,15 +706,16 @@ function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreez
         {changed ? (
           <React.Fragment>
             {" "}
-            The current forecast is <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(current)}</b> ({grade}),{" "}
+            The numbers on this page now give <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(current)}</b> ({grade}),{" "}
             <b style={{ color: diff >= 0 ? T.green : T.red, fontWeight: 600 }}>
               {fmt(Math.abs(diff))} {diff >= 0 ? "better" : "worse"}
             </b>
             .
           </React.Fragment>
         ) : (
-          " The current forecast matches it."
+          " The numbers on this page match it."
         )}
+        {now}
       </div>
       {stage === "contract" && (
         <button onClick={onRefreeze} title="Renegotiated during the contract period? Replace the original underwriting with the current numbers." style={btnGhost()}>

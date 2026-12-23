@@ -56,6 +56,12 @@ function upcomingFor(deals, today, days = 14) {
     }
     if (s.st === "rehab") add(s.rte, "Rehab target completion");
     if (s.st === "market" && s.bcd) add(s.bec, "Sale closing");
+    // v151: when the loan is due; and for a deal from an email, the last day for offers and the visits
+    if (ACTIVE_STAGES.includes(s.st)) add(s.lm, "Loan due back to the lender");
+    if (s.st === "analyzing") {
+      add(s.fdu, "Offers due", true);
+      String(s.fsh || "").split(",").forEach((x) => add(x, "Showing", true));
+    }
   });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -552,7 +558,11 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
       localStorage.setItem(DASH_LAYOUT_KEY, v);
     } catch (e) {}
   };
-  useEffect(() => setStageF("all"), [filter]);
+  // v151: another dashboard starts without the last one's search too (it hid deals there)
+  useEffect(() => {
+    setStageF("all");
+    setQ("");
+  }, [filter]);
   const today = todayISO();
   const year = today.slice(0, 4);
   const isDup = dupDeals(files);
@@ -566,7 +576,7 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   const ql = q.trim().toLowerCase();
   let shown = mine.filter((d) => (stageF === "all" || (d.s && d.s.st === stageF)) && (!ql || d.f.name.toLowerCase().includes(ql)));
   const stageOrder = (d) => (d.s ? (d.s.st === "dead" ? 9 : stageIdx(d.s.st)) : 10);
-  const profitOf = (s) => (s ? (s.ap != null ? s.ap : s.np) : null);
+  const profitOf = dealProfit;
   const hRank = (d) => (d.h ? { risk: 0, watch: 1, ok: 2 }[d.h.key] : 3);
   shown = [...shown].sort((a, b) => {
     if (sort === "profit") return (profitOf(b.s) ?? -1e12) - (profitOf(a.s) ?? -1e12);
@@ -659,13 +669,22 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
     capital > 0 && capKnown ? (
       <CapitalSplit cap={cap} total={capital} rows={capRows} />
     ) : null;
-  const projected = active.reduce((t, s) => t + (s.np || 0), 0);
-  const planned = active.filter((s) => s.bnp != null);
-  const planDelta = planned.reduce((t, s) => t + ((s.np || 0) - s.bnp), 0);
-  const planPill = planned.length && Math.round(planDelta) !== 0 ? `${planDelta > 0 ? "↑" : "↓"} ${fmt(Math.abs(planDelta))} ${planDelta > 0 ? "above" : "below"} plan` : null;
+  // v151: the active deals' forecasts, against the plans they were bought on
+  const projected = active.reduce((t, s) => t + (dealProfit(s) || 0), 0);
+  const planned = active.filter((s) => dealPlan(s) != null);
+  const planSum = planned.reduce((t, s) => t + dealPlan(s), 0);
+  const planDelta = planned.reduce((t, s) => t + (dealProfit(s) || 0), 0) - planSum;
+  const planPill = !planned.length ? null : Math.round(planDelta) === 0 ? "as planned" : `${planDelta > 0 ? "↑" : "↓"} ${fmt(Math.abs(planDelta))} ${planDelta > 0 ? "above" : "below"} the ${fmt(planSum)} plan`;
+  const planTone = planPill ? (planDelta >= -0.5 ? "green" : "red") : null;
+  const reading = active.some(dealWaiting);
+  const fcTile = (rest) => (reading ? ["Forecast profit", "…", "reading the forecasts"] : ["Forecast profit", fmt(projected), planPill || rest, projected < 0, false, null, planTone]);
   const sold = S.filter((s) => s.st === "sold");
   const soldYr = sold.filter((s) => (s.sd || "").startsWith(year));
   const realized = soldYr.reduce((t, s) => t + (s.ap || 0), 0);
+  // v151: with last year's beside it, so January doesn't start from an empty page
+  const soldLast = sold.filter((s) => (s.sd || "").startsWith(String(Number(year) - 1)));
+  const lastYr = soldLast.length ? `${fmt(soldLast.reduce((t, s) => t + (s.ap || 0), 0))} in ${Number(year) - 1}` : "";
+  const notFinal = sold.filter((s) => s.nf > 0).length;
   const flips = sold.filter((s) => s.acd && s.sd).map((s) => daysBetween(s.acd, s.sd));
   const avgDays = flips.length ? Math.round(flips.reduce((a, b) => a + b, 0) / flips.length) : null;
   const cnt = (st) => S.filter((s) => s.st === st).length;
@@ -678,21 +697,21 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
     overview: [
       ["Active projects", String(active.length), `${cnt("analyzing")} properties in analysis`],
       ["Capital deployed", fmt(capital), "spent so far plus deposits", false, false, capSplit],
-      ["Forecast profit", fmt(projected), planPill || "active projects", projected < 0, false, null, planPill ? (planDelta > 0 ? "green" : "red") : null],
-      [`Realized in ${year}`, fmt(realized), soldYr.length ? `${soldYr.length} sold this year` : "No sales yet this year", realized < 0],
+      fcTile("active projects"),
+      [`Realized in ${year}`, fmt(realized), [soldYr.length ? `${soldYr.length} sold this year` : "No sales yet this year", lastYr].filter(Boolean).join(", "), realized < 0],
       ["Days to flip", avgDays != null ? String(avgDays) : "—", flips.length ? `average of ${flips.length} sold` : "Average after the first sale"],
     ],
     leads: [
       ["Properties", String(leads.length), "being analyzed"],
-      ["Grade B- or better", String(leads.filter((s) => /^[AB]/.test(s.gr || "")).length), "meet or beat the target"],
+      ["Grade B- or better", String(leads.filter((s) => /^[AB]/.test(s.gr || "")).length), "close to the target or above it"],
       ["Offers out", String(leads.filter((s) => s.oa && /sent|counter/i.test(s.os || "")).length), "sent or countered"],
-      ["Projected profit", fmt(leads.reduce((t, s) => t + Math.max(0, s.np || 0), 0)), "if every one closes"],
+      ["Projected profit", fmt(leads.reduce((t, s) => t + Math.max(0, dealProfit(s) || 0), 0)), "if every one closes"],
     ],
     active: [
       ["Active projects", String(active.length), ["contract", "rehab", "market"].map((k) => `${cnt(k)} ${stageMeta(k).label.toLowerCase()}`).join(", ")],
       ["Capital deployed", fmt(capital), "spent so far plus deposits", false, false, capSplit],
-      ["Forecast profit", fmt(projected), planPill || "across active projects", projected < 0, false, null, planPill ? (planDelta > 0 ? "green" : "red") : null],
-      ["Rehab budget used", rbSum > 0 ? `${Math.round((rspSum / rbSum) * 100)}%` : "—", rbSum > 0 ? `${fmtK(rspSum)} of ${fmtK(rbSum)}` : "no rehab under way"],
+      fcTile("across active projects"),
+      ["Rehab budget used", rbSum > 0 ? `${Math.round((rspSum / rbSum) * 100)}%` : "—", rbSum > 0 ? `${fmtK(rspSum)} of ${fmtK(rbSum)}${rehabs.every((s) => s.rbf) ? " (forecast)" : ""}` : "no rehab under way"],
       [
         "Needs attention",
         `${attDeals.length} ${attDeals.length === 1 ? "deal" : "deals"}`,
@@ -702,15 +721,16 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
       ],
     ],
     portfolio: [
-      ["Flips sold", String(sold.length), `${soldYr.length} this year`],
-      [`Realized in ${year}`, fmt(realized), "actual profit", realized < 0],
+      ["Flips sold", String(sold.length), `${soldYr.length} this year${notFinal ? `, ${notFinal} not final` : ""}`],
+      [`Realized in ${year}`, fmt(realized), ["actual profit", lastYr].filter(Boolean).join(", "), realized < 0],
       ["Average profit", sold.length ? fmt(sold.reduce((t, s) => t + (s.ap || 0), 0) / sold.length) : "—", "per flip"],
       ["Against the plan", sold.length ? (sold.reduce((t, s) => t + ((s.ap || 0) - (s.bnp != null ? s.bnp : s.np || 0)), 0) >= 0 ? "+" : "") + fmt(sold.reduce((t, s) => t + ((s.ap || 0) - (s.bnp != null ? s.bnp : s.np || 0)), 0)) : "—", "actual minus original plan"],
       ["Days to flip", avgDays != null ? String(avgDays) : "—", "purchase to sale, average"],
     ],
     dead: [["Dead deals", String(cnt("dead")), "kept for reference"]],
   }[filter];
-  const upcoming = filter === "overview" || filter === "active" ? upcomingFor(mine, today) : [];
+  const withDates = ["overview", "leads", "active"].includes(filter);
+  const upcoming = withDates ? upcomingFor(mine, today) : [];
   const attention = attDeals
     .flatMap((d) => d.att.map((a) => ({ ...a, d })))
     .sort((a, b) => (a.lvl === b.lvl ? 0 : a.lvl === "red" ? -1 : 1));
@@ -767,7 +787,7 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
 
       {(upcoming.length > 0 || attention.length > 0) && (
         <div className="dash-pair">
-          {(filter === "overview" || filter === "active") && <ComingUp items={upcoming} onOpen={onOpen} />}
+          {withDates && <ComingUp items={upcoming} onOpen={onOpen} />}
           <AttentionList items={attention} onOpen={onOpen} />
         </div>
       )}
@@ -849,7 +869,6 @@ const TILE_LOOK = {
   "Was in": ["scan", "gray"],
   "Days on market": ["clock", "violet"],
   "List price": ["tag", "teal"],
-  "Profit at list": ["trend", "green"],
   "Extra month costs": ["dollar", "amber"],
   "Actual profit": ["trophy", "green"],
   "vs original plan": ["trend", "blue"],
@@ -862,7 +881,7 @@ const tileLook = (k) => TILE_LOOK[k] || (/^Realized/.test(k) ? ["trophy", "amber
 function PipelineFunnel({ stages, deals, value, onChange }) {
   const rows = stages.map((st) => {
     const ds = deals.filter((d) => d.s && d.s.st === st);
-    return { st, n: ds.length, v: ds.reduce((t, d) => t + ((d.s.ap != null ? d.s.ap : d.s.np) || 0), 0) };
+    return { st, n: ds.length, v: ds.reduce((t, d) => t + (dealProfit(d.s) || 0), 0) };
   });
   const total = rows.reduce((t, r) => t + r.n, 0);
   const worth = rows.reduce((t, r) => t + r.v, 0);
@@ -1005,7 +1024,7 @@ function Board({ stages, deals, today, onOpen }) {
     <div className="board" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(214px, 1fr))` }}>
       {stages.map((st) => {
         const col = deals.filter((d) => d.s && d.s.st === st);
-        const sum = col.reduce((t, d) => t + ((d.s.ap != null ? d.s.ap : d.s.np) || 0), 0);
+        const sum = col.reduce((t, d) => t + (dealProfit(d.s) || 0), 0);
         return (
           <section key={st} className="board-col" style={stageVars(st)}>
             <div className="board-h">
@@ -1064,7 +1083,7 @@ function DealTable({ filter, deals, today, onOpen }) {
     return (
       <div className="dt-budget">
         <div className="dt-budget-top">
-          <span>{showBar ? `${fmtK(spent)} / ${fmtK(s.rb)}` : s.st === "contract" && s.rb ? `${fmtK(s.rb)} rehab budget` : ""}</span>
+          <span title={s.rb > 0 ? `Rehab budget from the ${s.rbf ? "forecast" : "plan"}${s.rbo ? `; the plan had ${fmt(s.rbo)}` : ""}` : undefined}>{showBar ? `${fmtK(spent)} / ${fmtK(s.rb)}` : s.st === "contract" && s.rb ? `${fmtK(s.rb)} rehab budget` : ""}</span>
           {pill}
         </div>
         {showBar && <BudgetBar spent={spent} budget={s.rb} work={s.st === "rehab" ? s.mp : null} />}
@@ -1093,8 +1112,49 @@ function DealTable({ filter, deals, today, onOpen }) {
       </span>
     );
   };
-  const grade = (s) => <b className="dt-grade" style={{ color: s.gr === "REJECT" ? T.red : T.txt }}>{s.gr === "REJECT" ? "Reject" : s.gr}</b>;
+  // v151: an active deal's grade and profit are its forecast's, with the plan it was bought on under them
+  const gradeWord = (g) => (g === "REJECT" ? "Reject" : g);
+  const grade = (s) => {
+    const g = dealGrade(s),
+      was = dealPlanGrade(s);
+    const b = <b className="dt-grade" style={{ color: g === "REJECT" ? T.red : T.txt }}>{gradeWord(g)}</b>;
+    return s.fgr && was && was !== g ? (
+      <div className="dt-two">
+        {b}
+        <em>plan {gradeWord(was)}</em>
+      </div>
+    ) : (
+      b
+    );
+  };
   const money = (v) => (v == null ? <span className="dt-mute">—</span> : <span style={v < 0 ? { color: T.red } : undefined}>{fmt(v)}</span>);
+  const profit = (s, plain) => {
+    const v = dealProfit(s);
+    if (v == null) return <span className="dt-mute">{dealWaiting(s) ? "Reading…" : "Not completed"}</span>;
+    if (plain) return money(v);
+    const plan = dealPlan(s);
+    const under = s.ap != null ? (s.nf ? "not final" : "actual") : !ACTIVE_STAGES.includes(s.st) ? "projected" : plan == null ? "forecast" : Math.abs(plan - v) < 1 ? "as planned" : `plan ${fmt(plan)}`;
+    return (
+      <div className="dt-two">
+        {money(v)}
+        <em>{under}</em>
+      </div>
+    );
+  };
+  // v151: our last offer; before there is one, the last day the wholesaler takes offers; and the next visit
+  const offers = (s) => {
+    const due = s.oa ? null : daysBetween(today, s.fdu),
+      show = nextShowing(s, today);
+    if (!s.oa && due == null && !show) return <span className="dt-mute">None yet</span>;
+    const near = (n) => (n != null && n >= 0 && n <= 2 ? { color: T.amber, fontWeight: 600 } : undefined);
+    return (
+      <div className="dt-two dt-offers">
+        {s.oa ? <span>{fmt(s.oa)}</span> : due != null ? <span style={near(due)}>{due >= 0 ? `Offers by ${fmtDateShort(s.fdu)}, ${relDays(due)}` : `Offers were due ${fmtDateShort(s.fdu)}`}</span> : null}
+        {s.oa && s.os ? <em>{s.os}</em> : null}
+        {show && <em style={near(daysBetween(today, show))}>Showing {fmtDateShort(show)}</em>}
+      </div>
+    );
+  };
   const timeline = (s) => {
     if (s.st === "contract") {
       const dc = daysBetween(today, s.ecd);
@@ -1176,7 +1236,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Budget & status", (d) => status(d)],
       ["Docs", (d) => docs(d.s)],
       ["Grade", (d) => grade(d.s)],
-      ["Profit", (d) => <div className="dt-two">{money(d.s.ap != null ? d.s.ap : d.s.np)}<em>{d.s.ap != null ? "actual" : "forecast"}</em></div>, "num"],
+      ["Profit", (d) => profit(d.s), "num"],
       ["Updated", (d) => updated(d)],
     ],
     leads: [
@@ -1184,8 +1244,8 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Grade", (d) => grade(d.s)],
       ["Buy / ARV", (d) => `${fmtK(d.s.pp)} / ${fmtK(d.s.arv)}`],
       ["Rehab", (d) => fmtK(d.s.rp), "num"],
-      ["Projected profit", (d) => money(d.s.np), "num"],
-      ["Last offer", (d) => (d.s.oa ? <div className="dt-two"><span>{fmt(d.s.oa)}</span><em>{d.s.os || ""}</em></div> : <span className="dt-mute">None yet</span>)],
+      ["Projected profit", (d) => profit(d.s, true), "num"],
+      ["Offers and visits", (d) => offers(d.s)],
       ["Updated", (d) => updated(d)],
       // v138: straight to the deal's Flip analysis
       [
@@ -1211,7 +1271,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Timeline", (d) => timeline(d.s)],
       ["Budget & status", (d) => status(d)],
       ["Docs", (d) => docs(d.s)],
-      ["Forecast profit", (d) => money(d.s.np), "num"],
+      ["Forecast profit", (d) => profit(d.s), "num"],
       ["Next up", (d) => nextUp(d)],
     ],
     portfolio: [
@@ -1219,7 +1279,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Sold", (d) => (d.s.sd ? fmtDate(d.s.sd) : "—")],
       ["Hold", (d) => (d.s.acd && d.s.sd ? `${monthsBetween(d.s.acd, d.s.sd).toFixed(1)} mo` : "—")],
       ["Sale price", (d) => money(d.s.sp), "num"],
-      ["Actual profit", (d) => money(d.s.ap), "num"],
+      ["Actual profit", (d) => (d.s.nf && d.s.ap != null ? <div className="dt-two">{money(d.s.ap)}<em>not final</em></div> : money(d.s.ap)), "num"],
       [
         "Against plan",
         (d) => {
@@ -1237,7 +1297,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Reason", (d) => d.s.dr || "—"],
       ["Since", (d) => (d.s.dd ? fmtDate(d.s.dd) : "—")],
       ["Was in", (d) => stageMeta(d.s.dfs || "analyzing").label],
-      ["Projected profit", (d) => money(d.s.np), "num"],
+      ["Projected profit", (d) => profit(d.s, true), "num"],
     ],
   }[filter];
   return (
@@ -1312,7 +1372,7 @@ function OvStat({ k, v, h, tone, big }) {
 // screen in the project menu.
 const CHECKLIST_OF = { contract: "contract", rehab: "rehab", market: "market", sold: "market" };
 // What matters now, by stage: [label, value, tone, hint, where a click goes]
-// projected: the deal's forecast (Forecast tab) — { profit, name } — when it has one to give
+// projected: the deal's forecast (Forecast tab) — { profit, name, monthCost } — when it has one to give
 function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs, projected }) {
   const today = todayISO();
   const dead = stage === "dead";
@@ -1321,14 +1381,15 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
   const rehabSpent = sumActuals(actuals, "Rehab / Construction");
   // the rehab budget: the forecast scenario's total rehab once scenarios are saved, else the analysis plan's
   const fcSaved = forecastScenario(mgmt, stage);
-  const budget = fcSaved ? num(fcSaved.rehab) : uwBaseline ? uwBaseline.m.repair : m.repair;
+  const planRehab = num(uwBaseline ? uwBaseline.m.repair : m.repair);
+  const budget = fcSaved ? num(fcSaved.rehab) : planRehab;
   const mp = milestonePct(mgmt.rehab.milestones);
   const c = mgmt.contract;
   const planNp = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
   const fcTile = (to) =>
     projected
       ? ["Forecast profit", fmt(projected.profit), projected.profit > 0 ? T.green : T.red, `${projected.name ? `${projected.name}, ` : ""}plan ${fmt(planNp)}`, to]
-      : ["Forecast profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, uwBaseline ? `original ${fmt(uwBaseline.m.netProfit)}` : deal.grade ? `grade ${deal.grade}` : "", to];
+      : ["Forecast profit", "—", T.txt, "add the ARV", to];
   if (dead)
     return [
       ["Status", "Dead", T.red, mgmt.dead ? mgmt.dead.reason : "", "stage:dead"],
@@ -1364,7 +1425,7 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
       rc.waiting
         ? ["Rehab", "Not started", rc.gap > 30 ? T.red : rc.gap > 14 ? T.amber : T.txt, rc.gap != null ? `${rc.gap} days since closing` : "", "stage:rehab"]
         : ["Rehab day", el == null ? "—" : String(el), plan != null && el > plan ? T.red : T.txt, (plan != null ? `of ${plan} planned` : "") + (rc.gap != null ? `${plan != null ? ", " : ""}started ${rc.gap}d after closing` : ""), "stage:rehab"],
-      ["Budget used", sp == null ? "—" : `${sp}%`, sp > 110 ? T.red : sp > 100 ? T.amber : T.txt, `${fmt(rehabSpent)} of ${fmt(budget)}${fcSaved ? " (forecast)" : ""}`, "expenses"],
+      ["Budget used", sp == null ? "—" : `${sp}%`, sp > 110 ? T.red : sp > 100 ? T.amber : T.txt, `${fmt(rehabSpent)} of ${fmt(budget)}${fcSaved ? ` (forecast${Math.abs(budget - planRehab) >= 1 ? `, plan ${fmt(planRehab)}` : ""})` : " (plan)"}`, "expenses"],
       (() => {
         const ms = mgmt.rehab.milestones || [];
         const doing = ms.filter((x) => x.status === "doing").map((x) => x.label);
@@ -1377,20 +1438,21 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
   if (stage === "market") {
     const dom = daysBetween(mgmt.listing.date, mgmt.buyer.date || today);
     const lp = num(mgmt.listing.price);
-    const proj = marketProjection(mgmt, dealInputs);
-    const atList = lp > 0 ? calcDeal({ ...proj.inputs, arv: lp }).netProfit : null;
     return [
       ["Days on market", dom == null ? "—" : String(dom), dom > 60 ? T.red : dom > 30 ? T.amber : T.violet, mgmt.buyer.date ? "sale pending" : "", "stage:market"],
       ["List price", fmt(lp), T.txt, mgmt.listing.prices.length > 1 ? `original ${fmt(num(mgmt.listing.prices[0].price))}` : "", "stage:market"],
-      ["Profit at list", atList == null ? "—" : fmt(atList), atList >= 0 ? T.green : T.red, `${proj.projHold} mo actual hold`, "forecast"],
-      ["Extra month costs", fmt((m.monthlyInterest || 0) + (m.totalMonthlyHold || 0)), T.txt, "interest plus holding", "expenses"],
+      // v151: the forecast, as at every other stage (it was the Flip analysis at the list price, a third number)
+      fcTile("forecast"),
+      ["Extra month costs", projected ? fmt(projected.monthCost) : "—", T.txt, "interest plus holding", "expenses"],
     ];
   }
   const ap = actualSale - spent;
   const plan = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
   const hold = monthsBetween(mgmt.closing.date, mgmt.sale.date);
+  // v151: not final while something is still missing from it (the Profit statement says what)
+  const miss = saleMissing({ mgmt, actuals, m, inputs: dealInputs });
   return [
-    ["Actual profit", fmt(ap), ap >= 0 ? T.green : T.red, "", "expenses"],
+    ["Actual profit", fmt(ap), ap < 0 ? T.red : miss.length ? T.amber : T.green, miss.length ? `not final, ${miss.length} ${miss.length === 1 ? "thing" : "things"} missing` : "final", miss.length ? "profit" : "expenses"],
     [uwBaseline ? "vs original plan" : "vs plan", (ap - plan >= 0 ? "+" : "") + fmt(ap - plan), ap - plan >= 0 ? T.green : T.red, `plan ${fmt(plan)}`, "stage:sold"],
     ["Hold time", hold == null ? "—" : `${hold.toFixed(1)} mo`, T.violet, uwBaseline ? `planned ${uwBaseline.inputs.holdMonths} mo` : "", "stage:sold"],
     ["Sale price", fmt(actualSale), T.blue, fmtDate(mgmt.sale.date), "stage:sold"],
@@ -1501,6 +1563,9 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
     ["Buyer under contract", mgmt.buyer.date],
     [mgmt.sale.date ? "Sold" : "Expected sale closing", mgmt.sale.date || mgmt.buyer.expectedClosing],
   ];
+  // v151: the loan's date, as entered on the Financing card, until it's paid back at the sale
+  const loan = (mgmt.financing && mgmt.financing.lender) || null;
+  if (loan && loan.maturity && ACTIVE_STAGES.includes(stage)) tx.push([loan.maturity < today ? "Loan was due" : "Loan due", loan.maturity]);
   const cx = [
     ["Rehab start", mgmt.rehab.startDate],
     [mgmt.rehab.endDate ? "Rehab completed" : "Target completion", mgmt.rehab.endDate || mgmt.rehab.targetEnd],

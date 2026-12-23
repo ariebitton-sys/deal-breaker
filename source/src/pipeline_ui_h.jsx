@@ -51,7 +51,7 @@ function entrySource(a, src, msById) {
   if (t === "invoice") return { kind: "invoice", label: "Invoice", title: "Read from an invoice" };
   const ms = /^ms:/.test(a.bl || "") ? msById[a.bl.slice(3)] : null;
   if (ms && ms.src === "sow") return { kind: "sow", label: "SOW", title: `SOW line: ${ms.label}`, an: src.sow };
-  if (["investor_return", "rehab_loan_interest", "purchase_loan_interest"].includes(t))
+  if (SALE_TAGS.includes(t))
     return { kind: "calc", label: "Calc", title: "Worked out from the deal's financing when it sold" };
   const n = (a.files || []).length;
   if (n) return { kind: "file", label: n > 1 ? `${n} files` : "File", title: "Attached file" };
@@ -119,19 +119,22 @@ function ledgerRows(list) {
   });
   return rows;
 }
-// Budget per ledger category: the original underwriting when there is one, else the current one.
+// Budget per ledger category: the original underwriting when there is one, else the current one; the rehab and the
+// project manager follow the forecast once one is saved. src says where a budget is from (v151: the forecast's used to
+// sit under a heading that called it the original plan), was is the plan's when the forecast replaced it.
 function budgetCats(P, actuals, fc) {
+  const src = fc ? `the forecast${fc.name ? ` (${fc.name})` : ""}` : "";
   return [
     ["Acquisition", (P.purchase || 0) + (P.totalBuying || 0), "purchase price and buying costs"],
-    ["Rehab / Construction", fc ? num(fc.rehab) : P.repair || 0, fc ? `rehab, from the forecast (${fc.name || "scenario"})` : "rehab estimate"],
+    ["Rehab / Construction", fc ? num(fc.rehab) : P.repair || 0, "rehab estimate", src, P.repair || 0],
     ["Financing", P.totalFinancing || 0, "interest, points, investor return"],
     ["Holding", P.totalHolding || 0, "taxes, insurance, utilities"],
     ["Selling", P.totalSelling || 0, "commission, title, transfer"],
-    ["Services", fc ? num(fc.pm) : P.pmFee || 0, fc ? `project manager, from the forecast (${fc.name || "scenario"})` : "project manager"],
+    ["Services", fc ? num(fc.pm) : P.pmFee || 0, "project manager", src, P.pmFee || 0],
     ["Other", 0, "not budgeted"],
-  ].map(([cat, budget, note]) => {
+  ].map(([cat, budget, note, from, was]) => {
     const actual = sumActuals(actuals, cat);
-    return { cat, budget, note, actual, projected: Math.max(actual, budget) };
+    return { cat, budget, note, src: from || "", was: from && Math.abs(budget - was) >= 1 ? was : null, actual, projected: Math.max(actual, budget) };
   });
 }
 const overTone = (actual, budget) => (budget > 0 && actual > budget ? (actual > budget * 1.1 ? "red" : "amber") : null);
@@ -1107,8 +1110,10 @@ function AddExpenseRow({ onAdd, defaultCat }) {
 
 // ---------- right rail: live budget burn ----------
 const BASIS_KEY = "kappa_ledger_basis";
-function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, filter, onFilter, setActualSale, onReadSale, fc, extra }) {
-  const [basis, setBasisRaw] = useState(() => {
+// fc: an active deal's forecast (the Forecast tab's main scenario); budgetFrom: the saved scenario the rehab and project
+// management budgets come from
+function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, filter, onFilter, setActualSale, onReadSale, fc, budgetFrom, extra }) {
+  const [chosen, setBasisRaw] = useState(() => {
     try {
       return localStorage.getItem(BASIS_KEY) === "cash" ? "cash" : "projected";
     } catch (e) {
@@ -1122,7 +1127,9 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
     } catch (e) {}
   };
   const sold = actualSale > 0;
-  // with a saved forecast, "Projected" is the Forecast tab's number: its sale price and all-in costs to the sale
+  // v151: once it's sold there's one profit, the actual one (it opened on "Projected", the plan's costs under the real price)
+  const basis = sold ? "cash" : chosen;
+  // "Projected" is the Forecast tab's number: its sale price and all-in costs to the sale
   const useFc = !sold && !!fc;
   const saleBasis = sold ? actualSale : useFc ? fc.price : arv;
   const totBudget = cats.reduce((t, c) => t + c.budget, 0);
@@ -1137,15 +1144,21 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
   return (
     <aside className="xd-rail">
       <section className="xd-card">
-        <div className="seg xd-basis" role="group" aria-label="Basis">
-          <button className={basis === "cash" ? "on" : ""} onClick={() => setBasis("cash")}>
-            Cash basis
-          </button>
-          <button className={basis === "projected" ? "on" : ""} onClick={() => setBasis("projected")}>
-            Projected
-          </button>
-        </div>
-        {fc && <div className="xd-fc-note">The rehab and project management budgets{sold ? "" : " and the projected profit"} come from the forecast ({fc.name}).</div>}
+        {!sold && (
+          <div className="seg xd-basis" role="group" aria-label="Basis">
+            <button className={basis === "cash" ? "on" : ""} onClick={() => setBasis("cash")}>
+              Cash basis
+            </button>
+            <button className={basis === "projected" ? "on" : ""} onClick={() => setBasis("projected")}>
+              Projected
+            </button>
+          </div>
+        )}
+        {budgetFrom ? (
+          <div className="xd-fc-note">The rehab and project management budgets{sold ? "" : " and the projected profit"} come from the forecast ({budgetFrom}).</div>
+        ) : useFc ? (
+          <div className="xd-fc-note">The projected profit is the Forecast tab's.</div>
+        ) : null}
         {basis === "cash" ? (
           <div className="xd-head">
             <span className="xd-head-k">{sold ? "Actual net profit" : "Cash out so far"}</span>
@@ -1235,6 +1248,12 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
                   )}
                   <span>{c.budget > 0 && c.actual >= 0 ? `${Math.round(pctUsed)}%` : ""}</span>
                 </span>
+                {c.src && c.budget > 0 && (
+                  <span className="xd-bar-src">
+                    Budget from {c.src}
+                    {c.was > 0 ? `; ${baselineDate ? "original plan" : "Flip analysis"} ${fmt(c.was)}` : c.was != null ? `; none in the ${baselineDate ? "original plan" : "Flip analysis"}` : ""}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1264,7 +1283,7 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
 // ---------- rehab budget, line by line (SOW milestones or the itemized estimate) ----------
 // v92: by work package (the house, the garage, permits) when the contractor's document had several: each with its
 // status and contractor, its stages (the contractor's sections) and, opened, the line items as printed.
-function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, repairTotal, baseline, onGo, onEditPk, onImportSow }) {
+function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, repairTotal, baseline, fsc, onGo, onEditPk, onImportSow }) {
   const [openLine, setOpenLine] = useState(null);
   const RL = rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs, useRepairBuilder, repairTotal });
   const keys = new Set(RL.lines.map((l) => l.key));
@@ -1281,6 +1300,8 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
   const assign = (id, key) => setActuals((p) => p.map((a) => (a.id === id ? { ...a, bl: key || undefined } : a)));
   const pks = RL.kind === "milestones" ? pkList(mgmt) : [];
   const grouped = pks.length > 0;
+  // whose numbers the lines are: the contractor's document, or the analysis's own estimate
+  const lineSrc = RL.kind === "items" ? "estimate" : RL.kind === "milestones" && (grouped || (mgmt.rehab.milestones || []).some((x) => x.src === "sow")) ? "SOW" : "";
   const varCell = (budget, actual) => {
     const v = budget - actual;
     if (!budget && !actual) return <span className="dt-mute">—</span>;
@@ -1448,7 +1469,7 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
           <thead>
             <tr>
               <th>{RL.kind === "milestones" ? "Stage" : "Line"}</th>
-              <th className="num">Budget</th>
+              <th className="num">{lineSrc === "SOW" ? "SOW budget" : lineSrc === "estimate" ? "Estimate" : "Budget"}</th>
               <th className="num">Actual</th>
               <th className="num">Remaining</th>
               <th style={{ width: "24%" }}>Used</th>
@@ -1485,9 +1506,21 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
           </tbody>
         </table>
       </div>
-      {RL.kind !== "total" && Math.abs(lineBudgetTotal - (P.repair || 0)) >= 1 && (
+      {RL.kind !== "total" && Math.abs(lineBudgetTotal - (fsc ? num(fsc.rehab) : P.repair || 0)) >= 1 && (
         <div className="ba-hint">
-          The lines add up to {fmt(lineBudgetTotal)}; the {baseline ? "original" : "current"} rehab budget is {fmt(P.repair || 0)}.
+          The lines add up to {fmt(lineBudgetTotal)}{lineSrc === "SOW" ? ", the contractor's price" : lineSrc === "estimate" ? ", the itemized estimate" : ""}. The deal's rehab budget, everywhere else, is{" "}
+          {fsc ? (
+            <React.Fragment>
+              the forecast's <b>{fmt(num(fsc.rehab))}</b> ({fsc.name || "scenario"}){Math.abs(num(fsc.rehab) - (P.repair || 0)) >= 1 ? `; the ${baseline ? "original plan" : "Flip analysis"} had ${fmt(P.repair || 0)}` : ""}.{" "}
+              <button className="link-btn" onClick={() => onGo("forecast")}>
+                Change it on the Forecast tab
+              </button>
+            </React.Fragment>
+          ) : (
+            <React.Fragment>
+              the {baseline ? "original plan's" : "Flip analysis's"} <b>{fmt(P.repair || 0)}</b>.
+            </React.Fragment>
+          )}
         </div>
       )}
     </section>
@@ -1506,17 +1539,8 @@ function ExpensesDocs(p) {
   const [unpaidOnly, setUnpaidOnly] = useState(false);
   const [posOpen, setPosOpen] = useState(false);
   const P = uwBaseline ? uwBaseline.m : m;
-  const cats = budgetCats(P, actuals, forecastScenario(mgmt, stage));
-  // the forecast scenario's result, as on the Forecast tab, for the rail's projected profit
-  const fcRail = (() => {
-    const fsc = forecastScenario(mgmt, stage);
-    if (!fsc || !p.position) return null;
-    const today = todayISO();
-    const uw = p.position.uw;
-    const P2 = positionToday({ actuals, mgmt, uw, m, stage, today });
-    const { sc, f } = fcMain({ P: P2, actuals, mgmt, uw, m, sellingAt: p.position.sellingAt, position: p.position, today, uwBaseline, holdMonths: uw.holdMonths, grade: "", purchase: m.purchase });
-    return { name: sc.name || "scenario", price: f.price, saleDate: f.saleDate, profit: f.profit, total: f.total };
-  })();
+  const fsc = forecastScenario(mgmt, stage);
+  const cats = budgetCats(P, actuals, fsc);
   const src = docSources(mgmt);
   const msById = Object.fromEntries((mgmt.rehab.milestones || []).map((x) => [x.id, x]));
   const sorted = [...actuals].sort((a, b) => {
@@ -1777,6 +1801,7 @@ function ExpensesDocs(p) {
           useRepairBuilder={p.useRepairBuilder}
           repairTotal={p.repairTotal}
           baseline={!!uwBaseline}
+          fsc={fsc}
           onGo={p.onGo}
           onEditPk={p.onEditPk}
           onImportSow={p.onImportSow}
@@ -1794,7 +1819,8 @@ function ExpensesDocs(p) {
         onFilter={setFilter}
         setActualSale={setActualSale}
         onReadSale={() => p.onImportClosing("sell")}
-        fc={fcRail}
+        fc={p.fc}
+        budgetFrom={fsc ? fsc.name || "scenario" : ""}
         extra={p.railExtra}
       />
       {posOpen && p.position && <PositionWindow {...p.position} actuals={actuals} mgmt={mgmt} m={m} stage={stage} setActuals={setActuals} setMgmt={p.setMgmt} onClose={() => setPosOpen(false)} />}

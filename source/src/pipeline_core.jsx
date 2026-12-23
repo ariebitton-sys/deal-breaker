@@ -256,9 +256,10 @@ function pmPlan(mg, actuals, fee, today) {
   const pctTotal = list.reduce((s, x) => s + (parseFloat(x.pct) || 0), 0);
   return { rows, paidTotal, dueTotal, pctTotal, agreed };
 }
-// the project manager's fee: the forecast's once one is saved, else the Flip analysis's
+// the project manager's fee: the forecast's once one is saved, else the Flip analysis's. v151: also after the sale (it
+// went back to the Flip analysis's, and what was still owed could change)
 const pmFeeFor = (mg, st, m) => {
-  const f = forecastScenario(mg, st);
+  const f = forecastScenario(mg, st === "sold" ? "market" : st);
   return f ? num(f.pm) : num(m && m.pmFee);
 };
 
@@ -492,17 +493,10 @@ function gradeDeal({ repair, holdMonths, netProfit, purchase, arv }) {
   const target = TARGETS[riskLevel - 1];
   const ratio = p / target;
   const LADDER = ["Reject", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"];
-  let idx;
-  if (ratio >= 1.6) idx = 9;
-  else if (ratio >= 1.4) idx = 8;
-  else if (ratio >= 1.25) idx = 7;
-  else if (ratio >= 1.1) idx = 6;
-  else if (ratio >= 1.0) idx = 5;
-  else if (ratio >= 0.9) idx = 4;
-  else if (ratio >= 0.8) idx = 3;
-  else if (ratio >= 0.7) idx = 2;
-  else if (ratio >= 0.6) idx = 1;
-  else idx = 0;
+  // the share of the target each step starts at
+  const STEPS = [0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6];
+  const stepOf = (x) => STEPS.filter((s) => x >= s).length;
+  let idx = stepOf(ratio);
   const initialGrade = LADDER[idx];
   const adj = [];
   if (h <= 2) {
@@ -524,6 +518,13 @@ function gradeDeal({ repair, holdMonths, netProfit, purchase, arv }) {
     adj.push({ label: "Heavy construction risk", delta: -1 });
   }
   idx = Math.max(0, Math.min(9, idx));
+  // v151: the profit that takes this deal out of Reject. A long hold or heavy construction takes grades off, so it can
+  // need more than 60% of the target (the walk-away price and "more needed to clear Reject" used 60% for every deal)
+  const heavy = r > 150000 && h > 6;
+  const holdOff = h > 9 ? 2 : h > 6 ? 1 : 0;
+  const clear = [...STEPS.map((s) => s * target), ...(heavy ? [60000] : [])]
+    .sort((a, b) => a - b)
+    .find((x) => stepOf(x / target + 1e-9) - holdOff - (heavy && x < 60000 ? 1 : 0) >= 1);
   const finalLetter = LADDER[idx];
   const grade = idx === 0 ? "REJECT" : finalLetter;
   const gradeColor = idx === 0 ? T.red : idx >= 7 ? T.green : idx >= 4 ? T.lime : T.amber;
@@ -533,7 +534,7 @@ function gradeDeal({ repair, holdMonths, netProfit, purchase, arv }) {
   const pctTxt = `${Math.round(ratio * 100)}%`;
   let verdict = `Profit is ${pctTxt} of the Risk ${riskLevel} target (${fmt(target)}) → ${initialGrade}.`;
   if (adj.length) verdict += ` ${adj.map((a) => `${a.label} ${a.delta > 0 ? "+" : ""}${a.delta}`).join(", ")} → ${finalLetter}.`;
-  if (idx === 0) verdict += ` ${fmt(Math.max(0, target * 0.6 - p))} more profit needed to clear Reject.`;
+  if (idx === 0) verdict += ` ${fmt(Math.max(0, clear - p))} more profit needed to clear Reject.`;
   // A hold time of 0 would zero out interest and holding and add a speed bonus, so it can't be graded.
   const incomplete = !(arv > 0 && purchase > 0 && h > 0);
   return {
@@ -544,6 +545,7 @@ function gradeDeal({ repair, holdMonths, netProfit, purchase, arv }) {
     verdict: incomplete ? "Enter ARV, purchase price and hold time to grade this deal." : verdict,
     incomplete,
     threshold: target,
+    clear,
     riskLevel,
     ratio,
     initialGrade,
@@ -599,10 +601,44 @@ function makeUwSnapshot(inputs, by, date) {
 }
 
 // ---------- actuals helpers ----------
+// the ledger lines "Mark as sold" adds by itself (v151: kappa_loan_interest, when Kappa is the lender)
+const SALE_TAGS = ["investor_return", "rehab_loan_interest", "purchase_loan_interest", "kappa_loan_interest"];
 const ACTUAL_CATS = ["Acquisition", "Rehab / Construction", "Financing", "Holding", "Services", "Selling", "Other"];
 const sumActuals = (acts, cat) => (acts || []).filter((a) => !cat || a.cat === cat).reduce((s, a) => s + (parseFloat(a.amount) || 0), 0);
 
 // ---------- deal summary (powers the Portfolio and Drive appProperties) ----------
+// v151: the profit, grade and plan the dashboards show for a deal. Sold: what it made. Active: its forecast, the Forecast
+// tab's main scenario, with the plan it was bought on beside it (it was the Flip analysis, a second number). Before that:
+// the analysis, and nothing until it's filled in.
+const dealProfit = (s) => (!s ? null : s.ap != null ? s.ap : ACTIVE_STAGES.includes(s.st) ? (s.fnp != null ? s.fnp : null) : s.gr === "—" || s.np == null ? null : s.np);
+// an active deal whose summary is from before v151: its forecast is being read from the file
+const dealWaiting = (s) => !!s && ACTIVE_STAGES.includes(s.st) && s.ap == null && !(s.fs >= 3);
+const dealPlan = (s) => (!s ? null : s.bnp != null ? s.bnp : s.gr === "—" || s.np == null ? null : s.np);
+const dealGrade = (s) => (s && s.fgr ? s.fgr : (s && s.gr) || "");
+const dealPlanGrade = (s) => (s && (s.bgr || s.gr)) || "";
+// v151: the dates in what a wholesaler wrote about visits ("12/29", "12.16.2026 at 3:30pm", "Dec 28 and 1/3"), up to
+// three; none in "Lockbox" or "TBD". A date with no year is the one nearest to the email.
+function foundDates(text, sent) {
+  const base = parseISO(String(sent || "").slice(0, 10)) ? String(sent).slice(0, 10) : todayISO();
+  const out = [];
+  const put = (y, mo, da) => {
+    if (!(mo >= 1 && mo <= 12 && da >= 1 && da <= 31)) return " ";
+    const yr = y ? (y < 100 ? 2000 + y : y) : Number(base.slice(0, 4));
+    const at = (n) => `${n}-${pad2(mo)}-${pad2(da)}`;
+    const iso = !y && daysBetween(base, at(yr)) < -60 ? at(yr + 1) : at(yr);
+    if (isoOf(parseISO(iso)) === iso && !out.includes(iso)) out.push(iso);
+    return " ";
+  };
+  const MON = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+  String(text || "")
+    .replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (_, y, a, b) => put(+y, +a, +b))
+    .replace(/\b(\d{1,2})[/.](\d{1,2})[/.](\d{4}|\d{2})\b/g, (_, a, b, y) => put(+y, +a, +b))
+    .replace(/\b(\d{1,2})\/(\d{1,2})\b/g, (_, a, b) => put(0, +a, +b))
+    .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(\d{4}))?/gi, (_, mn, b, y) => put(y ? +y : 0, MON.indexOf(mn.toLowerCase()) + 1, +b));
+  return out.sort().slice(0, 3);
+}
+// the next of a deal's visit dates (fsh), today included
+const nextShowing = (s, today) => String((s && s.fsh) || "").split(",").find((d) => d && d >= today) || "";
 function summarizeDeal(d) {
   const inp = inputsFromState(d);
   const m = calcDeal(inp);
@@ -611,28 +647,48 @@ function summarizeDeal(d) {
   const acts = d.actuals || [];
   const spent = sumActuals(acts);
   const base = d.uwBaseline || null;
-  const fsc = forecastScenario(mg, inferStage(d));
+  const st = inferStage(d);
+  const day = todayISO();
+  const active = ["contract", "rehab", "market"].includes(st);
+  const fsc = forecastScenario(mg, st);
+  // v151: the forecast's profit and grade. It moves a little every day (interest and holding until the sale), so fd is
+  // the day it was worked out: on another day the dashboards read the file again
+  const fcast = (() => {
+    if (!active) return null;
+    const { f } = fcMain(fcCtxOf({ stage: st, inputs: inp, m, mgmt: mg, actuals: acts, uwBaseline: base, grade: g.grade, today: day }));
+    return f.price > 0 ? f : null;
+  })();
+  // v151: tasks past their date (the project manager's payments have an alert of their own), and when the rehab schedule ends
+  const late = active ? dealTasks(d, day).open.filter((t) => !t.pm && t.due && t.due < day && (!t.from || t.from <= day)).map((t) => daysBetween(t.due, day)) : [];
+  const schedEnd = st === "rehab" && !mg.rehab.endDate && gtIsSet(mg.rehab) && (mg.rehab.milestones || []).length ? schedOf(mg, day).end : "";
+  const found = st === "analyzing" ? mg.found || null : null;
   const lastLog = mg.log.reduce((mx, l) => (l.ts && l.ts > mx ? l.ts : mx), "");
   const lu = [d.savedAt || "", lastLog].sort().pop() || "";
   const lastOffer = mg.offers.length ? mg.offers[mg.offers.length - 1] : null;
   // v71: where an active deal's money came from, as of today: investor money in (dated) and the outside
   // lender's principal received (at closing plus releases); Kappa (its own cash or internal loan) is the rest
   const fund = (() => {
-    if (!["contract", "rehab", "market"].includes(inferStage(d))) return null;
+    if (!active) return null;
     const fin = mg.financing || {};
     const L = finLenderOf(fin, inp, m, mg);
     const fp = finPosition(L, finInvestorsOf(fin, inp, m, mg), mg.draws || [], todayISO(), finSpend(acts));
     const cl = fp.kappa ? undefined : R0(fp.principal) || undefined;
     // v149: the outside lender's name, so the dashboard can say whose loan it is ("" when none was entered)
     const cln = cl ? String((L && L.name) || "").trim().slice(0, 40) || undefined : undefined;
-    return { ci: R0(fp.invIn) || undefined, cl, cln };
+    // v151: when the loan entered on the Financing card is due, while there's something to pay back
+    const lm = L.real && L.maturity && fp.started && fp.principal > 0 ? L.maturity : undefined;
+    return { ci: R0(fp.invIn) || undefined, cl, cln, lm };
   })();
   const s = {
     v: 2,
-    st: inferStage(d),
+    st,
     gr: g.grade,
-    // v132: a deal still being analyzed with no price, ARV or hold time has no projected profit yet (it has no grade either)
-    np: g.incomplete && inferStage(d) === "analyzing" ? undefined : R0(m.netProfit),
+    // v132: a deal still being analyzed with no price, ARV or hold time has no projected profit yet (it has no grade
+    // either); v151: nor does a dead one
+    np: g.incomplete && (st === "analyzing" || st === "dead") ? undefined : R0(m.netProfit),
+    fnp: fcast ? R0(fcast.profit) : undefined,
+    fgr: fcast && fcast.grade !== "—" ? fcast.grade : undefined,
+    fd: active ? day : undefined,
     bnp: base && base.m ? R0(base.m.netProfit) : undefined,
     bgr: base ? base.grade : undefined,
     arv: R0(inp.arv),
@@ -680,12 +736,22 @@ function summarizeDeal(d) {
     // rehab budget: the forecast's total rehab once saved, else the plan's; fr marks summaries made this way
     rb: R0(fsc ? num(fsc.rehab) : base ? base.m.repair : m.repair),
     rbf: fsc ? 1 : undefined,
+    rbo: fsc && Math.abs(num(fsc.rehab) - num(base ? base.m.repair : m.repair)) >= 1 ? R0(num(base ? base.m.repair : m.repair)) : undefined,
     fr: 1,
-    // fs 2 (v149): the summary also names the outside lender (cln)
-    fs: fund ? 2 : undefined,
+    // fs 2 (v149): the summary also names the outside lender (cln). 3 (v151): it has the forecast, the loan's due date,
+    // late tasks and the schedule's end; a deal from an email, its offer deadline and visits; a sold one, what's missing
+    fs: st !== "dead" ? 3 : undefined,
     ci: fund ? fund.ci : undefined,
     cl: fund ? fund.cl : undefined,
     cln: fund ? fund.cln : undefined,
+    lm: fund ? fund.lm : undefined,
+    tl: late.length || undefined,
+    tx: late.length ? Math.max(...late) : undefined,
+    se: schedEnd || undefined,
+    fdu: found && parseISO(found.due) ? String(found.due).slice(0, 10) : undefined,
+    fsh: found ? foundDates(found.showing, found.sent || found.at).join(",") || undefined : undefined,
+    // v151: how many things a sold deal's profit is still missing (saleMissing)
+    nf: st === "sold" ? saleMissing({ mgmt: mg, actuals: acts, m, inputs: inp }).length || undefined : undefined,
     rsp: R0(sumActuals(acts, "Rehab / Construction")),
     ld: mg.listing.date || undefined,
     lp: R0(num(mg.listing.price)) || undefined,
@@ -768,6 +834,19 @@ function attentionFor(s, today) {
     if (di != null && di >= 0 && di <= 3) out.push({ lvl: "amber", text: `Inspection period ends ${relDays(di)}` });
     if (s.uo && dc != null && dc <= 7) out.push({ lvl: "amber", text: `${s.uo} utility task${s.uo === 1 ? "" : "s"} still open before closing` });
   }
+  // v151: a deal from an email: the last day for offers, and a visit, from two days before
+  if (st === "analyzing") {
+    const df = daysBetween(t, s.fdu);
+    if (df != null && df >= 0 && df <= 2 && !s.oa) out.push({ lvl: "amber", text: `Offers due ${relDays(df)}` });
+    const dv = daysBetween(t, nextShowing(s, t));
+    if (dv != null && dv <= 2) out.push({ lvl: "amber", text: `Showing ${relDays(dv)}` });
+  }
+  // v151: the lender's loan: past its date, or in its last 30 days
+  if (ACTIVE_STAGES.includes(st) && s.lm) {
+    const dm = daysBetween(t, s.lm);
+    if (dm != null && dm < 0) out.push({ lvl: "red", text: `Loan past due: it matured ${-dm} day${dm === -1 ? "" : "s"} ago, on ${fmtDate(s.lm)}` });
+    else if (dm != null && dm <= 30) out.push({ lvl: "amber", text: `Loan matures ${relDays(dm)}` });
+  }
   if (st === "rehab" && !s.rs && s.acd) {
     const w = daysBetween(s.acd, t);
     if (w != null && w > 30) out.push({ lvl: "red", text: `Rehab not started, ${w} days after closing` });
@@ -779,7 +858,10 @@ function attentionFor(s, today) {
     if (s.rb > 0 && s.rsp > s.rb * 1.1) out.push({ lvl: "red", text: `Rehab over budget${of} by ${Math.round((s.rsp / s.rb - 1) * 100)}%` });
     else if (s.rb > 0 && s.rsp > s.rb) out.push({ lvl: "amber", text: `Rehab at ${Math.round((s.rsp / s.rb) * 100)}% of budget${of}` });
     const dl = daysBetween(t, s.rte);
+    // v151: also when the schedule, as it stands, ends after the target
+    const de = s.red ? null : daysBetween(s.rte, s.se);
     if (dl != null && dl < 0) out.push({ lvl: "red", text: `Rehab ${-dl} days past target date` });
+    else if (de != null && de > 0) out.push({ lvl: "red", text: `The schedule ends ${de} day${de === 1 ? "" : "s"} after the target, on ${fmtDate(s.se)}` });
     if (s.rb > 0 && s.mp != null && s.rsp / s.rb - s.mp / 100 > 0.25 && !(s.rsp > s.rb))
       out.push({ lvl: "amber", text: `Spent ${Math.round((s.rsp / s.rb) * 100)}% of budget, work ${s.mp}% done` });
   }
@@ -794,12 +876,25 @@ function attentionFor(s, today) {
       else if (dom != null && dom > 30) out.push({ lvl: "amber", text: `${dom} days on market` });
     }
   }
+  if (ACTIVE_STAGES.includes(st) && s.tl > 0) out.push({ lvl: "amber", text: s.tl === 1 ? `1 task is ${s.tx} day${s.tx === 1 ? "" : "s"} late` : `${s.tl} tasks are late, by up to ${s.tx} day${s.tx === 1 ? "" : "s"}` });
   if (ACTIVE_STAGES.includes(st) && s.lu) {
     const stale = daysBetween(s.lu, t);
     if (stale != null && stale > 14) out.push({ lvl: "amber", text: `No update in ${stale} days` });
   }
   return out;
 }
+
+// v151: the deal kept in this browser, back after a refresh: did it have changes that weren't saved? Both sides get
+// today's defaults first, so a field a newer version adds isn't taken for someone's change (a blank deal came back
+// "changed", and the next deal opened asked to save it first)
+const draftKey = (s) => JSON.stringify({ ...s, mgmt: mergeMgmt(s.mgmt), savedAt: undefined, savedBy: undefined, investorAmount: s.investorAuto ? null : s.investorAmount });
+const draftClean = (draft) => {
+  try {
+    return draftKey(JSON.parse(draft.baseline)) === draftKey(draft.state);
+  } catch (e) {
+    return false;
+  }
+};
 
 // ---------- v150: the deal on screen, as a token ----------
 // id: its file in Drive (null until a new deal is saved for the first time). ops: what finished after another deal was

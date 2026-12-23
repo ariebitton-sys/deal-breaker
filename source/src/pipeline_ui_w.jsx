@@ -1007,7 +1007,7 @@ function FoundCard({ found, onGo, photosUrl }) {
     ["Seller's rehab estimate", n(f.rehab) && `${fmt(num(f.rehab))}, ${f.rehabFrom === "seller" ? "entered in the analysis" : "not entered in the analysis"}`],
     ["Hold time", f.hold && n(f.hold.months) && `${num(f.hold.months)} months: about ${num(f.hold.rehab)} for the rehab, ${num(f.hold.dom)} days on the market here and a month to close`],
     ["Rent", n(f.rent) && `${fmt(num(f.rent))} a month`],
-    ["Offers due", f.due && fmtDate(f.due)],
+    ["Offers due", f.due && [fmtDate(f.due), relDays(daysBetween(todayISO(), f.due))].filter(Boolean).join(", ")],
     ["Showing", f.showing],
     ["Condition", f.condition],
   ].filter((r) => r[1]);
