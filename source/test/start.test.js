@@ -15,7 +15,7 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console, TextEncoder };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={rehabStartAuto,rehabStartActs,gtAnchor,lwMsChoices,fmtDate,rehabClock};", C);
+vm.runInContext(code + ";this.__g={schedOf,rehabStartAuto,rehabStartActs,gtAnchor,lwMsChoices,fmtDate,rehabClock};", C);
 const G = C.__g;
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -60,7 +60,9 @@ assert(G.gtAnchor(mg, T0).from === "today", "no start, nothing planned, closing 
 mg.rehab.sched = { start: day(7) };
 assert(G.gtAnchor(mg, T0).from === "plan" && G.gtAnchor(mg, T0).iso === day(7), "a planned start: from it");
 const first = (m) => G.lwMsChoices(m, T0).find((x) => x.id === "m1").date;
-assert(first(mg) > day(7) && first(legacy()) < T0, "Demo's finish: in the past from the auto start, after the planned start once cleared");
+const workday = (iso) => { const d = new Date(iso + "T00:00"); while (d.getDay() % 6 === 0) d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const plan1 = (m) => G.schedOf(m, T0).tasks.find((k) => k.id === "m1").plan.end;
+assert(first(mg) > day(7) && plan1(legacy()) < T0 && first(legacy()) === workday(T0), "Demo's finish: planned in the past from the auto start and not done, so today at the earliest (v153); after the planned start once cleared");
 let box = { mgmt: legacy(), log: [] };
 const acts = G.rehabStartActs(box.mgmt, (fn) => (box.mgmt = fn(box.mgmt)), (t) => box.log.push(t));
 acts.unstart();
@@ -84,7 +86,7 @@ const withLiens = (m) => ({
   contacts: [],
   liens: {
     owner: "Kappa Flips LLC", threshold: 1000, signer: null,
-    parties: [{ id: "gc", role: "contractor", company: "Your Choice Remodels LLC", name: "", email: "yc@example.com", phone: "", trade: "" }],
+    parties: [{ id: "gc", role: "contractor", company: "Blue Door Remodels LLC", name: "", email: "yc@example.com", phone: "", trade: "" }],
     payments: [
       { id: "p1", amount: 8454.55, note: "House wk 1", planned: "", ms: "m1", through: "", final: false, paidOn: "", subs: [] },
       { id: "p2", amount: 8454.55, note: "House wk 2", planned: "", ms: "m2", through: "", final: false, paidOn: "", subs: [] },
@@ -94,7 +96,7 @@ const withLiens = (m) => ({
 });
 const AI = (start) => ({
   document_type: "Final construction scope and pricing with draw plans",
-  contractor: "Your Choice Remodels LLC", contact_name: "", email: "yc@example.com", phone: "",
+  contractor: "Blue Door Remodels LLC", contact_name: "", email: "yc@example.com", phone: "",
   property_address: "4623 Start Ave, Indianapolis, IN 46205",
   document_date: "", signed: false, signed_by: "", signed_date: "", total: 128000, start_date: start, completion_date: "",
   payment_terms: "House renovation ($98,000) is paid in 12 weekly progress draws.",
@@ -144,7 +146,7 @@ const AI = (start) => ({
   assert(fix && /Has the rehab started\?/.test(fix.textContent) && fix.textContent.includes(G.fmtDate(CLOSED)) && /filled in automatically/.test(fix.textContent), "the project overview asks whether the rehab really started on the closing day");
   await click(nav(/^Lien waivers/));
   assert(LW().querySelector(".start-fix") && /The dates count from the rehab start/.test(LW().querySelector(".sched-from").textContent), "Lien waivers: the same question, and the payment dates count from that start");
-  assert(payDate(0) === G.fmtDate(G.lwMsChoices(saved(fA).mgmt, T0).find((x) => x.id === "m1").date) && G.lwMsChoices(saved(fA).mgmt, T0)[0].date < T0, "payment 1's date (Demo done) is already behind us");
+  assert(payDate(0) === G.fmtDate(G.lwMsChoices(saved(fA).mgmt, T0).find((x) => x.id === "m1").date) && G.lwMsChoices(saved(fA).mgmt, T0)[0].date === workday(T0) && plan1(saved(fA).mgmt) < T0, "payment 1 (when Demo is done): it should have been done already, so today at the earliest");
 
   console.log("4. Not started yet");
   await click(btn("Not started yet", LW()));
@@ -213,11 +215,22 @@ const AI = (start) => ({
   await settle(10);
   md = modal();
   sf = md.querySelector(".sched-from");
-  assert(sf.querySelector('[aria-label="Planned start"]').value === day(20) && /the document's start date/.test(sf.textContent) && !/gives no start date/.test(sf.textContent), "the agreement's start date becomes the planned start");
+  assert(sf.querySelector('[aria-label="Planned start"]').value === day(20) && /the document's start date/.test(sf.textContent) && !/gives no start date/.test(sf.textContent), "the agreement's start date is proposed as the planned start");
+  // v153: only a proposal until Apply (it was saved the moment the document was read)
+  assert([...md.querySelectorAll("label")].some((l) => l.textContent.includes(`Set the planned start to ${G.fmtDate(day(20))}, the document's`)), "the Apply list says it will be set");
   await click(btn("Close", md));
   await settle(4);
   await save();
-  assert(saved(fA).mgmt.rehab.sched.start === day(20), "saved");
+  assert(!saved(fA).mgmt.rehab.sched.start, "closed without applying: nothing changed on the deal");
+  await click(btn("Read SOW / contract", LW()));
+  await click(btn("Open", modal()));
+  await settle(6);
+  md = modal();
+  assert(md.querySelector('.sched-from [aria-label="Planned start"]').value === day(20), "opened again: still proposed");
+  await click(btn(/^Apply$/, md));
+  await settle(6);
+  await save();
+  assert(saved(fA).mgmt.rehab.sched.start === day(20) && saved(fA).mgmt.log.some((l) => l.text.includes(`planned start ${G.fmtDate(day(20))}`)), "applied: saved, and in the log");
 
   console.log("8. It did start that day");
   await open("12 Keep St");

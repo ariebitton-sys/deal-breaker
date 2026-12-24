@@ -140,12 +140,14 @@ function MobileNav({ current, tasks, onGo, onAdd }) {
 
 // ---------- the Add sheet ----------
 // deals: the active projects ({ f, name, st }); deal: the open one if it's active ({ id, name, street, photosUrl, photosNote })
-function QuickAddSheet({ open, start, deals, deal, connected, onConnect, onPickDeal, onAddExpense, onUploadDocs, onUploadPhotos, onClose }) {
+function QuickAddSheet({ open, start, deals, deal, connected, onConnect, onPickDeal, onAddExpense, dupOf, onUploadDocs, onUploadPhotos, onClose }) {
   const [step, setStep] = useState("menu"); // pick | menu | expense | photos | doc
   const [busy, setBusy] = useState("");
   const [done, setDone] = useState("");
   const blank = () => ({ amount: "", cat: "Rehab / Construction", label: "", date: todayISO(), unpaid: false, files: [] });
   const [x, setX] = useState(blank);
+  const [dup, setDup] = useState(null); // v153: the expense in the ledger that this one may be
+  useEffect(() => setDup(null), [x.amount, x.date, x.label, step]);
   const [kind, setKind] = useState(QA_DOC_KINDS[0]);
   const camRef = useRef(null);
   const pickRef = useRef(null);
@@ -192,9 +194,11 @@ function QuickAddSheet({ open, start, deals, deal, connected, onConnect, onPickD
     setBusy("");
     if (n) setDone(`${n === 1 ? "Document" : n + " documents"} added to ${deal.street}`);
   };
-  const saveExpense = async () => {
+  const saveExpense = async (anyway) => {
     const amount = parseFloat(String(x.amount).replace(/[$,\s]/g, "")) || 0;
-    if (!amount && !x.label.trim()) return;
+    if (!amount) return;
+    const hit = anyway !== true && dupOf ? dupOf({ date: x.date || todayISO(), amount, label: x.label.trim() }) : null;
+    if (hit) return setDup(hit);
     setBusy(x.files.length ? "Saving and uploading the receipt…" : "Saving…");
     const ok = await onAddExpense({ date: x.date || todayISO(), cat: x.cat, label: x.label.trim(), amount, ...(x.unpaid ? { unpaid: true } : {}) }, x.files);
     setBusy("");
@@ -355,8 +359,9 @@ function QuickAddSheet({ open, start, deals, deal, connected, onConnect, onPickD
                 <Icon name="clip" size={17} /> From files
               </button>
             </div>
-            <button className="qa-primary" onClick={saveExpense} disabled={!!busy || (!(parseFloat(String(x.amount).replace(/[$,\s]/g, "")) > 0) && !x.label.trim())}>
-              {busy || "Save expense"}
+            {dup && !busy && <DupNote hit={dup} />}
+            <button className="qa-primary" onClick={() => saveExpense(!!dup)} disabled={!!busy || !(parseFloat(String(x.amount).replace(/[$,\s]/g, "")) || 0)}>
+              {busy || (dup ? "Add anyway" : (parseFloat(String(x.amount).replace(/[$,\s]/g, "")) || 0) || !x.label.trim() ? "Save expense" : "Enter the amount")}
             </button>
           </div>
         ) : step === "photos" ? (

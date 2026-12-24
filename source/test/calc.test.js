@@ -79,6 +79,8 @@ ok(/5 MB/.test(thr(()=>Z.checkDocSize("image/jpeg",6*1048576,"a"))),"6MB image r
 ok(/unsupported|image\/heic/.test(thr(()=>Z.checkDocSize("image/heic",1000,"a"))),"HEIC rejected with message");
 vm.runInContext("this.__w={milestonePct};",C);
 ok(C.__w.milestonePct([{status:"done",budget:9000},{status:"todo",budget:1000}])===90,"budget-weighted % (90)");
-ok(C.__w.milestonePct([{status:"done",budget:9000},{status:"todo"}])===50,"mixed budgets → equal weights (50)");
+ok(C.__w.milestonePct([{status:"done",budget:2000},{status:"todo",budget:8000},{status:"done"},{status:"todo"},{status:"todo"}])===20,"stages with no budget beside the contractor's: by the money (20)");
+ok(C.__w.milestonePct([{status:"done",budget:9000},{status:"todo"}])===99,"all the money's work done, one stage still open: not 100 yet (99)");
+ok(C.__w.milestonePct([{status:"done",budget:9000},{status:"done"}])===100&&C.__w.milestonePct([{status:"done"},{status:"todo"}])===50,"every stage done: 100; no budgets at all: a head count (50)");
 ok(C.__w.milestonePct([{status:"doing",budget:4000},{status:"done",budget:6000}])===80,"in-progress counts half (80)");
 console.log(`calc tests: ${pass} passed, ${fail} failed`); process.exit(fail?1:0);

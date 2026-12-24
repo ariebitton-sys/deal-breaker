@@ -71,7 +71,7 @@ const base = {
   await sleep(1700); await settle(8);
   assert(JSON.parse(drive.files[fA].content).pm.type === "flat" && JSON.parse(drive.files[fA].content).pm.val === 4500, "saved with the deal");
 
-  console.log("3. Expenses: installments by flip step; paying one logs it under Services");
+  console.log("3. Expenses: installments by flip step; paying one logs it under Project manager");
   await t.dash(/^Overview\d/);
   await settle(4);
   await click(row("30 Paid Ave"));
@@ -88,12 +88,12 @@ const base = {
   await settle(6);
   rows = [...pay().querySelectorAll(".pm-inst")];
   assert(/Paid/.test(rows[0].textContent) && /\$1,200/.test(pay().querySelector(".pm-pay-sum").textContent), "installment 1 paid; $1,200 paid of $3,000");
-  assert([...doc.querySelectorAll(".ledger-row")].some((r) => /Services/.test(r.textContent) && /Project manager: installment 1 of 3/.test(r.textContent)), "ledger: Services entry for the PM");
+  assert([...doc.querySelectorAll(".ledger-row")].some((r) => [...r.querySelectorAll(".lg-meta span")].some((x) => x.textContent === "Project manager") && /Project manager: installment 1 of 3/.test(r.textContent)), "ledger: the PM's entry, under Project manager");
   await setVal(rows[1].querySelector('input[type="number"]'), "50");
   await settle(4);
   assert(/add up to 110%/.test(pay().textContent), "warns when the shares don't add up to 100%");
   await setVal([...pay().querySelectorAll(".pm-inst")][1].querySelector('input[type="number"]'), "40");
-  assert([...doc.querySelectorAll(".xd-bar")].some((r) => /^Services/.test(r.textContent.trim()) && /\$3,000/.test(r.textContent) && /\$1,200/.test(r.textContent)), "Budget vs actual: Services budget $3,000, actual $1,200");
+  assert([...doc.querySelectorAll(".xd-bar")].some((r) => /^Project manager/.test(r.textContent.trim()) && /\$3,000/.test(r.textContent) && /\$1,200/.test(r.textContent)) && ![...doc.querySelectorAll(".xd-bar")].some((r) => /^Services/.test(r.textContent.trim())), "Budget vs actual: Project manager budget $3,000, actual $1,200, apart from Services");
   await sleep(1700); await settle(8);
   const sp = JSON.parse(drive.files[fP].content);
   assert(sp.actuals.some((a) => a.tag === "pm_fee" && a.cat === "Services" && a.amount === 1200 && a.pmInst === "pm1"), "saved: the payment is tied to installment 1");

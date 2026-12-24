@@ -49,16 +49,25 @@ assert(sch({ ...d, stage: "market" }).length === 0, "on the market: none");
 const entry = { address: "1 Test St", st: "rehab", open: [{ id: "sch-x", ck: "sched", label: "Kitchen", from: "2026-12-01", due: "2026-12-04" }, { id: "y", ck: "rehab", label: "Permits" }] };
 assert(collectTasks({ f1: entry }, [{ id: "f1" }], null, T).length === 1 && collectTasks({ f1: entry }, [{ id: "f1" }], null, "2026-12-01").length === 2, "a task starting 12/01 reaches the board on 12/01, not before");
 
+// v153: what waits for a late task comes to the board when it can start; one marked In progress is there already
+const wait = (st) => base({ closing: { date: "2026-11-23" }, rehab: { startDate: "2026-11-23", milestones: [{ id: "a", label: "Demo", status: "todo", dur: 1 }, { id: "b", label: "Rough-ins", status: st, dur: 9 }] } });
+s = sch(wait("todo"));
+assert(s[0].due === "2026-11-23" && s[1].from === "2026-11-26" && s[1].due === "2026-12-08" && collectTasks({ f1: { address: "1 Test St", st: "rehab", open: s } }, [{ id: "f1" }], null, T).length === 1, "Demo, due 11/23, isn't done on 11/25: it's late against the plan, and Rough-ins waits for it (from 11/26, 9 work days)");
+s = sch(wait("doing"));
+assert(s[1].from === "2026-11-24" && s[1].due === "2026-12-04" && collectTasks({ f1: { address: "1 Test St", st: "rehab", open: s } }, [{ id: "f1" }], null, T).length === 2, "Rough-ins marked In progress: it began on its planned day, whatever isn't ticked before it");
+
 console.log("2. Forecast sale date from the schedule");
 const ctx = (mgmt, stage = "rehab") => ({ P: { stage }, mgmt, uw: { holdMonths: 5 }, m: { arv: 300000, repair: 50000, pmFee: 0 }, today: T, position: { defaultPrice: 300000 }, actuals: [] });
 const mg1 = { closing: { date: "2026-11-02" }, contract: {}, buyer: {}, rehab: { startDate: "2026-11-02", milestones: ms3(true) } };
 let sc = fcScenarios(ctx(mg1))[0];
-assert(sc.saleFrom === "schedule" && sc.sched.rehabEnd === "2026-11-18" && sc.saleDate === "2027-01-17", "Expected: rehab ends 11/18 on the schedule + 60 days to sell = 01/17/2027");
+assert(sc.saleFrom === "schedule" && sc.sched.rehabEnd === "2026-12-09" && sc.saleDate === "2027-02-07", "Expected: planned to end 11/18, but on 11/25 nothing is done: Demo ends today at the earliest, so the rehab ends 12/09 (v153) + 60 days to sell = 02/07/2027");
+const onTime = ms3(true).map((x, i) => ({ ...x, status: "done", doneAt: ["2026-11-04", "2026-11-11", "2026-11-18"][i] + "T12:00:00Z" }));
+assert(fcScenarios(ctx({ ...mg1, rehab: { ...mg1.rehab, milestones: onTime } }))[0].saleDate === "2027-01-17", "every stage done on its day: 11/18 + 60 days = 01/17/2027");
 sc = fcScenarios(ctx({ ...mg1, rehab: { ...mg1.rehab, milestones: ms3(false) } }))[0];
 assert(!sc.sched && sc.saleFrom === undefined, "no schedule set up: the date comes from the deal as before");
 const saved = [{ id: "s1", name: "Base", price: 300000, saleDate: "2027-03-01", main: true }, { id: "s2", name: "Linked", price: 290000, saleDate: "2027-03-01", saleFrom: "schedule", sellDays: 30 }];
 let list = fcScenarios(ctx({ ...mg1, scenarios: saved }));
-assert(list[0].saleDate === "2027-03-01" && !list[0].sched && list[1].saleDate === "2026-12-18", "saved scenarios: one keeps its own date; the linked one is rehab end + its 30 days");
+assert(list[0].saleDate === "2027-03-01" && !list[0].sched && list[1].saleDate === "2027-01-08", "saved scenarios: one keeps its own date; the linked one is rehab end + its 30 days");
 list = fcScenarios(ctx({ ...mg1, scenarios: saved, rehab: { ...mg1.rehab, endDate: "2026-11-30" } }));
 assert(list[1].saleDate === "2026-12-30" && list[1].sched.actual, "once the rehab's actual completion is set, from that date");
 list = fcScenarios(ctx({ ...mg1, scenarios: saved }, "market"));
@@ -95,8 +104,10 @@ const sched = () => [
   { id: "m3", label: "Paint & floors", status: "todo", dur: 5 },
 ];
 const endAll = addWork(monday, 47);
-const dealA = base({ closing: { date: monday, price: 150000 }, rehab: { startDate: monday, targetEnd: "", endDate: "", milestones: sched() } }, { address: "12 Board St, Cleveland, OH 44102" });
-const dealB = base({ closing: { date: monday, price: 150000 }, rehab: { startDate: monday, targetEnd: "", endDate: "", milestones: sched() } }, { address: "34 Other Ave, Cleveland, OH 44102" });
+// (its Demo was done on its day, so nothing has moved)
+const dealA = base({ closing: { date: monday, price: 150000 }, rehab: { startDate: monday, targetEnd: "", endDate: "", milestones: sched().map((x) => (x.id === "m1" ? { ...x, status: "done", doneAt: addWork(monday, 2) + "T12:00:00.000Z" } : x)) } }, { address: "12 Board St, Cleveland, OH 44102" });
+// (its Demo isn't done though it should be; Rough-ins is under way all the same)
+const dealB = base({ closing: { date: monday, price: 150000 }, rehab: { startDate: monday, targetEnd: "", endDate: "", milestones: sched().map((x) => (x.id === "m2" ? { ...x, status: "doing" } : x)) } }, { address: "34 Other Ave, Cleveland, OH 44102" });
 
 (async () => {
   const drive = makeDrive();
@@ -140,7 +151,7 @@ const dealB = base({ closing: { date: monday, price: 150000 }, rehab: { startDat
   await settle(10);
   const G = () => doc.querySelector(".gantt");
   assert(G() && /12 Board St/.test(t.text()) && doc.querySelector('.ptabs [aria-selected="true"]').textContent === "Schedule", "Open the schedule: that deal's Schedule tab");
-  assert(/On/.test(G().querySelector(".gt-board").textContent) && /2 tasks there now/.test(G().querySelector(".gt-board").textContent), "the Tasks board switch: On, 2 tasks there now");
+  assert(/On/.test(G().querySelector(".gt-board").textContent) && /1 task there now/.test(G().querySelector(".gt-board").textContent), "the Tasks board switch: On, 1 task there now");
   await click(G().querySelector(".gt-board input"));
   assert(/Off/.test(G().querySelector(".gt-board").textContent), "switched off");
   await t.dash(/^Tasks/);

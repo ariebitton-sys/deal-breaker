@@ -52,7 +52,7 @@ const L = {
   threshold: 1000,
   signer: { name: "Arie Bitton", email: "arie@kappainv.com" },
   parties: [
-    { id: "gc", role: "contractor", company: "Mauricio Construction LLC", name: "Mauricio Lopez", email: "m@example.com" },
+    { id: "gc", role: "contractor", company: "Marco Construction LLC", name: "Marco Lopez", email: "m@example.com" },
     { id: "el", role: "sub", company: "Bright Electric", email: "e@example.com" },
     { id: "pl", role: "sub", company: "Pipe Pros", email: "p@example.com" },
   ],
@@ -67,20 +67,57 @@ const R = lwRequired(L);
 const of = (pay, when = "before") => R.filter((r) => r.payment === pay && r.when === when).map((r) => `${r.kind}:${r.party}:${r.amount}`);
 assert(of("p1").join() === "cp:gc:18000", "payment 1: the contractor's conditional waiver on it");
 assert(of("p2").join() === "cp:gc:24000,up:gc:18000,up:el:6000", "payment 2: conditional on it; unconditional on payment 1 from the contractor and the electrician ($500 to the plumber is under the threshold)");
-assert(of("p3").join() === "cf:gc:24000,up:gc:24000,up:pl:3000,cf:el:6000,cf:pl:3500", "final payment: conditional final from the contractor and everyone paid, unconditional on payment 2");
-assert(of("p3", "after").join() === "uf:gc:66000,uf:el:6000,uf:pl:3500", "after it: unconditional finals for everything each was paid");
+// v153: a sub with nothing more to get signs its final unconditional one before the final payment; it covers payment 2
+assert(of("p3").join() === "cf:gc:24000,up:gc:24000,uf:el:6000,uf:pl:3500", "final payment: conditional final from the contractor, unconditional on payment 2, and final unconditional ones from the subs paid in full already");
+assert(of("p3", "after").join() === "uf:gc:66000", "after it: the contractor's unconditional final, for everything it was paid");
+{
+  // the plumber still gets $2,500 of the final payment: conditional on that money only
+  const Lf = { ...L, payments: L.payments.map((p) => (p.id === "p3" ? { ...p, subs: [{ id: "s4", party: "pl", amount: 2500 }] } : p)) };
+  const Rf = lwRequired(Lf);
+  const cf = Rf.find((r) => r.key === "cf|pl|p3");
+  assert(cf && cf.amount === 2500 && cf.had === 3500 && cf.when === "before", "a sub still owed money: its conditional final is on the $2,500 it gets, not on all it was ever paid");
+  assert(Rf.some((r) => r.key === "up|pl|p2" && r.payment === "p3") && Rf.some((r) => r.key === "uf|pl|final" && r.when === "after" && r.amount === 6000), "and it still waives payment 2, and signs the unconditional final afterwards, for $6,000");
+  const dc = lwDoc(Lf, cf, { address: "x", state: "IN" });
+  const fd = Object.fromEntries(dc.fields);
+  assert(fd["Final payment"] === "$2,500" && fd["Paid before it"] === "$3,500" && /final payment from Marco Construction LLC in the sum of \$2,500/.test(dc.paras[0]) && /was paid \$3,500 before this payment and that, once this payment is received, it will have been paid in full, \$6,000 in total/.test(dc.paras[1]), "its wording: $2,500 now, $3,500 before, $6,000 in all");
+  const sentUp = lwRequired({ ...L, waivers: [{ key: "up|pl|p2", status: "sent" }] });
+  assert(sentUp.some((r) => r.key === "up|pl|p2"), "one that's out already stays on the list");
+}
 assert(of("p1", "paid").join() === "", "an unpaid payment: no unconditional on it yet");
 const Lp = { ...L, payments: L.payments.map((p) => (p.id === "p1" ? { ...p, paidOn: "2026-11-10" } : p)) };
 const Rp = lwRequired(Lp);
 assert(
-  Rp.filter((r) => r.payment === "p1" && r.when === "paid").map((r) => `${r.kind}:${r.party}:${r.amount}:${r.key}`).join() === "up:gc:18000:up|gc|p1" && Rp.some((r) => r.payment === "p2" && r.when === "before" && r.key === "up|gc|p1"),
-  "once paid: the contractor's unconditional on it, the same waiver payment 2 needs",
+  Rp.filter((r) => r.payment === "p1" && r.when === "paid").map((r) => `${r.kind}:${r.party}:${r.amount}:${r.key}`).join() === "up:gc:18000:up|gc|p1,up:el:6000:up|el|p1" && Rp.some((r) => r.payment === "p2" && r.when === "before" && r.key === "up|gc|p1"),
+  "once paid: the contractor's unconditional on it and the electrician's (v153), the same waivers payment 2 needs",
 );
 const Lgap = { ...L, payments: [{ ...L.payments[0], paidOn: "2026-11-10" }] };
 let tkGap = lwTasks({ liens: Lgap }, "rehab", "2026-11-12");
-assert(tkGap.some((x) => x.id === "lw-paid-p1" && /Unconditional lien waiver on payment 1: not signed yet/.test(x.label)), "paid, and no next payment yet: a task for its unconditional");
-tkGap = lwTasks({ liens: { ...Lgap, waivers: [{ id: "u1", key: "up|gc|p1", kind: "up", party: "gc", amount: 18000, status: "complete" }] } }, "rehab", "2026-11-12");
-assert(!tkGap.some((x) => x.id === "lw-paid-p1"), "once it's signed: no task");
+assert(tkGap.some((x) => x.id === "lw-paid-p1" && x.label === "2 unconditional lien waivers on payment 1: not signed yet"), "paid, and no next payment yet: a task for the unconditional ones, the contractor's and the electrician's");
+assert(!lwTasks({ liens: Lgap }, "rehab", "2026-11-11").some((x) => x.id === "lw-paid-p1"), "the day after paying: not yet (they sign once the money arrives)");
+const upSigned = (party, amount) => ({ id: "u-" + party, key: `up|${party}|p1`, kind: "up", party, amount, status: "complete" });
+tkGap = lwTasks({ liens: { ...Lgap, waivers: [upSigned("el", 6000)] } }, "rehab", "2026-11-12");
+assert(tkGap.some((x) => x.id === "lw-paid-p1" && x.label === "Unconditional lien waiver on payment 1: not signed yet"), "the electrician signed: only the contractor's is left");
+tkGap = lwTasks({ liens: { ...Lgap, waivers: [upSigned("gc", 18000)] } }, "rehab", "2026-11-12");
+assert(tkGap.some((x) => x.label === "Unconditional lien waiver from Bright Electric on payment 1: not signed yet"), "the contractor signed: the electrician's, by name");
+tkGap = lwTasks({ liens: { ...Lgap, waivers: [upSigned("gc", 18000), upSigned("el", 6000)] } }, "rehab", "2026-11-12");
+assert(!tkGap.some((x) => x.id === "lw-paid-p1"), "both signed: no task");
+{
+  // v153: skipped once ("Pay without them"): it stays a task after the payments that follow
+  const on = (n, d) => ({ ...L.payments[n], paidOn: d });
+  const two = { ...L, payments: [on(0, "2026-11-10"), on(1, "2026-12-01"), L.payments[2]] };
+  const tk = lwTasks({ liens: two }, "rehab", "2026-12-05").find((x) => x.lw === "paid");
+  // the plumber isn't in it: with nothing to get from the final payment, it signs the final one, asked for before that payment
+  assert(tk && tk.label === "3 unconditional lien waivers on payments 1 and 2: not signed yet", "payment 1 and 2 paid without them: one task for all three, whatever was paid since");
+  const near = lwTasks({ liens: two }, "rehab", "2026-12-18");
+  const own = near.find((x) => x.id === "lw-pay-p3"),
+    old = near.find((x) => x.lw === "paid");
+  assert(own && /before payment 3: 4 of 4 not signed/.test(own.label) && old && old.label === "2 unconditional lien waivers on payment 1: not signed yet", "3 days before payment 3: payment 2's is in that task, and only payment 1's stay in this one (nothing twice)");
+  const all = { ...two, payments: [two.payments[0], two.payments[1], on(2, "2026-12-20")] };
+  const fin = (party, amount) => ({ id: "f-" + party, key: `uf|${party}|final`, kind: "uf", party, amount, status: "complete" });
+  const V1 = lwView({ ...all, waivers: [fin("gc", 66000)] });
+  assert(V1.filter((r) => r.party === "gc" && r.kind === "up").every((r) => r.ok && r.covered) && V1.some((r) => r.key === "up|el|p1" && !r.ok), "a signed final waiver covers its party's earlier ones; the others' stay");
+  assert(!lwTasks({ liens: { ...all, waivers: [fin("gc", 66000), fin("el", 6000), fin("pl", 3500)] } }, "rehab", "2026-12-28").length, "all final ones signed: nothing left to do");
+}
 let V = lwView({ ...L, waivers: [{ id: "w1", key: "cp|gc|p1", kind: "cp", party: "gc", amount: 18000, status: "complete" }] });
 assert(V.find((r) => r.key === "cp|gc|p1").ok, "a signed waiver for the amount: done");
 V = lwView({ ...L, waivers: [{ id: "w1", key: "cp|gc|p1", kind: "cp", party: "gc", amount: 17000, status: "complete" }] });
@@ -110,8 +147,8 @@ console.log("2. The documents");
 const doc = lwDoc(L, R.find((r) => r.key === "up|el|p1"), { address: "4623 Carrollton Ave, Indianapolis, IN 46205", state: "IN" });
 assert(doc.title === "Unconditional Waiver and Release on Progress Payment" && doc.hash === sha256(JSON.stringify({ title: doc.title, notice: doc.notice, fields: doc.fields, paras: doc.paras })), "the title, and the fingerprint of exactly what is shown");
 const F = Object.fromEntries(doc.fields);
-assert(F.Owner === "Kappa Flips LLC" && F.Claimant === "Bright Electric" && F["Paid by"] === "Mauricio Construction LLC" && F.Payment === "$6,000" && F.State === "Indiana" && !("County and state" in F) && !Object.values(F).some((v) => /Marion|County/.test(v)) && F["Covers work through"] === "11/09/2026", "the fields: owner, claimant, paid by the contractor, $6,000, the state only (a county on file isn't printed), through 11/09/2026");
-assert(/has received a progress payment from Mauricio Construction LLC in the sum of \$6,000/.test(doc.paras[0]) && /has been paid for that work/.test(doc.paras[1]), "the wording: received, and its own subs and suppliers paid");
+assert(F.Owner === "Kappa Flips LLC" && F.Claimant === "Bright Electric" && F["Paid by"] === "Marco Construction LLC" && F.Payment === "$6,000" && F.State === "Indiana" && !("County and state" in F) && !Object.values(F).some((v) => /Marion|County/.test(v)) && F["Covers work through"] === "11/09/2026", "the fields: owner, claimant, paid by the contractor, $6,000, the state only (a county on file isn't printed), through 11/09/2026");
+assert(/has received a progress payment from Marco Construction LLC in the sum of \$6,000/.test(doc.paras[0]) && /has been paid for that work/.test(doc.paras[1]), "the wording: received, and its own subs and suppliers paid");
 const fin = lwDoc(L, R.find((r) => r.key === "uf|gc|final"), { address: "x", state: "IN" });
 assert(fin.title === "Unconditional Waiver and Release on Final Payment" && Object.fromEntries(fin.fields)["Total paid"] === "$66,000" && Object.fromEntries(fin.fields)["Disputed claims"] === "None", "the final unconditional: total paid, disputed claims");
 let pdf = lwPdfBuild(FakePdf, doc, { claimant: null, claimantCompany: "Bright Electric", ref: "", logo: "data:image/png;base64,LOGO" });
@@ -145,7 +182,7 @@ const deal = {
   address: "4623 Lien Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 300000, purchase: 140000, repairs: [], useRepairBuilder: false, manualRepair: 80000, pm: { type: "flat", val: 0 },
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
   taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage: "rehab",
-  mgmt: { closing: { date: day(-30), price: 140000 }, rehab: { startDate: day(-25) }, contacts: [{ role: "Contractor", name: "Mauricio Lopez", company: "Mauricio Construction LLC", phone: "", email: "m@example.com" }] },
+  mgmt: { closing: { date: day(-30), price: 140000 }, rehab: { startDate: day(-25) }, contacts: [{ role: "Contractor", name: "Marco Lopez", company: "Marco Construction LLC", phone: "", email: "m@example.com" }] },
 };
 const N8N = "https://kappa.app.n8n.cloud/webhook/kappa-lien-waivers";
 const KEY = "k3y";
@@ -200,7 +237,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await click(btn("Set up lien waivers", LW()));
   assert(LW().querySelector('[aria-label="Owner of record"]').value === "Kappa Flips LLC" && /Arie Bitton/.test(LW().querySelector(".lw-signer").textContent) && /On: sent by email/.test(LW().textContent), "set up: the team's owner LLC, sent by Arie, e-signature on");
   const pr = () => [...LW().querySelectorAll(".lw-pr")];
-  assert(pr().length === 1 && pr()[0].querySelector('[aria-label="Company"]').value === "Mauricio Construction LLC" && pr()[0].querySelector("select").value === "contractor", "the contractor from the contacts");
+  assert(pr().length === 1 && pr()[0].querySelector('[aria-label="Company"]').value === "Marco Construction LLC" && pr()[0].querySelector("select").value === "contractor", "the contractor from the contacts");
   await click(btn(/Add$/, LW().querySelectorAll(".lw-card")[0]));
   await type(pr()[1].querySelector('[aria-label="Company"]'), "Bright Electric");
   await type(pr()[1].querySelector('[aria-label="Email"]'), "e@example.com");
@@ -220,7 +257,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   assert(
     pay(0).querySelectorAll(".lw-w").length === 1 &&
       pay(1).querySelectorAll(".lw-w").length === 1 &&
-      /Also needed before paying it: Mauricio Construction LLC's unconditional waiver on payment 1, not requested; Bright Electric's unconditional waiver on payment 1, not requested\./.test(pay(1).textContent),
+      /Also needed before paying it: Marco Construction LLC's unconditional waiver on payment 1, not requested; Bright Electric's unconditional waiver on payment 1, not requested\./.test(pay(1).textContent),
     "payment 1 needs 1 waiver; payment 2 its own, and the contractor's and the electrician's on payment 1, listed under it",
   );
   const now = () => LW().querySelector(".lw-now");
@@ -236,19 +273,19 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   assert(/last day of work this payment covers/.test(tThrough) && /printed on the waiver/.test(tThrough) && /claim \(lien\) on the house/.test(tThrough) && /must be sent again/.test(tThrough), "hovering Work through explains it: the date printed in the waivers, set before sending");
 
   console.log("6. Send for e-signature; it comes back signed");
-  const k1 = keyOf(0, "cp", /Mauricio/);
+  const k1 = keyOf(0, "cp", /Marco/);
   await click(btn("Send", row(k1)));
   await settle(4);
   const req = calls.find((c) => c.action === "request");
   assert(req && req.key === KEY && req.to === "m@example.com" && req.doc.title === "Conditional Waiver and Release on Progress Payment" && req.hash === sha256(JSON.stringify({ title: req.doc.title, notice: req.doc.notice, fields: req.doc.fields, paras: req.doc.paras })), "sent to the contractor: the document and its fingerprint");
   assert(req.link === `https://ariebitton-sys.github.io/deal-breaker/sign.html#t=${req.token}&a=${encodeURIComponent(N8N)}` && req.notify === "arie@kappainv.com", "with the signing link, and Arie to notify");
   assert(/^Sent /.test(row(k1).querySelector(".lw-st").textContent) && row(k1).querySelector(".lw-a") && btn("Remind", row(k1)), "status: Sent; Remind and Copy link offered");
-  Object.assign(store[req.token], { status: "signed", signedAt: new Date().toISOString(), name: "Mauricio Lopez", title: "Owner", email: "m@example.com", ip: "203.0.113.7", ua: "Mobile Safari", signature: "data:image/png;base64,SIG" });
+  Object.assign(store[req.token], { status: "signed", signedAt: new Date().toISOString(), name: "Marco Lopez", title: "Owner", email: "m@example.com", ip: "203.0.113.7", ua: "Mobile Safari", signature: "data:image/png;base64,SIG" });
   await click(btn("Check for signatures", LW()));
   await sleep(30);
   await settle(8);
-  const filed = Object.values(drive.files).find((f) => /lien waiver — Mauricio Construction LLC — Conditional \$18,000/.test(f.name));
-  assert(filed && /Signed electronically by Mauricio Lopez \(m@example\.com\)/.test(filed.content) && !/RECEIVED ON BEHALF OF THE OWNER/.test(filed.content) && /SIG/.test(pdfs[pdfs.length - 1].images.join()) && /^data:image\/png;base64,iVBOR/.test(pdfs[pdfs.length - 1].images[0]), "the signed PDF filed in Drive: Kappa's logo, the signature and the audit line, no line for the owner");
+  const filed = Object.values(drive.files).find((f) => /lien waiver — Marco Construction LLC — Conditional \$18,000/.test(f.name));
+  assert(filed && /Signed electronically by Marco Lopez \(m@example\.com\)/.test(filed.content) && !/RECEIVED ON BEHALF OF THE OWNER/.test(filed.content) && /SIG/.test(pdfs[pdfs.length - 1].images.join()) && /^data:image\/png;base64,iVBOR/.test(pdfs[pdfs.length - 1].images[0]), "the signed PDF filed in Drive: Kappa's logo, the signature and the audit line, no line for the owner");
   assert(/^Signed /.test(row(k1).querySelector(".lw-st").textContent) && !/waiting/.test(row(k1).querySelector(".lw-st").textContent) && ![...LW().querySelectorAll("button")].some((b) => /Sign for Kappa/.test(b.textContent)) && /Ready to pay/.test(pay(0).textContent), "signed: done, nothing for Kappa to sign, payment 1 is ready to pay");
   // v80: Work through changed after it was signed (it went out with the planned date standing in)
   const stOf = () => row(k1).querySelector(".lw-st").textContent;
@@ -263,7 +300,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   const re = calls.slice(n0).find((c) => c.action === "request");
   const us = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
   assert(re && re.token !== req.token && Object.fromEntries(re.doc.fields)["Covers work through"] === us(day(2)) && /^Sent /.test(stOf()) && !/changed/.test(stOf()), "Send again: a new waiver through the new date goes out");
-  Object.assign(store[re.token], { status: "signed", signedAt: new Date().toISOString(), name: "Mauricio Lopez", title: "Owner", email: "m@example.com", ip: "203.0.113.7", ua: "Mobile Safari", signature: "data:image/png;base64,SIG" });
+  Object.assign(store[re.token], { status: "signed", signedAt: new Date().toISOString(), name: "Marco Lopez", title: "Owner", email: "m@example.com", ip: "203.0.113.7", ua: "Mobile Safari", signature: "data:image/png;base64,SIG" });
   await click(btn("Check for signatures", LW()));
   await sleep(30);
   await settle(8);
@@ -276,7 +313,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await click(btn("Mark paid…", pay(0)));
   assert(/For: Demo and framing/.test(d.body.textContent), "the Mark paid window says what the payment covers");
   assert(/actually paid/.test(tipOf(d.body.querySelector('[aria-label="Paid on"]'))), "hovering Paid on explains it: the day the money actually went out");
-  assert(/Email Mauricio Construction LLC the unconditional waiver on this payment now/.test(d.body.textContent), "it offers to email the contractor's unconditional waiver at once");
+  assert(/Email Marco Construction LLC the unconditional waiver on this payment now/.test(d.body.textContent), "it offers to email the contractor's unconditional waiver at once");
   // v109: and the next payment's conditional waiver with it, ticked
   const nextBox = [...d.body.querySelectorAll(".lw-check")].find((l) => /With it, the conditional waiver for payment 2: \$24,000/.test(l.textContent));
   assert(nextBox && nextBox.querySelector("input").checked && /safe to sign now, in the same sitting/.test(d.body.textContent), "it offers the conditional waiver for payment 2 too, ticked");
@@ -286,7 +323,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await settle(6);
   let s = saved();
   assert(
-    s.mgmt.liens.payments[0].paidOn && s.mgmt.liens.payments[0].note === "Demo and framing" && s.actuals.some((a) => a.cat === "Rehab / Construction" && a.amount === 18000 && a.label === "Mauricio Construction LLC: payment 1 — Demo and framing"),
+    s.mgmt.liens.payments[0].paidOn && s.mgmt.liens.payments[0].note === "Demo and framing" && s.actuals.some((a) => a.cat === "Rehab / Construction" && a.amount === 18000 && a.label === "Marco Construction LLC: payment 1 — Demo and framing"),
     "paid: recorded, and added to Expenses with what it covers",
   );
   const p1 = s.mgmt.liens.payments[0].id;
@@ -298,18 +335,18 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
     both.length === 2 && /^Unconditional lien waiver to sign: .*, \$18,000 \(payment 1\)$/.test(both[0].subject) && /^Conditional lien waiver to sign: .*, \$24,000 \(payment 2\)$/.test(both[1].subject) && /Progress Payment/.test(both[1].doc.title) && both[1].amount === 24000,
     "both go out, one after the other, each subject naming the kind and the payment",
   );
-  assert(/Sent to Mauricio Construction LLC for signature: the unconditional waiver on payment 1 and the conditional waiver on payment 2/.test(LW().textContent), "and it says so");
-  assert(/^Sent /.test(row(keyOf(1, "cp", /Mauricio/)).querySelector(".lw-st").textContent), "payment 2's conditional waiver: sent");
+  assert(/Sent to Marco Construction LLC for signature: the unconditional waiver on payment 1 and the conditional waiver on payment 2/.test(LW().textContent), "and it says so");
+  assert(/^Sent /.test(row(keyOf(1, "cp", /Marco/)).querySelector(".lw-st").textContent), "payment 2's conditional waiver: sent");
   assert(/Waivers on this payment/.test(pay(0).textContent) && !/Not requested/.test(pay(0).querySelector(`.lw-w[data-key="${sentUp.key}"]`).textContent) && pay(0).querySelector(".lw-ps-k.k2").textContent === "0 of 2 signed" && pay(0).querySelector(".lw-ps-k.k2 .lw-chip.sent"), "it shows under payment 1, once, with the electrician's: 0 of 2 signed, one waiting");
   assert(
-    /Mauricio Construction LLC's unconditional waiver on payment 1, waiting since/.test(pay(1).textContent) && now().querySelector(`.lw-now-w[data-key="${sentUp.key}"]`) && /Before payment 2/.test(now().textContent),
+    /Marco Construction LLC's unconditional waiver on payment 1, waiting since/.test(pay(1).textContent) && now().querySelector(`.lw-now-w[data-key="${sentUp.key}"]`) && /Before payment 2/.test(now().textContent),
     "and it's the same waiver payment 2 needs: listed under it, and on the Do now card",
   );
   await type(pay(0).querySelector('[aria-label="What this payment covers"]'), "Demo, framing and rough plumbing");
   await sleep(1700);
   await settle(6);
   s = saved();
-  assert(s.actuals.filter((a) => a.amount === 18000).length === 1 && s.actuals.some((a) => a.label === "Mauricio Construction LLC: payment 1 — Demo, framing and rough plumbing"), "a later change follows into the Expenses line");
+  assert(s.actuals.filter((a) => a.amount === 18000).length === 1 && s.actuals.some((a) => a.label === "Marco Construction LLC: payment 1 — Demo, framing and rough plumbing"), "a later change follows into the Expenses line");
   await click(btn("Mark unpaid", pay(0)));
   // v150: its line in Expenses is asked about first
   const askW = () => t.modal();
@@ -338,7 +375,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await sleep(1700);
   await settle(6);
   assert(saved().actuals.filter((a) => a.amount === 18000 && a.lwPay === p1).length === 1, "paid once more: one line again, tied to the payment");
-  const kUp = keyOf(0, "up", /Mauricio/);
+  const kUp = keyOf(0, "up", /Marco/);
   const input = LW().querySelector('input[type="file"]');
   await click(btn("Upload signed", row(kUp)));
   Object.defineProperty(input, "files", { configurable: true, value: [{ name: "waiver-scan.pdf", type: "application/pdf", size: 3, arrayBuffer: async () => new Uint8Array([37, 80, 68]).buffer }] });
@@ -351,9 +388,9 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   assert(warn && /2 waivers aren't signed yet/.test(warn.textContent) && btn(/^Mark paid$/, d.body).disabled, "2 still missing: a warning, and Mark paid is off");
   await click(warn.querySelector("input"));
   assert(!btn(/^Mark paid$/, d.body).disabled, "until 'Pay without them' is ticked");
-  await click(btn("Cancel", d.body));
+  await click(btn(/^Cancel$/, d.body));
   await type(pay(1).querySelector('[aria-label="Payment amount"]'), "25000");
-  const kCp2 = keyOf(1, "cp", /Mauricio/);
+  const kCp2 = keyOf(1, "cp", /Marco/);
   assert(/Sent for \$24,000: the amount changed/.test(row(kCp2).textContent) && /\$25,000/.test(row(kCp2).textContent) && btn("Send again", row(kCp2)), "the new amount: payment 2's conditional waiver went out for $24,000, so it's flagged and Send again is offered");
 
   console.log("9. Tasks and team settings");

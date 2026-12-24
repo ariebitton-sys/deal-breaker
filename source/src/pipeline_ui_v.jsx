@@ -1,5 +1,5 @@
 // ---------- v124: Progress check ----------
-// Arie: Ilanit (the project manager) sends the weekly update as a video. In Project management › Progress check he
+// Arie: the project manager sends the weekly update as a video. In Project management › Progress check he
 // picks one of the videos in the project's photos folder; Gemini (through Kappa's n8n, "Kappa · Deal Breaker video
 // check", with the user's own Google sign-in to read the video from Drive) watches all of it, writes down what's
 // said, and says for every rehab stage what the video shows. The app then puts that next to where the Schedule says
@@ -102,7 +102,8 @@ async function vcCall(url, body) {
 const vcStart = (token, body) => vcCall(VC_URL, { ...body, googleToken: token || "" });
 const vcGet = (token, job) => vcCall(VC_GET_URL, { job, googleToken: token || "" });
 
-// the stages sent with a video: every rehab stage, with the dates the Schedule gives it and its line items
+// the stages sent with a video: every rehab stage, with the dates the Schedule planned for it (v153: the plan, not the
+// expected dates, which move with every late task, so a video would never find anything behind) and its line items
 function vcStages(mg, today) {
   const ms = ((mg && mg.rehab && mg.rehab.milestones) || []).filter((x) => x && x.id && String(x.label || "").trim());
   let sc = null;
@@ -115,8 +116,8 @@ function vcStages(mg, today) {
     id: String(x.id),
     label: String(x.label).trim(),
     status: ["todo", "doing", "done"].includes(x.status) ? x.status : "todo",
-    planStart: by[x.id] ? by[x.id].start : null,
-    planEnd: by[x.id] ? by[x.id].end : null,
+    planStart: by[x.id] ? by[x.id].plan.start : null,
+    planEnd: by[x.id] ? by[x.id].plan.end : null,
     group: x.group ? String(x.group) : "",
     items: (Array.isArray(x.items) ? x.items : [])
       .map((i) => String((i && i.name) || "").trim())
@@ -222,11 +223,15 @@ const VC_T = {
   behind: ["Behind", "neg"],
   pace: ["On pace", "pos"],
   ahead: ["Ahead", "pos"],
+  overdue: ["Due, not seen", "neg"],
   unseen: ["Not in the video", "warn"],
   later: ["Not due yet", "mut"],
 };
 const vcNames = (rs) => rs.map((r) => r.st.label).join(", ");
-// the Schedule's tracks (its groups), each with a verdict and one line; null when the Schedule has no groups
+// the Schedule's tracks (its groups), each with a verdict and one line.
+// v153: a stage in no group (every stage of the contractor's own list) is a track by itself: they were left out, so on a
+// job run by the contractor's stages this part showed nothing of them. And a stage that should be finished by now and that
+// no video showed comes before "On pace": a roof two weeks late, never filmed, sat in a track that was "on pace".
 function vcTracks(chk, mgmt) {
   const rehab = (mgmt && mgmt.rehab) || {};
   const groups = Array.isArray(rehab.groups) ? rehab.groups : [];
@@ -242,31 +247,48 @@ function vcTracks(chk, mgmt) {
     const on = s.on && day && s.on < day ? s.on : "";
     return { st: on ? { ...st, label: `${st.label} (seen ${fmtDateShort(on)})` } : st, g: st.group || gOf[st.id] || "", seen, x: vcState(st, seen, day) };
   });
-  const out = groups
-    .map((g) => {
-      const rs = rows.filter((r) => r.g === g.id);
-      if (!rs.length) return null;
-      const of = (k) => rs.filter((r) => r.x === k);
-      const late = of("late"),
-        moving = of("moving").concat(of("early")),
-        done = of("done"),
-        unseen = of("unseen"),
-        later = of("later");
-      const v = late.length ? "behind" : moving.length || done.length ? (of("early").length && !of("moving").length ? "ahead" : "pace") : unseen.length ? "unseen" : "later";
-      const parts = [];
-      late.forEach((r) =>
-        parts.push(r.seen === "not_started" ? `${r.st.label} hasn't started (planned from ${fmtDateShort(r.st.planStart)})` : `${r.st.label} still going (planned done by ${fmtDateShort(r.st.planEnd)})`)
-      );
-      if (moving.length) parts.push(`Under way: ${vcNames(moving)}`);
-      if (done.length) parts.push(`Done: ${vcNames(done)}`);
-      if (unseen.length) parts.push(`${chk.id === "snapshot" ? "Not in any video yet" : "Not in the video"}: ${vcNames(unseen)}`);
-      if (!parts.length && later.length) {
-        const nx = later.filter((r) => r.st.planStart).sort((a, b) => a.st.planStart.localeCompare(b.st.planStart))[0];
-        parts.push(nx ? `Next: ${nx.st.label}, from ${fmtDateShort(nx.st.planStart)}` : "Nothing due yet");
-      }
-      return { id: g.id, label: g.label || "Other", v, line: parts.join(". ") + "." };
-    })
-    .filter(Boolean);
+  const snap = chk.id === "snapshot";
+  // marked done in the app: a video that didn't show it isn't a reason to ask where it is
+  const isDue = (r) => r.x === "unseen" && r.st.status !== "done" && !!r.st.planEnd && vcAdd(r.st.planEnd, VC_TOL) < day;
+  // one: the track is a single stage, so its line doesn't name it again
+  const track = (id, label, rs, one) => {
+    const of = (k) => rs.filter((r) => r.x === k);
+    const late = of("late"),
+      moving = of("moving").concat(of("early")),
+      done = of("done"),
+      over = rs.filter(isDue),
+      unseen = of("unseen").filter((r) => !isDue(r)),
+      later = of("later");
+    const v = late.length ? "behind" : over.length ? "overdue" : moving.length || done.length ? (of("early").length && !of("moving").length ? "ahead" : "pace") : unseen.length ? "unseen" : "later";
+    const nm = (r, s) => (one ? s.charAt(0).toUpperCase() + s.slice(1) : `${r.st.label} ${s}`);
+    const names = (l, rs2) => (one ? l : `${l}: ${vcNames(rs2)}`);
+    const parts = [];
+    late.forEach((r) => parts.push(nm(r, r.seen === "not_started" ? `hasn't started (planned from ${fmtDateShort(r.st.planStart)})` : `still going (planned done by ${fmtDateShort(r.st.planEnd)})`)));
+    over.forEach((r) => parts.push(nm(r, `should have been done by ${fmtDateShort(r.st.planEnd)} and isn't in ${snap ? "any video" : "the video"}`)));
+    if (moving.length) parts.push(names("Under way", moving));
+    if (done.length) parts.push(names("Done", done));
+    if (unseen.length) parts.push(names(snap ? "Not in any video yet" : "Not in the video", unseen));
+    if (!parts.length && later.length) {
+      const nx = later.filter((r) => r.st.planStart).sort((a, b) => a.st.planStart.localeCompare(b.st.planStart))[0];
+      parts.push(nx ? `Next: ${nx.st.label}, from ${fmtDateShort(nx.st.planStart)}` : "Nothing due yet");
+    }
+    return { id, label, v, line: parts.join(". ") + "." };
+  };
+  const inG = new Set(groups.map((g) => g.id));
+  // marked done and not in the video: nothing to say about it
+  const loose = rows.filter((r) => !inG.has(r.g) && !(r.x === "unseen" && r.st.status === "done"));
+  const out = [
+    ...loose.filter((r) => r.x !== "later").map((r) => track(r.st.id, String(r.st.label), [r], true)),
+    ...groups
+      .map((g) => {
+        const rs = rows.filter((r) => r.g === g.id);
+        return rs.length ? track(g.id, g.label || "Other", rs) : null;
+      })
+      .filter(Boolean),
+  ];
+  // the ones not due yet, together
+  const rest = loose.filter((r) => r.x === "later" && r.st.planStart);
+  if (rest.length) out.push(track("later", rest.length === 1 ? String(rest[0].st.label) : `${rest.length} more stages`, rest));
   return out.length ? out : null;
 }
 // Gemini's short brief; a check from before v144 has none, so it's put together from what that check has
@@ -475,6 +497,27 @@ function vcSnapshot(checks, mgmt) {
     from: days[0] || "",
   };
 }
+// v153: what to check before money goes out: stages marked done in the app, while a video from that day or later, the
+// newest that shows them, has work still going on. (A video from before the stage was marked done says nothing about
+// it.) pk: only that work package's stages, and those in none. null when there's nothing: { names, labels, n, day }
+function vcBeforePaying(mgmt, pk) {
+  const checks = mgmt && Array.isArray(mgmt.videoChecks) ? mgmt.videoChecks : [];
+  if (!checks.length) return null;
+  const by = {};
+  ((mgmt.rehab && mgmt.rehab.milestones) || []).forEach((x) => (by[x.id] = x));
+  let rows = [];
+  try {
+    const snap = vcSnapshot(checks, mgmt);
+    rows = snap ? vcRows(snap.chk).shown.filter((r) => r.mark && r.st.status === "done") : [];
+  } catch (e) {}
+  rows = rows.filter((r) => {
+    const x = by[r.st.id] || {};
+    const at = x.doneAt ? dayOfTs(x.doneAt) : "";
+    return (!at || !r.s || !r.s.on || r.s.on >= at) && (!pk || !x.pk || x.pk === pk);
+  });
+  if (!rows.length) return null;
+  return { names: vcNames(rows), labels: rows.map((r) => r.st.label), n: rows.length, day: rows.map((r) => (r.s && r.s.on) || "").sort().pop() || "" };
+}
 function VcSnapshot({ checks, mgmt, onOpen }) {
   const [det, setDet] = useState(false);
   const snap = vcSnapshot(checks, mgmt);
@@ -484,7 +527,7 @@ function VcSnapshot({ checks, mgmt, onOpen }) {
   const brief = vcBrief(latest.result || {});
   const tracks = vcTracks(chk, mgmt);
   const { shown, quiet } = vcRows(chk);
-  const pay = shown.filter((r) => r.mark && r.st.status === "done");
+  const pay = vcBeforePaying(mgmt);
   const box = (title, xs, cls, empty) => (
     <div className={"vc-box " + cls}>
       <div className="vc-box-h">{title}</div>
@@ -527,7 +570,7 @@ function VcSnapshot({ checks, mgmt, onOpen }) {
           {tracks.map((t) => (
             <div key={t.id} className={"vc-track v-" + t.v} data-track={t.id}>
               <span className="vc-track-n">{t.label}</span>
-              <span className={"vc-pill t-" + VC_T[t.v][1]}>{t.v === "unseen" ? "Not seen yet" : VC_T[t.v][0]}</span>
+              <span className={"vc-pill t-" + VC_T[t.v][1]}>{t.v === "unseen" ? "Not seen yet" : t.v === "overdue" ? "Due, never seen" : VC_T[t.v][0]}</span>
               <span className="vc-track-l">{t.line}</span>
             </div>
           ))}
@@ -537,9 +580,9 @@ function VcSnapshot({ checks, mgmt, onOpen }) {
         {box("Needs attention", brief.attention, "b-warn", "Nothing.")}
         {box("Ask the contractor", brief.ask, "b-acc", "Nothing to ask.")}
       </div>
-      {pay.length > 0 && (
+      {pay && (
         <div className="vc-pay" role="note">
-          <b>Before paying:</b> marked done in the app, but the newest video of it shows work still going on {vcNames(pay)}.
+          <b>Before paying:</b> marked done in the app, but the newest video of it shows work still going on: {pay.names}.
         </div>
       )}
       <div className="vc-more">

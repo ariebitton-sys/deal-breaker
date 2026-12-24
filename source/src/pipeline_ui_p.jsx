@@ -24,7 +24,7 @@ const ctNorm = (s) =>
     .replace(/\s+/g, " ");
 const ctDigits = (s) => String(s || "").replace(/\D/g, "");
 // The same contact: an email in common when both have one (v102: the main or the secondary email); else the same
-// phone; else the same name and company, where a contact with only one of the two ("Your Choice Remodels LLC")
+// phone; else the same name and company, where a contact with only one of the two ("Blue Door Remodels LLC")
 // matches a person at that company.
 const ctEmails = (c) => [c.email, c.email2].map(ctNorm).filter(Boolean);
 const ctMatch = (a, b) => {
@@ -162,6 +162,21 @@ const ctExpiryAlert = (c, t) => {
     if (!worst || x.days < worst.days) worst = { ...x, kind: d.kind };
   });
   return worst ? { ...worst, text: `${worst.kind || "Document"}: ${worst.bad ? "expired" : worst.days === 0 ? "expires today" : `expires in ${worst.days} day${worst.days === 1 ? "" : "s"}`}` } : null;
+};
+// v153: a contractor's insurance, as its card in the team's contacts has it: { st, text, expires, days }. st: "none" (no
+// certificate on file), "expired", "soon" (within 30 days), "nodate" (on file, without its expiry date) or "ok". Of
+// several certificates, the one that's good the longest.
+const INS_DAYS = 30;
+const ctInsurance = (c, t) => {
+  const certs = ((c && c.docs) || []).filter((d) => d && d.kind === "Insurance certificate");
+  if (!certs.length) return { st: "none", text: "no insurance certificate on file" };
+  const best = certs.filter((d) => parseISO(d.expires)).sort((a, b) => (a.expires < b.expires ? 1 : -1))[0];
+  if (!best) return { st: "nodate", text: "the insurance certificate on file has no expiry date" };
+  const days = daysBetween(t || todayISO(), best.expires);
+  const on = { expires: best.expires, days };
+  if (days < 0) return { ...on, st: "expired", text: `insurance expired ${fmtDate(best.expires)}, ${-days} day${days === -1 ? "" : "s"} ago` };
+  if (days <= INS_DAYS) return { ...on, st: "soon", text: days === 0 ? "insurance expires today" : `insurance expires ${fmtDate(best.expires)}, in ${days} day${days === 1 ? "" : "s"}` };
+  return { ...on, st: "ok", text: `insurance valid until ${fmtDate(best.expires)}` };
 };
 // the key a contact screen is opened with (and kept in the browser history): a team contact by id; anyone else by
 // their details, so the screen can be rebuilt from the key alone
@@ -429,11 +444,11 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
         </label>
         <label>
           Name
-          <input value={d.name} onChange={set("name")} placeholder="Mauricio Ferrer" aria-label="Name" autoFocus />
+          <input value={d.name} onChange={set("name")} placeholder="Marco Fuentes" aria-label="Name" autoFocus />
         </label>
         <label>
           Company
-          <input value={d.company} onChange={set("company")} placeholder="Your Choice Remodels LLC" aria-label="Company" />
+          <input value={d.company} onChange={set("company")} placeholder="Blue Door Remodels LLC" aria-label="Company" />
         </label>
         <div className="ct-also full">
           <span className="ct-also-l">Also</span>

@@ -72,7 +72,7 @@ const HOUSE_PAYS = [
 const pkg = (o) => ({ kind: "work", in_document: "included", start_date: "", completion_date: "", duration_weeks: 0, starts_after: "", options: [], payments: [], ...o });
 const SOW = {
   document_type: "Final construction scope and pricing",
-  contractor: "Your Choice Remodels LLC",
+  contractor: "Blue Door Remodels LLC",
   contact_name: "",
   email: "",
   phone: "",
@@ -113,7 +113,7 @@ const SOW = {
 const INVOICE = {
   ...SOW,
   document_type: "Invoice 144 with house renovation agreement",
-  email: "yourchoiceremodels@gmail.com",
+  email: "office@bluedoor.example.com",
   phone: "8123907691",
   document_date: "2026-12-03",
   signed: true,
@@ -170,7 +170,7 @@ assert(G.legacyWeek({ due: "date", date: "2026-12-20", trigger: "week 2" }) === 
 console.log("3. Matching packages by name");
 const deal3 = [{ id: "h", name: "House renovation" }, { id: "g", name: "Detached garage" }, { id: "p", name: "Permits, plans, and fees" }];
 assert(G.pkFind("House renovation", deal3).id === "h" && G.pkFind("Detached garage construction", deal3).id === "g" && G.pkFind("Separate permits, plans and fees", deal3).id === "p" && !G.pkFind("Roof", deal3), "the agreement's names find the SOW's packages; nothing for an unrelated name");
-assert(G.sameContact({ name: "Mauricio Ferrer", company: "Your Choice Remodels LLC" }, { company: "your choice remodels llc" }) && !G.sameContact({ name: "Mauricio Ferrer", company: "" }, { company: "Your Choice Remodels LLC" }), "the contractor is already a contact (by company, any case): it isn't added twice");
+assert(G.sameContact({ name: "Marco Fuentes", company: "Blue Door Remodels LLC" }, { company: "blue door remodels llc" }) && !G.sameContact({ name: "Marco Fuentes", company: "" }, { company: "Blue Door Remodels LLC" }), "the contractor is already a contact (by company, any case): it isn't added twice");
 
 console.log("4. A package's status: Not doing parks its stages and drops unsent payments");
 const base = {
@@ -190,7 +190,7 @@ const L = {
   owner: "Kappa Flips LLC",
   threshold: 1000,
   parties: [
-    { id: "yc", role: "contractor", company: "Your Choice Remodels LLC", email: "yc@example.com" },
+    { id: "yc", role: "contractor", company: "Blue Door Remodels LLC", email: "yc@example.com" },
     { id: "gp", role: "contractor", company: "Garage Pros LLC", email: "gp@example.com" },
     { id: "el", role: "sub", company: "Sparky Electric" },
   ],
@@ -206,14 +206,14 @@ const req = G.lwRequired(L);
 const keys = req.map((r) => r.key);
 assert(keys.includes("cp|yc|h1") && keys.includes("up|yc|h1") && keys.includes("cf|yc|h2") && keys.includes("uf|yc|final:h"), "the house: conditional on payment 1, unconditional on it, final waivers about the house");
 assert(keys.includes("cp|gp|g1") && keys.includes("cf|gp|g2") && keys.includes("up|gp|g1") && keys.includes("uf|gp|final:g") && !keys.some((k) => /^up\|yc\|g/.test(k) || /^up\|gp\|h/.test(k)), "the garage: its own contractor and chain, never mixed with the house's");
-assert(req.some((r) => r.key === "cf|el|h2") && !req.some((r) => r.party === "el" && r.pk === "g"), "the electrician paid from a house payment waives at the house's final payment, not the garage's");
+assert(req.some((r) => r.key === "uf|el|final:h" && r.payment === "h2" && r.when === "before") && !req.some((r) => r.party === "el" && r.pk === "g"), "the electrician paid from a house payment waives at the house's final payment, not the garage's");
 assert(req.find((r) => r.key === "uf|yc|final:h").amount === 21000 && req.find((r) => r.key === "uf|gp|final:g").amount === 12500, "each final unconditional waiver: the total of that chain");
 const legacyL = { ...L, payments: [{ id: "q1", amount: 5000 }, { id: "q2", amount: 5000, final: true }] };
 assert(G.lwRequired(legacyL).some((r) => r.key === "uf|yc|final") && G.lwPayee(legacyL, legacyL.payments[0]).id === "yc", "a deal from before v92: one chain, to the first contractor, its keys as they were");
 const doc = G.lwDoc(L, req.find((r) => r.key === "cf|yc|h2"), { address: "4623 Carrollton Ave, Indianapolis, IN 46205", state: "IN", pkName: "House renovation" });
 assert(doc.fields.some(([k, v]) => k === "Contract" && v === "House renovation") && /under the House renovation contract/.test(doc.paras.join(" ")), "the final waiver names the house contract: the garage stays outside it");
 const subDoc = G.lwDoc(L, { kind: "up", party: "el", payment: "h1", amount: 2500, through: "" }, { address: "x", state: "IN" });
-assert(subDoc.fields.some(([k, v]) => k === "Paid by" && v === "Your Choice Remodels LLC"), "a sub's waiver: paid by the contractor of that payment");
+assert(subDoc.fields.some(([k, v]) => k === "Paid by" && v === "Blue Door Remodels LLC"), "a sub's waiver: paid by the contractor of that payment");
 assert(!G.lwDoc(legacyL, { kind: "cf", party: "yc", payment: "q2", amount: 5000 }, { address: "x", state: "IN" }).fields.some(([k]) => k === "Contract"), "no package, no contract line (the waiver text of earlier deals doesn't change)");
 
 console.log("6. Weekly draws: the garage counts from its own start");
@@ -242,10 +242,10 @@ const deal = {
   mgmt: {
     closing: { date: "2026-11-18", price: 145000 },
     rehab: { startDate: "", targetEnd: "", endDate: "", milestones: OLD_MS, sched: { start: "2026-12-03" } },
-    contacts: [{ id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Your Choice Remodels LLC", phone: "", email: "yourchoiceremodels@gmail.com" }],
+    contacts: [{ id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue Door Remodels LLC", phone: "", email: "office@bluedoor.example.com" }],
     log: [],
     analyses: [],
-    liens: { owner: "Kappa Flips LLC", threshold: 1000, signer: null, parties: [{ id: "yc", role: "contractor", company: "Your Choice Remodels LLC", name: "Mauricio Ferrer", email: "yourchoiceremodels@gmail.com", phone: "", trade: "General Contractor" }], payments: OLD_PAYS, waivers: [] },
+    liens: { owner: "Kappa Flips LLC", threshold: 1000, signer: null, parties: [{ id: "yc", role: "contractor", company: "Blue Door Remodels LLC", name: "Marco Fuentes", email: "office@bluedoor.example.com", phone: "", trade: "General Contractor" }], payments: OLD_PAYS, waivers: [] },
   },
 };
 
@@ -319,8 +319,8 @@ const deal = {
   assert(/Counts in the budget at \$25,000 until you decide/.test(g.textContent) && !g.querySelector('.sc-lien input').checked && /add its payments when you sign/.test(g.textContent), "the garage optional: counts at its bid; its payments wait until it's signed");
   md = modal();
   assert(stBtn(p, "Proposed").classList.contains("on") && /Billed separately/.test(p.textContent), "permits: billed separately");
-  assert(/Replace the 15 stages from an earlier reading/.test(md.textContent) && /replace the 17 payments of these packages with nothing sent or paid yet/.test(md.textContent), "replaces the 15 old stages and the 17 old payments");
-  assert(!/Add Your Choice Remodels LLC to Contacts/.test(md.textContent), "the contractor is a contact already: not added twice");
+  assert(/Take off the 15 other stages on the Schedule/.test(md.textContent) && /replace the 17 payments of these packages with nothing sent or paid yet/.test(md.textContent), "replaces the 15 old stages and the 17 old payments");
+  assert(!/Add Blue Door Remodels LLC to Contacts/.test(md.textContent), "the contractor is a contact already: not added twice");
   assert(/rehab budget after this \$128,000/.test(md.textContent), "the rehab budget after: house, garage at its bid, permits");
   await click(btn(/^Apply$/, md));
   await sleep(40);
@@ -330,7 +330,7 @@ const deal = {
   assert(!modal(), "applied");
   let b = budget();
   const heads = [...b.querySelectorAll("tr.ba-pk")];
-  assert(heads.length === 3 && /House renovation\s*Proposed\s*Your Choice Remodels LLC/.test(heads[0].textContent) && /\$98,000/.test(heads[0].textContent), "the budget by package: the house, proposed, Your Choice");
+  assert(heads.length === 3 && /House renovation\s*Proposed\s*Blue Door Remodels LLC/.test(heads[0].textContent) && /\$98,000/.test(heads[0].textContent), "the budget by package: the house, proposed, Blue Door");
   assert(/Detached garage\s*Optional/.test(heads[1].textContent) && /\$25,000/.test(heads[1].textContent) && /Decide/.test(heads[1].textContent) && /Permits, plans, and fees/.test(heads[2].textContent), "the garage optional at $25,000 (Decide); permits");
   const demo = [...b.querySelectorAll("tr.ba-line")].find((r) => /Demolition, structure and utilities/.test(r.textContent));
   assert(demo && /\$25,000/.test(demo.textContent) && /9 lines in the bid/.test(demo.textContent), "the first stage: the contractor's section, $25,000, its 9 lines");
@@ -342,14 +342,14 @@ const deal = {
   const pks = s.mgmt.rehab.packages;
   const [ph, pg, pp] = pks;
   assert(pks.length === 3 && ph.status === "open" && !ph.optional && pg.status === "open" && pg.optional && pg.after === ph.id && pp.kind === "fees", "saved: 3 packages, the garage optional and after the house");
-  assert(ph.who.company === "Your Choice Remodels LLC" && pg.bid.company === "Your Choice Remodels LLC" && pg.bid.amount === 25000, "the contractor, and the garage's bid kept");
+  assert(ph.who.company === "Blue Door Remodels LLC" && pg.bid.company === "Blue Door Remodels LLC" && pg.bid.amount === 25000, "the contractor, and the garage's bid kept");
   const ms = s.mgmt.rehab.milestones;
   assert(ms.length === 8 && ms.every((x) => x.pk) && ms.filter((x) => x.pk === ph.id).length === 6 && ms[0].items.length === 9 && ms[0].label === "Demolition, structure and utilities", "8 stages: the house's 6 sections, the garage, permits; the old 15 are gone");
   assert(s.mgmt.rehab.sched.start === "2026-12-07", "the planned start: Dec 7, as the document says");
   const P = s.mgmt.liens.payments;
-  assert(P.length === 9 && P.every((x) => x.pk === ph.id && x.party === "yc") && P[0].wk === 1 && P[0].printed === "2026-12-14" && P[8].final && P[8].wk === 9 && !P[8].ms, "Lien waivers: the house's 9 payments to Your Choice; weeks; the final one the week after the last draw; the 17 old ones are gone");
+  assert(P.length === 9 && P.every((x) => x.pk === ph.id && x.party === "yc") && P[0].wk === 1 && P[0].printed === "2026-12-14" && P[8].final && P[8].wk === 9 && !P[8].ms, "Lien waivers: the house's 9 payments to Blue Door; weeks; the final one the week after the last draw; the 17 old ones are gone");
   assert(s.mgmt.contacts.length === 1, "still one contact for the contractor");
-  assert(s.mgmt.log.some((l) => /Read the scope of work from Your Choice Remodels LLC: House renovation proposed \$98,000 \(6 stages, 9 payments\); Detached garage optional \$25,000 \(1 stage\); Permits, plans, and fees proposed \$5,000 \(1 stage\)/.test(l.text)), "the activity log says what changed");
+  assert(s.mgmt.log.some((l) => /Read the scope of work from Blue Door Remodels LLC: House renovation proposed \$98,000 \(6 stages, 9 payments\); Detached garage optional \$25,000 \(1 stage\); Permits, plans, and fees proposed \$5,000 \(1 stage\)/.test(l.text)), "the activity log says what changed");
   await click(nav(/^Lien waivers/));
   assert(LW().querySelectorAll(".lw-grp.has-h").length === 1 && /House renovation\s*Proposed/.test(LW().querySelector(".lw-grp-h").textContent) && LW().textContent.includes(`Weeks count from ${G.fmtDate("2026-12-07")}`), "the tab: the house's payments under it, counting from Dec 7");
   assert(LW().querySelectorAll(".lw-pay")[0].querySelector(".lw-when-d").textContent === G.fmtDate("2026-12-14"), "payment 1 on Dec 14");
@@ -357,7 +357,7 @@ const deal = {
   console.log("9. The signed agreement (invoice 144): the house only");
   reply = INVOICE;
   await click(btn("Read SOW / contract", LW()));
-  md = await pick(modal(), "Invoice_144_Your_Choice_Remodels_LLC.pdf");
+  md = await pick(modal(), "Invoice_144_Blue_Door_Remodels_LLC.pdf");
   assert(md.textContent.includes(`Signed by Ofer Moshkovitz on ${G.fmtDate("2026-12-03")}`), "signed by Ofer on Dec 3");
   h = card(md, 0);
   g = card(md, 1);
@@ -379,7 +379,7 @@ const deal = {
   await click(nav(/^Expenses/));
   await click(btn("Decide", budget()));
   md = modal();
-  assert(/Work package/.test(md.textContent) && /Bid: Your Choice Remodels LLC, \$25,000/.test(md.textContent), "the garage's window, with the bid");
+  assert(/Work package/.test(md.textContent) && /Bid: Blue Door Remodels LLC, \$25,000/.test(md.textContent), "the garage's window, with the bid");
   await setVal(md.querySelector('[aria-label="Contractor"]'), "__other");
   md = modal();
   await setVal(md.querySelector('[aria-label="Contractor company"]'), "Garage Pros LLC");
@@ -397,7 +397,7 @@ const deal = {
   s = saved();
   const g2 = s.mgmt.rehab.packages[1];
   assert(g2.who.company === "Garage Pros LLC" && g2.amount === 27000 && g2.status === "signed" && s.mgmt.rehab.milestones.find((x) => x.pk === g2.id).budget === 27000, "saved: the new contractor and price, the stage budget scaled");
-  assert(s.mgmt.log.some((l) => /Work package Detached garage: Optional → Signed, contractor Your Choice Remodels LLC → Garage Pros LLC, price \$25,000 → \$27,000/.test(l.text)), "logged");
+  assert(s.mgmt.log.some((l) => /Work package Detached garage: Optional → Signed, contractor Blue Door Remodels LLC → Garage Pros LLC, price \$25,000 → \$27,000/.test(l.text)), "logged");
 
   console.log("11. Not doing it");
   await click(btn("Edit", [...budget().querySelectorAll("tr.ba-pk")][1]));

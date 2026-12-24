@@ -72,7 +72,7 @@ const fmtK = (n) => {
   return s + "$" + Math.round(a);
 };
 // v142: Kappa's price list, checked in Dec 2026 against two Indianapolis contractor quotes (J and M for 7555 Haven Ct,
-// Your Choice Remodels for 4623 Carrollton Ave) and published Indianapolis prices. per "sqft": the price is per square foot
+// a contractor's bid for a house in Indianapolis) and published Indianapolis prices. per "sqft": the price is per square foot
 // of the house; per "roof": per square foot of the house over its levels; per "pct": a percent of the other lines.
 const DEFAULT_REPAIRS = [
   { group: "Exterior", label: "Clean landscape", price: 1000, lump: true, qty: 1 },
@@ -4430,7 +4430,7 @@ function App() {
     const ids = new Set(driveFiles.map((f) => f.id));
     if (Object.keys(ledgerIndex).some((id) => !ids.has(id)))
       setLedgerIndex((ix) => Object.fromEntries(Object.entries(ix).filter(([id]) => ids.has(id)))); // deleted deals
-    const toRead = driveFiles.filter((f) => !ledgerIndex[f.id] || ledgerIndex[f.id].mt !== f.modifiedTime || !ledgerIndex[f.id].c || !ledgerIndex[f.id].k || !ledgerIndex[f.id].g);
+    const toRead = driveFiles.filter((f) => !ledgerIndex[f.id] || ledgerIndex[f.id].mt !== f.modifiedTime || ledgerIndex[f.id].v !== LEDGER_INDEX_V);
     if (!toRead.length) return;
     let cancelled = false;
     const queue = [...toRead];
@@ -4462,30 +4462,45 @@ function App() {
   useEffect(() => {
     const dir = directory && directory.contacts;
     if (!dir || !dir.length || !dirFresh || stage === "sold" || stage === "dead") return;
-    const next = syncDealContacts(mgmt.contacts || [], dir);
+    // v153: and whoever signs its lien waivers: a contractor's new email in Contacts reached the deal's contacts, and
+    // the waivers went on to the old one
+    const sync = (mm) => {
+      const cs = syncDealContacts(mm.contacts || [], dir);
+      const ps = mm.liens ? lwSyncParties(mm.liens.parties, dir, mm.contacts || [], cs) : null;
+      return cs || ps ? { ...mm, ...(cs ? { contacts: cs } : {}), ...(ps ? { liens: { ...mm.liens, parties: ps } } : {}) } : null;
+    };
+    const next = sync(mgmt);
     if (!next) return;
-    setMgmt((mm) => {
-      const n = syncDealContacts(mm.contacts || [], dir);
-      return n ? { ...mm, contacts: n } : mm;
-    });
-    addLogEntry(`From the team's contacts: ${ctSyncText(mgmt.contacts || [], next)}`);
+    setMgmt((mm) => sync(mm) || mm);
+    const was = (mgmt.liens && mgmt.liens.parties) || [];
+    const mails = next.liens === mgmt.liens ? [] : next.liens.parties.filter((p, k) => (p.email || "") !== (was[k].email || "")).map((p) => `lien waivers for ${lwName(p)} go to ${p.email} (was ${(was.find((x) => x.id === p.id) || {}).email || "none"})`);
+    const what = [next.contacts === mgmt.contacts ? "" : ctSyncText(mgmt.contacts || [], next.contacts), ...mails].filter(Boolean).join("; ");
+    if (what) addLogEntry(`From the team's contacts: ${what}`);
     // v87: the same update on the last-saved version, so the save doesn't log it a second time as somebody's edit
     const b = baseDataRef.current;
-    const bn = b && b.mgmt && syncDealContacts(b.mgmt.contacts || [], dir);
-    if (bn) baseDataRef.current = { ...b, mgmt: { ...b.mgmt, contacts: bn } };
-  }, [directory, dirFresh, mgmt.contacts, stage]);
+    const bn = b && b.mgmt && sync(b.mgmt);
+    if (bn) baseDataRef.current = { ...b, mgmt: bn };
+  }, [directory, dirFresh, mgmt.contacts, mgmt.liens, stage]);
   // v150: a contractor payment marked unpaid from Expenses (its line was deleted, or set to Not paid yet), as the Lien
   // waivers tab does it: an unconditional waiver still waiting for a signature is withdrawn at the signing service
-  const unpayLien = (payId) => {
+  // (v153: void here once the service has withdrawn it; when it can't be reached, that's said, and the request stays)
+  const unpayLien = async (payId) => {
     const x = lwPayInfo(mgmt, payId);
     if (!x || !x.p.paidOn) return;
     const C = settings.lienCfg || {};
     const out = !!(x.up && x.up.token && C.url && C.key);
-    setMgmt((mm) => lwUnpaid(mm, payId));
-    addLogEntry(`Contractor payment ${x.n} marked unpaid${x.up ? "; its unconditional waiver request was withdrawn" : ""}`);
+    const gone = (mm) => lwPatchW(mm, x.up.id, { status: "void" });
+    setMgmt((mm) => (x.up && !out ? gone(lwUnpaid(mm, payId)) : lwUnpaid(mm, payId)));
+    addLogEntry(`Contractor payment ${x.n} marked unpaid`);
     if (!out) return;
-    lwApi(C, "void", { token: x.up.token }).catch(() => {});
-    histWall(`Lien waiver request withdrawn at the signing service (payment ${x.n})`);
+    try {
+      if (await lwWithdraw(C, x.up.token)) return void signRef.current.run(); // signed before that: filed like the others
+      setMgmt(gone);
+      addLogEntry(`The unconditional waiver request on payment ${x.n} was withdrawn`);
+      if (dealTok.live()) histWall(`Lien waiver request withdrawn at the signing service (payment ${x.n})`);
+    } catch (e) {
+      setDriveMsg(`⚠ Payment ${x.n} is unpaid again, but its unconditional waiver request couldn't be withdrawn (${e.message}): its link still works. Cancel it on Lien waivers`);
+    }
   };
   const openCostResult = async (fid, entryId, item) => {
     const f = driveFiles.find((x) => x.id === fid);
@@ -4632,8 +4647,126 @@ function App() {
     }));
   };
   const liveTasks = loadedRef.current && loadedRef.current.id && address.trim() && !gone ? { id: loadedRef.current.id, entry: taskIndexEntry(getState(), loadedRef.current.modifiedTime, "") } : null;
-  const allTasks = collectTasks(taskIndex, driveFiles, liveTasks);
-  const ownTasks = view === "deal" ? (liveTasks ? liveTasks.entry : dealTasks(getState())) : { open: [], done: [] };
+  const cards = directory && Array.isArray(directory.contacts) && (dirFresh || directory.contacts.length) ? directory.contacts : null;
+  const allTasks = collectTasks(taskIndex, driveFiles, liveTasks, undefined, cards);
+  const ownTasks = (() => {
+    if (view !== "deal") return { open: [], done: [] };
+    const e = liveTasks ? liveTasks.entry : taskIndexEntry(getState(), "", "");
+    return { ...e, open: [...e.open, ...insuranceTasks(e.con, cards)] };
+  })();
+  // v153: signatures of every project's lien waivers: checked when the app opens, on coming back to it, and every 15
+  // minutes while it's in front; the signed PDF is filed in Drive and the project's file updated. (It happened only while
+  // that project's Lien waivers screen was open: till then its tasks said "not signed", and the PDF wasn't in Drive.)
+  const signRef = useRef({ at: 0, busy: false });
+  signRef.current.run = async () => {
+    const R = signRef.current;
+    const C = settingsRef.current.lienCfg || {};
+    if (R.busy || !C.url || !C.key || !accessTokenRef.current) return;
+    const openId = loadedRef.current && loadedRef.current.id;
+    const own = address.trim() || openId ? lwWaiting(mgmt) : [];
+    const at = {}; // token -> the project's file
+    Object.entries(taskIndex).forEach(([fid, e]) => fid !== openId && ((e && e.sg) || []).forEach((k) => (at[k] = fid)));
+    const tokens = [...new Set([...own.map((w) => w.token), ...Object.keys(at)])];
+    R.at = Date.now();
+    if (!tokens.length) return;
+    R.busy = true;
+    const tok = dealTok;
+    const line = (text) => ({ id: uid(), ts: new Date().toISOString(), by: userEmail || "", text, auto: true });
+    const filed = [];
+    try {
+      const res = await lwApi(C, "status", { tokens });
+      for (const it of res.items || []) {
+        if (it.status !== "signed" || lwFiling.has(it.token)) continue;
+        lwFiling.add(it.token);
+        try {
+          const w = own.find((x) => x.token === it.token);
+          if (w && tok.live()) {
+            const x = await lwFileSigned({ mg: mgmt, L: lwOf(mgmt), w, it, address, upload: lienUpload });
+            setMgmt((mm) => {
+              const n = lwPatchW(mm, w.id, x.patch);
+              return { ...n, log: [line(x.text), ...(n.log || [])] };
+            });
+            if (tok.live()) histWall(`Signed lien waiver from ${x.who} filed`);
+            filed.push(`${x.who}, ${splitAddress(address)[0]}`);
+          } else {
+            const fid = at[it.token] || tok.id;
+            const x = fid && (await fileSignedIn(fid, it, line));
+            if (x) filed.push(`${x.who}, ${x.where}`);
+          }
+        } catch (e) {
+          console.error(e);
+        } finally {
+          lwFiling.delete(it.token);
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      R.busy = false;
+    }
+    if (filed.length) {
+      setDriveMsg(`✓ Signed lien waiver${filed.length === 1 ? "" : "s"} filed in Drive: ${filed.join("; ")}`);
+      clearMsgLater(6000);
+    }
+  };
+  // a waiver signed on a project that isn't on screen: its PDF, then its own file, read fresh. null when someone else's
+  // app filed it first
+  const fileSignedIn = async (fid, it, line) => {
+    const d = await withAuthRetry((t) => driveRead(t, fid));
+    const mg = mergeMgmt(d.mgmt);
+    const find = (m) => lwWaiting(m).find((x) => x.token === it.token);
+    const w = find(mg);
+    if (!w) return null;
+    let up = null;
+    const x = await lwFileSigned({
+      mg,
+      L: lwOf(mg),
+      w,
+      it,
+      address: d.address || "",
+      upload: (file) =>
+        withAuthRetry(async (t) => {
+          const r = await driveUploadFile(t, settingsRef.current.folderId, file);
+          up = r.id;
+          return { driveFileId: r.id, name: r.name, mimeType: r.mimeType };
+        }),
+    });
+    const put = (m) => {
+      const cur = find(m);
+      if (!cur) return m;
+      const n = lwPatchW(m, cur.id, x.patch);
+      return { ...n, log: [line(x.text), ...(n.log || [])] };
+    };
+    const where = splitAddress(d.address || "")[0];
+    // opened meanwhile: there (autosave writes it)
+    if (loadedRef.current && loadedRef.current.id === fid) {
+      dealTokRef.current.set.mgmt(put);
+      return { ...x, where };
+    }
+    const out = await writeDeal(fid, (dd) => ({ ...dd, mgmt: put(dd.mgmt) }));
+    if (!out && up) withAuthRetry((t) => driveTrash(t, up)).catch(() => {});
+    return out ? { ...x, where } : null;
+  };
+  const signKey = Object.entries(taskIndex)
+    .flatMap(([, e]) => (e && e.sg) || [])
+    .concat(view === "deal" ? lwWaiting(mgmt).map((w) => w.token) : [])
+    .sort()
+    .join(",");
+  const signOn = !!(accessToken && settings.lienCfg && settings.lienCfg.url && settings.lienCfg.key);
+  useEffect(() => {
+    if (!signOn || !signKey) return;
+    const ms = (typeof window !== "undefined" && window.__DB_SIGN_MS) || 60000; // tests shorten it
+    const go = (gap) => !document.hidden && Date.now() - signRef.current.at >= gap && signRef.current.run();
+    const first = setTimeout(() => go(2 * ms), Math.min(3000, ms / 4));
+    const id = setInterval(() => go(15 * ms), ms);
+    const back = () => go(10 * ms);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [signOn, signKey]);
   // who a task can be given to: the team as the app knows it (names from Drive, the people in this deal's log)
   const projectTeam = view === "deal" ? [...new Set([userEmail, ...Object.keys(teamNamesRef.current || {}), ...(mgmt.log || []).map((e) => e.by)].map((e) => String(e || "").toLowerCase()).filter((e) => /@/.test(e)))].sort() : [];
   const doneTasks = [];
@@ -4724,8 +4857,9 @@ function App() {
       // and summaries before v149 (fs 1) don't name the outside lender: re-read the active deals once
       // and summaries before v151 (fs 2) have no forecast, loan date or late tasks: re-read every live deal once; an
       // active one again each day, since its forecast and what's late depend on the date
+      // and an active deal's from before v153 (fs 3) has the schedule's first dates: re-read once
       const fresh = (sm) =>
-        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && (sm.st === "dead" || sm.fs >= 3) && (!ACTIVE_STAGES.includes(sm.st) || sm.fd === day);
+        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && (sm.st === "dead" || sm.fs >= (ACTIVE_STAGES.includes(sm.st) ? 4 : 3)) && (!ACTIVE_STAGES.includes(sm.st) || sm.fd === day);
       const readKey = f.id + f.modifiedTime + day;
       const fromProps = propsToSummary(f.appProperties);
       const cached = cache[f.id] && cache[f.id].modifiedTime === f.modifiedTime ? cache[f.id].sum : null;
@@ -4836,9 +4970,12 @@ function App() {
         contract: { ...mm.contract, date: f.date, price: f.price, expectedClosing: f.expectedClosing, inspectionEnd: f.inspectionEnd, emd: f.emd },
         offers: mm.offers.length ? mm.offers.map((o, i) => (i === mm.offers.length - 1 && o.status !== "Accepted" ? { ...o, status: "Accepted" } : o)) : mm.offers,
       }));
+      // v153: the EMD goes into the ledger the day it's paid, with its own tag, so the closing takes it off the price
+      const emdNow = f.logEmd && f.emd > 0 && !(ledgerEmd(actuals) > 0);
+      if (emdNow) pushActuals([{ cat: "Acquisition", label: "Earnest money (EMD)", amount: f.emd, date: f.date, tag: "emd" }]);
       setStage("contract");
       hist("contract", f.date);
-      addLogEntry(`Under contract at ${fmt(f.price)} — closing expected ${fmtDate(f.expectedClosing)}`);
+      addLogEntry(`Under contract at ${fmt(f.price)} — closing expected ${fmtDate(f.expectedClosing)}${emdNow ? `; ${fmt(f.emd)} EMD logged` : ""}`);
     } else if (kind === "rehab") {
       // the final price is an actual: it goes to the closing record and the ledger, not to Flip analysis
       setMgmt((mm) => ({
@@ -5005,7 +5142,7 @@ function App() {
     const id = numId();
     setActuals((p) => [...p, { ...entry, tag: "invoice", files: [], id }]);
     setAiModal(null);
-    addLogEntry(`Invoice logged: ${entry.label}, ${fmt(entry.amount)}`);
+    addLogEntry(`Invoice logged: ${entry.label}, ${fmt2(entry.amount)}${entry.inv ? `, no. ${entry.inv}` : ""}${entry.unpaid ? ", not paid yet" : ""}`);
     setDriveMsg("✓ Added to the ledger");
     clearMsgLater(2500);
     if (!keep || !source) return;
@@ -5025,9 +5162,22 @@ function App() {
   // sections, with the line items as printed) and their payments in Lien waivers, to the package's contractor.
   // Payments already paid, or with waivers sent, are never replaced. A stage read again under the same name keeps its
   // id and progress (so expenses assigned to it, the Schedule and payments tied to it stay).
-  const applyScope = ({ analysisId, kind, packages, review, opts, repairTotal: rt, signed, startDate, contractor, source, docType }) => {
+  // v153: so does one whose name changed: each new stage says which old ones it takes over (st.takes, from the review).
+  // It keeps the first one's id and progress; what was tied to the others moves to it. planStart: the document's start
+  // date, saved only here, with the rest
+  const applyScope = ({ analysisId, kind, packages, review, opts, repairTotal: rt, signed, planStart, contractor, source, docType }) => {
     const c = contractor || {};
     const today = todayISO();
+    const known = new Set([...(mgmt.rehab.milestones || []), ...pkList(mgmt).flatMap((k) => k.parked || [])].map((x) => x.id));
+    const moved = {}; // old stage id -> the stage that took it over
+    packages.forEach((P) =>
+      ((P.stagesMode === "replace" && P.stages) || []).forEach((st) => {
+        const ids = (st.takes || []).filter((x) => known.has(x));
+        ids.slice(1).forEach((x) => (moved[x] = ids[0]));
+      }),
+    );
+    const now = (id) => moved[id] || id;
+    if (Object.keys(moved).length) setActuals((p) => p.map((a) => (a.bl && moved[String(a.bl).slice(3)] && /^ms:/.test(a.bl) ? { ...a, bl: "ms:" + now(a.bl.slice(3)) } : a)));
     setMgmt((mm) => {
       let ms = [...mm.rehab.milestones];
       let pkl = pkList(mm).map((x) => ({ ...x }));
@@ -5068,14 +5218,17 @@ function App() {
         let stages = parked ? pk.parked || [] : ms.filter((x) => x.pk === id);
         if (P.stages && P.stagesMode === "replace") {
           const own = [...stages];
+          const pull = (list, f) => {
+            const k = list.findIndex(f);
+            return k >= 0 ? list.splice(k, 1)[0] : null;
+          };
           const fresh = P.stages.map((st) => {
-            let k = own.findIndex((y) => same(y.label, st.label));
-            let prev = k >= 0 ? own.splice(k, 1)[0] : null;
-            if (!prev) {
-              k = legacyPool.findIndex((y) => same(y.label, st.label));
-              prev = k >= 0 ? legacyPool.splice(k, 1)[0] : null;
-            }
-            return { ...(prev ? carry(prev) : { status: "todo" }), id: prev ? prev.id : uid(), label: st.label, budget: st.budget, scope: st.scope, items: st.items, pk: id, src: "sow" };
+            const tk = (st.takes || []).filter((x) => known.has(x));
+            // others that go into it: their progress counts as part of it done, never as all of it
+            const more = tk.slice(1).map((id) => pull(own, (y) => y.id === id) || pull(legacyPool, (y) => y.id === id));
+            const prev = tk.length ? pull(own, (y) => y.id === tk[0]) || pull(legacyPool, (y) => y.id === tk[0]) : pull(own, (y) => same(y.label, st.label)) || pull(legacyPool, (y) => same(y.label, st.label));
+            const begun = (y) => !!y && (y.status === "done" || y.status === "doing");
+            return { ...(prev ? carry(prev) : { status: "todo" }), ...(!begun(prev) && more.some(begun) ? { status: "doing" } : {}), id: prev ? prev.id : uid(), label: st.label, budget: st.budget, scope: st.scope, items: st.items, pk: id, src: "sow" };
           });
           if (parked) pk.parked = fresh;
           else {
@@ -5128,7 +5281,13 @@ function App() {
         const m = packages.findIndex((Q) => Q.idx === P.after);
         if (m >= 0 && ids[m] !== ids[n]) pkl = pkl.map((x) => (x.id === ids[n] && !x.start ? { ...x, after: ids[m] } : x));
       });
-      let next = { ...mm, rehab: { ...mm.rehab, milestones: ms, packages: pkl }, ...(L ? { liens: L } : {}) };
+      if (Object.keys(moved).length) {
+        ms = ms.map((x) => (Array.isArray(x.after) && x.after.some((y) => moved[y]) ? { ...x, after: [...new Set(x.after.map(now))].filter((y) => y !== x.id) } : x));
+        if (L) L = { ...L, payments: L.payments.map((q) => (q.ms && moved[q.ms] ? { ...q, ms: now(q.ms) } : q)) };
+      }
+      let next = { ...mm, rehab: { ...mm.rehab, milestones: ms, packages: pkl, ...(planStart ? { sched: { ...(mm.rehab.sched || {}), start: planStart } } : {}) }, ...(L ? { liens: L } : {}) };
+      if (Object.keys(moved).length && next.pm && (next.pm.installments || []).some((x) => moved[String(x.when || "").slice(3)]))
+        next = { ...next, pm: { ...next.pm, installments: next.pm.installments.map((x) => (moved[String(x.when || "").slice(3)] ? { ...x, when: "ms:" + now(String(x.when).slice(3)) } : x)) } };
       // statuses last: "Not doing" puts the stages aside and drops its unsent payments; picking one up brings them back
       packages.forEach((P, n) => {
         if (!statusTo[n]) return;
@@ -5149,7 +5308,7 @@ function App() {
         return `${P.name}${st}${P.amount > 0 && P.status !== "keep" ? ` ${fmt(P.amount)}` : ""}${bits.length ? ` (${bits.join(", ")})` : ""}`;
       })
       .join("; ");
-    addLogEntry(`Read ${kind === "contract" ? "the contractor agreement" : "the scope of work"}${c.company ? ` from ${c.company}` : ""}${signed ? " (signed)" : ""}: ${what}${opts.setRepair && rt > 0 ? `; rehab estimate set to ${fmt(rt)}` : ""}`);
+    addLogEntry(`Read ${kind === "contract" ? "the contractor agreement" : "the scope of work"}${c.company ? ` from ${c.company}` : ""}${signed ? " (signed)" : ""}: ${what}${opts.setRepair && rt > 0 ? `; rehab estimate set to ${fmt(rt)}` : ""}${planStart ? `; planned start ${fmtDate(planStart)}` : ""}`);
     updateAnalysis(analysisId, { review, appliedAt: new Date().toISOString(), appliedBy: userEmail || "" });
     setAiModal(null);
     if (opts.saveDoc && source) attachSource(source, analysisId, `${kind === "contract" ? "Contractor agreement" : "Scope of Work"}${docType ? ` (${docType})` : ""}`, c.company || c.name ? c : null);
@@ -5196,15 +5355,14 @@ function App() {
         });
       // v150: the previous import's lines go only when this one has lines to put in their place
       const swap = opts.addLedger && opts.replacePrev && lines.length > 0;
-      setActuals((p) => [
-        ...p.filter((a) => !(swap && a.tag === tag) && !(fixPurchase && a.tag === "purchase_price")),
-        ...entries.map((e) => ({ files: [], ...e, id: numId() })),
-      ]);
+      const goes = (a) => (swap && a.tag === tag) || (fixPurchase && a.tag === "purchase_price");
+      const ids = entries.map(() => numId());
+      setActuals((p) => [...p.filter((a) => !goes(a)), ...ledgerCarry(p.filter(goes), entries.map((e, k) => ({ files: [], ...e, id: ids[k] })))]);
     }
     // the seller's credits count in the ledger as credits (a re-import with credits replaces the previous ones)
     if (side === "buy" && opts.countCredits && (credits || []).some((c) => c.amount > 0)) {
       const add = credits.filter((c) => c.amount > 0).map((c) => ({ files: [], ...creditEntryFor(c, date), id: numId() }));
-      setActuals((p) => [...p.filter((a) => a.tag !== STMT_CREDIT_TAG), ...add]);
+      setActuals((p) => [...p.filter((a) => a.tag !== STMT_CREDIT_TAG), ...ledgerCarry(p.filter((a) => a.tag === STMT_CREDIT_TAG), add)]);
       // credits kept aside by v43-v47 are now covered by these entries: the migration must not add them again
       setMgmt((mm) => (mm.credits && mm.credits.length ? { ...mm, credits: mm.credits.map((c) => ({ ...c, used: null, counted: true })) } : mm));
     }
@@ -6248,10 +6406,11 @@ function App() {
             dealDocs: mgmt.docs,
             connected: !!accessToken && !!settings.folderId,
             hasBaseline: !!uwBaseline,
+            actuals,
             targetPk: aiModal.targetPk || "",
             ...(() => {
               const sa = rehabStartActs(mgmt, setMgmt, addLogEntry);
-              return { onPlan: sa.plan, onUnstart: sa.unstart, onKeep: sa.keep };
+              return { onUnstart: sa.unstart, onKeep: sa.keep };
             })(),
           }}
           onAnalyzed={saveAnalysis}
@@ -6280,7 +6439,7 @@ function App() {
           apiKey={settings.anthropicKey}
           initialSource={aiModal.source || null}
           driveApi={driveApi}
-          ctx={{ connected: !!accessToken && !!settings.folderId, dealDocs: mgmt.docs }}
+          ctx={{ connected: !!accessToken && !!settings.folderId, dealDocs: mgmt.docs, actuals, address }}
           budgetLines={rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs: repairsPriced, useRepairBuilder, repairTotal }).lines}
           onApply={applyInvoice}
           onClose={() => setAiModal(null)}
@@ -6329,6 +6488,7 @@ function App() {
         onConnect={signIn}
         onPickDeal={(f) => loadDeal(f, { mode: "expenses" })}
         onAddExpense={qaAddExpense}
+        dupOf={(e) => dupEntry(actuals, e)}
         onUploadDocs={qaUploadDocs}
         onUploadPhotos={qaUploadPhotos}
         onClose={() => setQuickAdd(null)}
@@ -6448,6 +6608,7 @@ function App() {
             onOpenPm={openPmPanel}
             onOpenSchedule={(t) => openTaskProject(t.fid, "schedule")}
             onOpenLiens={(t) => openTaskProject(t.fid, "liens")}
+            onOpenContact={openContact}
             focus={taskFocus}
           />
         ) : view === "portfolio" && normDash(pfFilter) === "contacts" && ctSel ? (
@@ -6713,6 +6874,7 @@ function App() {
             onRemove={removeTaskLive}
             onWho={setTaskWhoLive}
             onGo={goProject}
+            onOpenContact={openContact}
             list={taskList}
             setList={setTaskList}
           />
@@ -7375,6 +7537,8 @@ function App() {
             setActuals={setActuals}
             onReadContract={() => setAiModal({ kind: "contract" })}
             onOpenContact={openContact}
+            directory={directory}
+            onGo={goProject}
           />
         ) : mode === "schedule" && GT_STAGES.includes(stage) ? (
           <GanttTab key={(loadedRef.current && loadedRef.current.id) || "new"} mgmt={mgmt} setMgmt={setMgmt} actuals={actuals} addLog={addLogEntry} userEmail={userEmail} address={address} stage={stage} />
@@ -7430,6 +7594,7 @@ function App() {
               pmFeeFor(mgmt, stage, m) > 0 || actuals.some((a) => a.tag === "pm_fee") ? (
                 <PmPayments
                   mgmt={mgmt}
+                  onGo={goProject}
                   directory={directory}
                   onOpenContact={openContact}
                   upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}

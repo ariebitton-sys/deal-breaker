@@ -62,7 +62,7 @@ const deal = (address, stage, extra = {}) => ({
   mgmt: stage === "analyzing" ? {} : { closing: { date: day(-30), price: 110000 }, rehab: { startDate: day(-25) }, contacts: [] },
   ...extra,
 });
-const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Your Choice Remodels LLC", phone: "(317) 555-0101", email: "yourchoice@example.com" };
+const GC = { id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue Door Remodels LLC", phone: "(317) 555-0101", email: "bluedoor@example.com" };
 
 (async () => {
   const drive = makeDrive();
@@ -201,7 +201,7 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   console.log("10. Contacts: Call and Text");
   await click(mnav("Contacts"));
   await wait();
-  const row = [...d.querySelectorAll(".ct-row")].find((r) => /Mauricio Ferrer/.test(r.textContent));
+  const row = [...d.querySelectorAll(".ct-row")].find((r) => /Marco Fuentes/.test(r.textContent));
   const call = row.querySelector(".ph-btn.call"),
     text = row.querySelector(".ph-btn.text");
   assert(call && call.getAttribute("href") === "tel:+13175550101" && text.getAttribute("href") === "sms:+13175550101", "Call and Text on the row, with +1");

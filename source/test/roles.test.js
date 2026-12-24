@@ -10,7 +10,7 @@ const assert = (c, msg) => {
   const drive = makeDrive();
   const A = "3417 W 98th St, Cleveland, OH 44102";
   const fa = drive.add(A + ".json", { address: A, sqft: 1300, yearBuilt: 1948, holdMonths: 4, arv: 200000, purchase: 100000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "rehab", mgmt: { closing: { date: "2026-10-01", price: 100000 } } });
-  const MIKE = { id: "mk", role: "Buyer's agent", roles: ["Buyer's agent", "Listing agent", "Contractor"], name: "Mike McCandless", company: "McCandless Realty", phone: "440-555-0101", email: "mike@mccandless.com", docs: [] };
+  const MIKE = { id: "mk", role: "Buyer's agent", roles: ["Buyer's agent", "Listing agent", "Contractor"], name: "Mike Hollis", company: "Hollis Realty", phone: "440-555-0101", email: "mike@hollis.example.com", docs: [] };
   const SARAH = { id: "pm", role: "Project manager", roles: ["Project manager", "Listing agent", "Buyer's agent"], name: "Sarah Levi", company: "Kappa", phone: "216-555-0177", email: "sarah@kappainv.com", docs: [] };
   const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Title", phone: "", email: "", docs: [] }; // from before v106: one role, no roles[]
   drive.add("Deal Breaker contacts.json", { kind: "deal-breaker-contacts", v: 1, contacts: [MIKE, SARAH, TITLE] });
@@ -32,16 +32,16 @@ const assert = (c, msg) => {
   console.log("1. The list: every role, and under each of them");
   await click(nav(/^Contacts/));
   await wait(10);
-  assert(badges(row(/Mike McCandless/)).join("|") === "Buyer's agent|Listing agent|Contractor" && badges(row(/Chicago Title/)).join("|") === "Title company", "Mike's three roles, the main one first; one role from before stays one");
+  assert(badges(row(/Mike Hollis/)).join("|") === "Buyer's agent|Listing agent|Contractor" && badges(row(/Chicago Title/)).join("|") === "Title company", "Mike's three roles, the main one first; one role from before stays one");
   assert(/Listing agent\s*2/.test(chip(/^Listing agent/).textContent) && /Contractor\s*1/.test(chip(/^Contractor/).textContent), "the filters count each role");
   await click(chip(/^Contractor/));
-  assert(rows().length === 1 && /Mike McCandless/.test(rows()[0].textContent), "Contractor: Mike");
+  assert(rows().length === 1 && /Mike Hollis/.test(rows()[0].textContent), "Contractor: Mike");
   await click(chip(/^Listing agent/));
   assert(rows().length === 2, "Listing agent: Mike and Sarah");
   await click(chip(/^All/));
 
   console.log("2. Editing the roles");
-  await click(doc.querySelector('[data-contact="mk"] [aria-label="Edit Mike McCandless"]'));
+  await click(doc.querySelector('[data-contact="mk"] [aria-label="Edit Mike Hollis"]'));
   const ed = () => doc.querySelector(".ct-row.editing");
   assert(ed().querySelector('[aria-label="Role"]').value === "Buyer's agent" && badges(ed().querySelector(".ct-also")).join("|") === "Listing agent×|Contractor×", "the main role and the others");
   await setVal(ed().querySelector('[aria-label="Another role"]'), "Inspector");
@@ -52,7 +52,7 @@ const assert = (c, msg) => {
   await wait();
   const mk = dir().find((c) => c.id === "mk");
   assert(JSON.stringify(mk.roles) === JSON.stringify(["Listing agent", "Buyer's agent", "Inspector"]) && mk.role === "Listing agent", "saved: roles in order, role = the main one");
-  await click(doc.querySelector('[data-contact="mk"] [aria-label="Edit Mike McCandless"]'));
+  await click(doc.querySelector('[data-contact="mk"] [aria-label="Edit Mike Hollis"]'));
   await setVal(ed().querySelector('[aria-label="Role"]'), "Buyer's agent");
   await click(ed().querySelector('[aria-label="Remove Inspector"]'));
   await setVal(ed().querySelector('[aria-label="Another role"]'), "Contractor");
@@ -69,7 +69,7 @@ const assert = (c, msg) => {
   const groups = () => [...pick().querySelectorAll("optgroup")].map((g) => `${g.label}: ${[...g.querySelectorAll("option:not([disabled])")].map((o) => o.textContent.split(" · ")[0]).join(" + ")}`);
   const taken = () => [...pick().querySelectorAll("optgroup")].map((g) => `${g.label}: ${[...g.querySelectorAll("option[disabled]")].map((o) => o.textContent).join(" + ")}`).filter((x) => !/: $/.test(x));
   await click(btn("+ Add", card()));
-  assert(groups().includes("Listing agent: Mike McCandless + Sarah Levi") && groups().includes("Contractor: Mike McCandless") && groups().includes("Project manager: Sarah Levi") && groups().includes("Title company: Chicago Title"), "the picker lists each person under each of their roles");
+  assert(groups().includes("Listing agent: Mike Hollis + Sarah Levi") && groups().includes("Contractor: Mike Hollis") && groups().includes("Project manager: Sarah Levi") && groups().includes("Title company: Chicago Title"), "the picker lists each person under each of their roles");
   await setVal(pick(), "pm|Project manager");
   await click(btn("+ Add", card()));
   await setVal(pick(), "pm|Listing agent");
@@ -85,8 +85,8 @@ const assert = (c, msg) => {
   await click(btn("+ Add", card()));
   await setVal(card().querySelector("select:not([aria-label])") || [...card().querySelectorAll("select")].find((s) => [...s.options].some((o) => o.textContent === "Inspector")), "Inspector");
   const tin = (label) => [...card().querySelectorAll("label")].find((l) => l.textContent.trim().startsWith(label)).querySelector("input");
-  await setVal(tin("Name"), "Mike McCandless");
-  await setVal(tin("Email"), "mike@mccandless.com");
+  await setVal(tin("Name"), "Mike Hollis");
+  await setVal(tin("Email"), "mike@hollis.example.com");
   await click(btn("Save contact", card()));
   await wait(12);
   assert(card().querySelectorAll("button.ct-name").length === 2 && /Contractor · Inspector/.test(card().textContent), "the same Mike (his email): one row, contractor and inspector");

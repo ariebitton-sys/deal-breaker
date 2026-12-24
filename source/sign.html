@@ -35,7 +35,13 @@ input[type=text]{border:1px solid #D1D5DB;border-radius:8px;padding:10px 11px;fo
 .small{font-size:12px;color:#9CA3AF;margin-top:14px;line-height:1.5;word-break:break-all}
 .hidden{display:none}
 @media (max-width:560px){.row{grid-template-columns:1fr}dl{grid-template-columns:1fr}dt{margin-top:6px}}
-@media print{body{background:#fff}.no-print{display:none!important}.card{box-shadow:none;padding:0}}
+.signed{border-top:1px solid #E5E7EB;margin-top:18px;padding-top:14px;break-inside:avoid;page-break-inside:avoid}
+.signed .k{font-size:12px;font-weight:700;letter-spacing:.05em;color:#6B7280;margin:0 0 6px}
+.signed img{display:block;height:56px;width:auto;max-width:100%;object-fit:contain;object-position:left bottom}
+.signed .typed{font-family:"Times New Roman",Times,serif;font-style:italic;font-size:26px;margin:4px 0 6px}
+.signed dl{margin:8px 0 0;border-top:1px solid #9CA3AF;padding-top:8px;max-width:420px}
+.signed .e{font-size:12px;color:#6B7280;margin:10px 0 0;line-height:1.5}
+@media print{body{background:#fff}.no-print,#state{display:none!important}.wrap{max-width:none;padding:0}.brand{margin-bottom:12px}.brand img{height:40px}.card{box-shadow:none;padding:0;margin:0}.doc p.para{font-size:13.5px;margin-bottom:8px}dl{gap:4px 14px;margin:10px 0 12px}.small{margin-top:10px;color:#6B7280}}
 </style>
 </head>
 <body>
@@ -48,6 +54,7 @@ input[type=text]{border:1px solid #D1D5DB;border-radius:8px;padding:10px 11px;fo
     <div class="notice" id="notice"></div>
     <dl id="fields"></dl>
     <div id="paras"></div>
+    <div id="signed" class="signed hidden"></div>
   </div>
   <div id="signCard" class="card hidden no-print">
     <h1>Sign</h1>
@@ -99,9 +106,35 @@ input[type=text]{border:1px solid #D1D5DB;border-radius:8px;padding:10px 11px;fo
   var hash = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
   var token = hash.get("t") || "";
   var api = hash.get("a") || "";
-  var okApi = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.n8n\.cloud\/webhook(-test)?\/[A-Za-z0-9_\-\/]+$/.test(api);
+  // Kappa's own signing service, and no other: with any n8n account allowed, whoever knew this page's address could show
+  // their own text on it, under Kappa's logo, and collect signatures
+  var okApi = /^https:\/\/ariebitton\.app\.n8n\.cloud\/webhook(-test)?\/[A-Za-z0-9_\-\/]+$/.test(api);
   if (!token || !okApi) { show("This signing link isn't complete. Open it again from the email you received.", "bad"); return; }
-  var doc = null, sig = "", drawn = false;
+  var doc = null, sig = "", drawn = false, claimant = "";
+  // what was signed in this tab, so reloading it shows it signed, and prints that way
+  var KEY = "kappa_signed_" + token;
+  function keep(s) { try { sessionStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
+  function kept() { try { return JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+  function add(to, tag, cls, text) { var el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; to.appendChild(el); return el; }
+  // the signature under the document: on the screen, and on the copy that's printed or saved
+  function signedBlock(s) {
+    var b = $("signed"), when = s.at ? new Date(s.at) : null;
+    b.textContent = "";
+    add(b, "p", "k", "CLAIMANT");
+    if (s.signature && /^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(s.signature)) { var im = add(b, "img"); im.alt = "Signature"; im.src = s.signature; }
+    else if (s.name) add(b, "p", "typed", "/s/ " + s.name);
+    var dl = add(b, "dl");
+    [["Company", s.claimant], ["Name", s.name], ["Title", s.title], ["Date", when && !isNaN(when) ? when.toLocaleDateString("en-US") : ""]].forEach(function (r) { if (!r[1]) return; add(dl, "dt", "", r[0]); add(dl, "dd", "", r[1]); });
+    add(b, "p", "e", "Signed electronically" + (when && !isNaN(when) ? " on " + when.toLocaleString() : "") + " on Kappa's signing page.");
+    b.classList.remove("hidden");
+  }
+  function printLink() {
+    var st = $("state");
+    add(st, "br");
+    var p = add(st, "button", "link no-print", "Print or save a copy");
+    p.type = "button"; p.style.marginTop = "10px";
+    p.onclick = function () { window.print(); };
+  }
 
   fetch(api + "-doc?t=" + encodeURIComponent(token), { headers: { Accept: "application/json" } })
     .then(function (r) { if (r.status === 404) throw new Error("gone"); if (!r.ok) throw new Error("http " + r.status); return r.json(); })
@@ -112,9 +145,19 @@ input[type=text]{border:1px solid #D1D5DB;border-radius:8px;padding:10px 11px;fo
       if (!doc.hash || sha256(JSON.stringify(body)) !== doc.hash) { show("This document can't be verified, so it can't be signed. Please contact Kappa.", "bad"); return; }
       if (j.status === "void") { show("This request was cancelled. If you were sent a newer one, use the link in that email.", "bad"); return; }
       renderDoc(j);
-      if (j.status === "signed") { show("This document was signed" + (j.signedAt ? " on " + new Date(j.signedAt).toLocaleString() : "") + ". Thank you.", "ok"); $("foot").textContent = "Document fingerprint (SHA-256): " + doc.hash; return; }
+      if (j.status === "signed") {
+        show("This document was signed" + (j.signedAt ? " on " + new Date(j.signedAt).toLocaleString() : "") + ". Thank you.", "ok");
+        // with the signature: from the service, or kept in this tab when it was signed here a moment ago
+        var mine = kept();
+        signedBlock({ name: j.name || (mine && mine.name) || "", title: j.title || (mine && mine.title) || "", signature: j.signature || (mine && mine.signature) || "", at: j.signedAt || (mine && mine.at), claimant: j.claimant || "" });
+        printLink();
+        $("foot").textContent = "Document fingerprint (SHA-256): " + doc.hash;
+        return;
+      }
+      claimant = j.claimant || "";
       $("state").classList.add("hidden");
       $("signCard").classList.remove("hidden");
+      fit();
       $("name").value = j.toName || "";
       $("foot").textContent = "Document fingerprint (SHA-256): " + doc.hash;
     })
@@ -134,16 +177,29 @@ input[type=text]{border:1px solid #D1D5DB;border-radius:8px;padding:10px 11px;fo
     $("docCard").classList.remove("hidden");
   }
 
-  // the signature pad
-  var pad = $("pad"), ctx = pad.getContext ? pad.getContext("2d") : null, on = false;
+  // the signature pad. Its picture has the same shape as the box on the screen (it was always 700 by 150, so on a phone
+  // the signature came out stretched sideways, 2.2 times too wide)
+  var pad = $("pad"), ctx = pad.getContext ? pad.getContext("2d") : null, on = false, dpr = 1;
+  function fit() {
+    var r = pad.getBoundingClientRect();
+    if (!ctx || drawn || on || !(r.width > 0) || !(r.height > 0)) return;
+    dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    var w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+    if (pad.width !== w) pad.width = w;
+    if (pad.height !== h) pad.height = h;
+  }
+  window.addEventListener("resize", fit);
   function at(e) { var r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / (r.width || pad.width), (e.clientY - r.top) * pad.height / (r.height || pad.height)]; }
+  // turning the phone after signing changes the box: the picture keeps the shape it was drawn in
+  function shape() { if (drawn && pad.width && pad.height) pad.style.aspectRatio = pad.width + " / " + pad.height, pad.style.height = "auto"; }
+  window.addEventListener("orientationchange", shape);
   if (ctx) {
-    pad.addEventListener("pointerdown", function (e) { on = true; var p = at(e); ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#111827"; ctx.beginPath(); ctx.moveTo(p[0], p[1]); try { pad.setPointerCapture(e.pointerId); } catch (er) {} e.preventDefault(); });
+    pad.addEventListener("pointerdown", function (e) { fit(); on = true; var p = at(e); ctx.lineWidth = 2.6 * dpr; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#111827"; ctx.beginPath(); ctx.moveTo(p[0], p[1]); try { pad.setPointerCapture(e.pointerId); } catch (er) {} e.preventDefault(); });
     pad.addEventListener("pointermove", function (e) { if (!on) return; var p = at(e); ctx.lineTo(p[0], p[1]); ctx.stroke(); drawn = true; });
     var end = function () { if (!on) return; on = false; if (drawn) sig = pad.toDataURL("image/png"); };
     pad.addEventListener("pointerup", end); pad.addEventListener("pointercancel", end); pad.addEventListener("pointerleave", end);
   }
-  $("clear").addEventListener("click", function () { if (ctx) ctx.clearRect(0, 0, pad.width, pad.height); drawn = false; sig = ""; });
+  $("clear").addEventListener("click", function () { if (ctx) ctx.clearRect(0, 0, pad.width, pad.height); drawn = false; sig = ""; pad.style.aspectRatio = ""; pad.style.height = ""; fit(); });
   function check() { $("sign").disabled = !($("agree").checked && $("name").value.trim()); }
   $("agree").addEventListener("change", check);
   $("name").addEventListener("input", check);
@@ -157,8 +213,11 @@ input[type=text]{border:1px solid #D1D5DB;border-radius:8px;padding:10px 11px;fo
       .then(function () {
         $("signCard").classList.add("hidden");
         show("Signed. Thank you, " + body.name + ". Kappa has the signed document and you'll get a copy by email.", "ok");
-        var p = document.createElement("button"); p.className = "link no-print"; p.textContent = "Print or save a copy"; p.style.marginTop = "10px"; p.onclick = function () { window.print(); };
-        $("state").appendChild(document.createElement("br")); $("state").appendChild(p);
+        var s = { name: body.name, title: body.title, signature: sig, at: new Date().toISOString(), claimant: claimant };
+        keep(s);
+        signedBlock(s);
+        printLink();
+        window.scrollTo(0, 0);
       })
       .catch(function (e) { btn.disabled = false; btn.textContent = "Sign the document"; $("err").textContent = "Couldn't sign: " + e.message + ". Please try again."; });
   });

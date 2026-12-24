@@ -106,7 +106,8 @@ function Bar({ pct, color, h = 6, marker }) {
     </div>
   );
 }
-function Modal({ kicker, title, children, onClose, width = 480, footer }) {
+// stick: a long window's buttons stay in sight at its bottom while its content scrolls
+function Modal({ kicker, title, children, onClose, width = 480, footer, stick }) {
   return (
     <div
       className="no-print"
@@ -139,7 +140,11 @@ function Modal({ kicker, title, children, onClose, width = 480, footer }) {
         {kicker && <div className="mdl-k">{kicker}</div>}
         {title && <h3 style={{ margin: "4px 0 16px", fontSize: 21, fontWeight: 800, letterSpacing: "-0.018em", color: T.txt }}>{title}</h3>}
         {children}
-        {footer && <div style={{ display: "flex", gap: 9, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 16 }}>{footer}</div>}
+        {footer && (
+          <div className={stick ? "mdl-stick" : undefined} style={{ display: "flex", gap: 9, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 16 }}>
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -280,6 +285,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           inspectionEnd: mgmt.contract.inspectionEnd || addDaysISO(t, 10),
           emd: num(mgmt.contract.emd),
           updatePurchase: true,
+          logEmd: !(ledgerEmd(actuals) > 0),
         };
       case "rehab": {
         const ec = mgmt.contract.expectedClosing;
@@ -360,6 +366,12 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
         {f.price !== purchase && (
           <CheckRow checked={f.updatePurchase} onChange={set("updatePurchase")}>
             Update the underwriting purchase price from {fmt(purchase)} to {fmt(f.price)}
+          </CheckRow>
+        )}
+        {f.emd > 0 && (
+          <CheckRow checked={f.logEmd && !(ledgerEmd(actuals) > 0)} onChange={set("logEmd")} disabled={ledgerEmd(actuals) > 0}>
+            Log the {fmt(f.emd)} EMD in the Actuals Ledger, paid {fmtDate(f.date)}. At closing it comes off the purchase price, so it counts once
+            {ledgerEmd(actuals) > 0 ? " — already logged" : ""}
           </CheckRow>
         )}
         <Note>

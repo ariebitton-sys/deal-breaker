@@ -134,7 +134,7 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
 // The fee comes from Flip analysis; it's paid in installments tied to steps of the flip. Paying one
 // logs it in the ledger under Services.
 // v151: onFee: the fee is changed right here (a sold deal, whose Forecast tab is closed)
-function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onEditFee, onFee, directory, onOpenContact }) {
+function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onEditFee, onFee, directory, onOpenContact, onGo }) {
   const today = todayISO();
   const [feeOpen, setFeeOpen] = useState(false);
   // v107: who the project manager is: the deal's contact with that role (the Project team); chosen or changed here too
@@ -319,6 +319,23 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
           </div>
         </div>
       )}
+      {(() => {
+        // v153: the videos' warning, where the money goes out: a stage marked done that a later video shows still going on
+        const vid = plan.rows.some((r) => !r.paid) ? vcBeforePaying(mgmt) : null;
+        if (!vid) return null;
+        return (
+          <PayWarns
+            list={[
+              {
+                k: "vid",
+                bad: true,
+                text: `Marked done, but ${vid.day ? `the video of ${fmtDateShort(vid.day)}` : "the newest video"} shows work still going on: ${vid.names}`,
+                act: onGo ? ["Progress check", () => onGo("progress")] : null,
+              },
+            ]}
+          />
+        );
+      })()}
       <div className="pm-inst-list">
         {plan.rows.map((r) => (
           <div key={r.inst.id} className={"pm-inst is-" + r.status}>

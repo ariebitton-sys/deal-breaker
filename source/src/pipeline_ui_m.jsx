@@ -111,7 +111,8 @@ function fcScenarios(ctx) {
 // what nobody entered yet comes from the plan (v151; it was left out, so a deal bought exactly on plan showed more than
 // the plan). notes: what came from the plan, for the line on the Forecast tab.
 // x: { c: calcDeal at the scenario's numbers, buy, t0: the day the costs to come start, days: from t0 to the sale,
-//      saleDate, acqToCome: the purchase not on the ledger yet, spread: the other costs to come }
+//      saleDate, acqToCome: the purchase not on the ledger yet, owed: the ledger's open bills, spread: the other costs to
+//      come }
 function fcFinancing(ctx, x) {
   const { P, mgmt, actuals, uw, today } = ctx;
   const { c, buy, t0, days, saleDate } = x;
@@ -158,7 +159,9 @@ function fcFinancing(ctx, x) {
   // the loan as entered (or the plan's, from the closing), to the day of the sale, and interest on money still to be
   // spent, spread evenly until then, when it is borrowed: a Kappa loan, or a note not fully released yet
   const intDue = Math.max(0, at.interestDue - (L.real ? tagged("kappa_loan_interest") + tagged("purchase_loan_interest") : intIn));
-  const borrowed = kappa ? x.spread : L.accrual === "funded" ? at.undrawn : 0;
+  // v153: an open bill on the ledger is paid now, so a Kappa loan has it until the sale (it had no interest at all, and
+  // logging an invoice that isn't paid yet made the profit go up)
+  const borrowed = kappa ? x.spread + 2 * x.owed : L.accrual === "funded" ? at.undrawn : 0;
   v += intDue + at.feesDue + (at.started || kappa ? (borrowed * num(P.fp.curRate || L.rate) * (days / 2)) / 365 : 0);
   if (buy.before) v += Math.max(0, at.feesPaid - feesIn);
   else if (!L.real && !stmt) v += plan("the lender's points", num(uw.points) - feesIn);
@@ -197,7 +200,8 @@ function fcCompute(sc, ctx) {
   const acqIn = tot("Acquisition");
   const acqAll = !buy.before && (acqIn > buy.price + 1 || actuals.some((a) => a.tag === "stmt_buy"));
   const acqToCome = acqAll ? 0 : Math.max(0, buy.price + c.totalBuying - acqIn);
-  const fin = fcFinancing(ctx, { c, buy, t0, days: toSale, saleDate, acqToCome, spread: rehabToCome + pmToCome + holdToCome + Math.max(0, extras) });
+  const owedNow = actuals.filter((a) => a.unpaid && a.cat !== "Selling" && a.cat !== "Financing").reduce((t, a) => t + amtOf(a), 0);
+  const fin = fcFinancing(ctx, { c, buy, t0, days: toSale, saleDate, acqToCome, owed: owedNow, spread: rehabToCome + pmToCome + holdToCome + Math.max(0, extras) });
   const notes = [...(acqToCome > 0.5 && !buy.before ? [{ label: acqIn >= buy.price - 1 ? "the closing costs" : "the purchase price and closing costs", amount: acqToCome }] : []), ...fin.notes];
   const sellRecorded = tot("Selling");
   const sellAt = sellingAt ? sellingAt(price) : 0;

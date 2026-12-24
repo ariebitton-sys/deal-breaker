@@ -253,21 +253,84 @@ function ApiKeyNote({ onOpenSettings }) {
   );
 }
 const loadPayload = (source, driveApi) => (source.kind === "local" ? payloadFromLocal(source.file) : driveApi.download(source.file));
-const readErrorNote = (err, onOpenSettings) => (
-  <Note tone={T.red}>
-    <b>Couldn't read the document.</b> {err}
-    {/401|authentication|invalid x-api-key/i.test(err) ? (
-      <React.Fragment>
-        {" "}
-        — the key was rejected. Open{" "}
-        <button onClick={onOpenSettings} style={{ ...iconBtn(T.teal), fontSize: "calc(13px * var(--fs, 1))", fontWeight: 700, padding: 0 }}>
-          Settings
-        </button>{" "}
-        and press <b>Test key</b>.
-      </React.Fragment>
-    ) : null}
-  </Note>
+// v153: err: docError's { text, key }; again: read the same file once more
+const readErrorNote = (err, onOpenSettings, again) => (
+  <div className="rd-err">
+    <Note tone={T.red}>
+      <b>Couldn't read the document.</b> {err && err.text}
+      {err && err.key ? (
+        <React.Fragment>
+          {" "}
+          Open{" "}
+          <button onClick={onOpenSettings} style={{ ...iconBtn(T.teal), fontSize: "calc(13px * var(--fs, 1))", fontWeight: 700, padding: 0 }}>
+            Settings
+          </button>{" "}
+          and press <b>Test key</b>.
+        </React.Fragment>
+      ) : again ? (
+        <React.Fragment>
+          {" "}
+          <button type="button" className="link-btn rd-again" onClick={again}>
+            Try again
+          </button>
+        </React.Fragment>
+      ) : null}
+    </Note>
+  </div>
 );
+// while Claude reads: what it reads, how long it usually takes and how long it's been, and a way out
+function ReadingNow({ name, usual, onCancel }) {
+  const [s, setS] = useState(0);
+  useEffect(() => {
+    const t0 = Date.now();
+    const id = setInterval(() => setS(Math.round((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div className="rd-now" role="status">
+      <div className="spin" />
+      <b>Reading {name || "the document"}…</b>
+      <span>
+        {usual}
+        {s >= 10 ? ` ${s} seconds so far.` : ""}
+      </span>
+      <button type="button" style={btnGhost()} onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+// v153: an amount in a review's table. What's typed stays as typed until it's a number, so a minus sign isn't lost on the
+// way (typing −250, a credit, was saved as 250, a cost)
+function AmtCell({ value, onChange, label }) {
+  const [t, setT] = useState(String(value));
+  useEffect(() => {
+    if (num(t) !== num(value)) setT(String(value));
+  }, [value]);
+  const n = (s) => {
+    const x = parseFloat(String(s).replace(/[$,\s]/g, "").replace(/^[\u2212\u2013]/, "-").replace(/^\((.*)\)$/, "-$1"));
+    return Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
+  };
+  return (
+    <input
+      inputMode="text"
+      value={t}
+      aria-label={label}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        setT(e.target.value);
+        const v = n(e.target.value);
+        if (v != null) onChange(v);
+      }}
+      onBlur={() => {
+        const v = n(t);
+        if (v == null) onChange(0);
+        setT(String(v == null ? 0 : v));
+      }}
+      style={{ ...inSt(), width: 100, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))", fontFamily: MONO, textAlign: "right", color: value < 0 ? T.green : T.txt }}
+    />
+  );
+}
 function SaveDocOption({ source, existing, opts, o, connected, dealDocs }) {
   if (!source) return null; // reopened analysis — the document was handled when it was first read
   if (source.kind === "drive") {
@@ -297,7 +360,8 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
   const [side, setSide] = useState((existing && existing.review && existing.review.side) || (existing && existing.side) || initialSide || "buy");
   const [source, setSource] = useState(initialSource || null);
   const [step, setStep] = useState("pick"); // pick | loading | review | error
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(null);
+  const R = useReading(3);
   const [notStmt, setNotStmt] = useState(null); // v150: { name, type }: the file read has no statement lines in it
   const [out, setOut] = useState(null);
   const [rec, setRec] = useState(existing || null);
@@ -355,11 +419,15 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
   const run = async () => {
     if (!source) return;
     setStep("loading");
-    setErr("");
+    setErr(null);
     setNotStmt(null);
     try {
-      const payload = await loadPayload(source, driveApi);
-      const o = await extractClosingStatement(apiKey, payload);
+      const got = await R.read(async (signal) => {
+        const payload = await loadPayload(source, driveApi);
+        return { payload, o: await extractClosingStatement(apiKey, payload, signal) };
+      });
+      if (got === READ_OFF) return setStep("pick");
+      const { payload, o } = got;
       // v150: another document (an insurance certificate, a contract): it used to open as a statement of 0 lines, whose
       // Apply took off the closing costs already in the ledger
       if (!stmtHasLines(o)) {
@@ -382,7 +450,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
       build(o, side);
       setStep("review");
     } catch (e) {
-      setErr(e.message || String(e));
+      setErr(docError(e));
       setStep("error");
     }
   };
@@ -495,7 +563,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
               <DocSourcePicker source={source} onSource={setSource} connected={ctx.connected} driveApi={driveApi} dealDocs={ctx.dealDocs} />
             </React.Fragment>
           )}
-          {step === "error" && readErrorNote(err, onOpenSettings)}
+          {step === "error" && readErrorNote(err, onOpenSettings, source ? run : null)}
           {notStmt && (
             <Note tone={T.red}>
               <b>“{notStmt.name}” isn't a closing statement.</b> {notStmt.type ? `Claude read it as “${notStmt.type}”, with ` : "It has "}no statement lines in it, so nothing was saved or changed. Choose the statement itself: a HUD-1, an ALTA settlement statement or a Closing Disclosure.
@@ -521,13 +589,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
           </div>
         </React.Fragment>
       )}
-      {step === "loading" && (
-        <div style={{ textAlign: "center", padding: "26px 10px" }}>
-          <div className="spin" />
-          <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
-          <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginTop: 4 }}>Usually 15–40 seconds.</div>
-        </div>
-      )}
+      {step === "loading" && <ReadingNow name={source && source.name} usual="Usually 15 to 40 seconds." onCancel={R.cancel} />}
       {step === "review" && out && (
         <React.Fragment>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, marginBottom: 8 }}>
@@ -580,7 +642,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             <TextIn label="Closing date" type="date" value={closingDate} onChange={setClosingDate} />
           </div>
           <div style={{ overflowX: "auto", border: `1px solid ${T.border}`, borderRadius: 4 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "calc(13.5px * var(--fs, 1))" }}>
+            <table className="stmt-tab" style={{ width: "100%", borderCollapse: "collapse", fontSize: "calc(13.5px * var(--fs, 1))" }}>
               <thead>
                 <tr style={{ background: T.inputBg, fontSize: "calc(13px * var(--fs, 1))", fontWeight: 500, color: T.txtMute }}>
                   <th style={{ padding: "6px 8px", width: 28 }}></th>
@@ -597,12 +659,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
                     </td>
                     <td style={{ padding: "4px 8px" }}>{l.description}</td>
                     <td style={{ padding: "4px 8px", textAlign: "right" }}>
-                      <input
-                        type="number"
-                        value={l.amount}
-                        onChange={(e) => setLine(l.id, "amount", num(e.target.value))}
-                        style={{ ...inSt(), width: 100, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))", fontFamily: MONO, textAlign: "right", color: l.amount < 0 ? T.green : T.txt }}
-                      />
+                      <AmtCell value={l.amount} onChange={(v) => setLine(l.id, "amount", v)} label={`Amount: ${l.description}`} />
                     </td>
                     <td style={{ padding: "4px 8px" }}>
                       <select
@@ -626,7 +683,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             </table>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, margin: "6px 2px 10px", flexWrap: "wrap", gap: 6 }}>
-            <span>Negative amounts are credits to us (they reduce the cost).</span>
+            <span>Negative amounts are credits to us (they reduce the cost). Type a minus for a credit.</span>
             {skippedCount > 0 && (
               <button onClick={() => setShowSkipped((s) => !s)} style={{ ...iconBtn(T.teal), fontSize: "calc(12.5px * var(--fs, 1))" }}>
                 {showSkipped ? "Hide" : "Show"} {skippedCount} skipped line{skippedCount === 1 ? "" : "s"} ({isBuy ? "loans, payoffs" : "price, loan, deposits, payoffs"})
@@ -766,7 +823,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
 // line items as printed; each package's payment schedule goes to Lien waivers with its contractor. The packages are
 // matched to the ones already on the deal, so a signed agreement read after the SOW marks the house signed without
 // touching the garage, and an agreement with no payment schedule keeps the one read from the SOW.
-// ctx: { stage, address, repair, mgmt, contacts, analyses, dealDocs, connected, hasBaseline, onPlan, onUnstart, onKeep,
+// ctx: { stage, address, repair, mgmt, contacts, analyses, dealDocs, connected, hasBaseline, actuals, onUnstart, onKeep,
 //        targetPk (reading another contractor's offer for this package) }
 const SC_STATUSES = [
   ["signed", "Signed"],
@@ -778,13 +835,18 @@ const SC_DOC = { included: "In this document", optional: "Offered as an option",
 function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAnalyzed, onApply, onClose, onOpenSettings, driveApi }) {
   const [source, setSource] = useState(initialSource || null);
   const [step, setStep] = useState("pick");
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(null);
+  const R = useReading(5);
   const [out, setOut] = useState(null);
   const [rec, setRec] = useState(existing || null);
   const [plan, setPlan] = useState([]);
   const [opts, setOpts] = useState({});
   const [openSec, setOpenSec] = useState({});
-  const mg = ctx.mgmt || { rehab: { milestones: [] } };
+  const mg0 = ctx.mgmt || { rehab: { milestones: [] } };
+  // v153: the document's start date is only a proposal until Apply: the dates here count from it, and the deal doesn't
+  // change (it was saved as the planned start the moment the document was read). planStart: "" keeps the deal's own
+  const started = !!(mg0.rehab && mg0.rehab.startDate);
+  const mg = !started && opts.planStart ? { ...mg0, rehab: { ...mg0.rehab, sched: { ...(mg0.rehab.sched || {}), start: opts.planStart } } } : mg0;
   const deal = pkList(mg);
   const kind = (existing && existing.kind) || docKind || "sow";
   const allMs = (mg.rehab && mg.rehab.milestones) || [];
@@ -840,8 +902,58 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
         p.payments.map((x) => ({ include: true, covers: x.covers, amount: x.amount, final: x.final, trigger: x.trigger, percent: x.percent, ...whenOf(x) })),
       ),
       toLien: null, // null: follows the status (signed or proposed: yes)
+      from: null, // v153: which stages of the deal its sections take over ({ stage id: section index, -1 none }); null: by name
     };
   };
+  // ---------- v153: the deal's stages and the document's sections ----------
+  // Expenses, payments and progress are tied to a stage. When a reading replaces the stages, each old one goes on as the
+  // section it became: by its name, else a similar one, else the section chosen here. (Only the very same name used to
+  // carry over: the expenses of a stage whose name had changed went to "Not assigned to a line" without a word.)
+  const tiesOf = (id) => ({
+    ex: (ctx.actuals || []).filter((a) => a.bl === "ms:" + id).length,
+    pays: (L0.payments || []).filter((p) => p.ms === id).length + ((mg.pm && mg.pm.installments) || []).filter((i) => i.when === "ms:" + id).length,
+  });
+  const tiesText = (x) => {
+    const t = tiesOf(x.id);
+    return [x.status === "done" ? "done" : x.status === "doing" ? "in progress" : "", t.ex ? `${t.ex} expense${t.ex === 1 ? "" : "s"}` : "", t.pays ? `${t.pays} payment${t.pays === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+  };
+  const replaces = (i) => !!plan[i] && plan[i].include && plan[i].stages === "replace";
+  // the section of package i that fits an old stage best, and how well: the same name, else words in common, else its
+  // words in the section's line items ("Roof" in "House exterior": Roof replacement)
+  const fitOf = (i, st) => {
+    const x = plan[i],
+      secs = out.packages[i].sections;
+    const w = new Set(pkWords(st.label));
+    let k = -1,
+      score = 0;
+    secs.forEach((s, n) => {
+      if (!x.secs[n] || !x.secs[n].include) return;
+      const nm = x.secs[n].name || s.name;
+      const v = sameLbl(nm, st.label) || sameLbl(s.name, st.label) ? 1000 : 20 * [...new Set(pkWords(nm))].filter((y) => w.has(y)).length + (s.items || []).filter((it) => pkWords(it.name).some((y) => w.has(y))).length;
+      if (v > score) (k = n), (score = v);
+    });
+    return { k, score };
+  };
+  // the old stages a package's new ones replace: its own, and (with the box ticked) the ones in no package that fit it
+  // better than the other packages in this document
+  const homeOf = (st) => {
+    let at = plan.findIndex((_, i) => replaces(i)),
+      bs = 0;
+    plan.forEach((_, i) => {
+      const s = replaces(i) ? fitOf(i, st).score : 0;
+      if (s > bs) (at = i), (bs = s);
+    });
+    return at;
+  };
+  const oldsOf = (i) => (replaces(i) ? [...(plan[i].match ? pkStages(mg, plan[i].match) : []), ...(opts.legacyMs ? legacy.filter((st) => homeOf(st) === i) : [])] : []);
+  const goesTo = (i, st) => {
+    const x = plan[i];
+    const v = x.from && x.from[st.id] != null ? x.from[st.id] : fitOf(i, st).k;
+    return v >= 0 && x.secs[v] && x.secs[v].include ? v : -1;
+  };
+  // the ones to look at: something is tied to them, and no section has their very name
+  const tiedOlds = (i) =>
+    oldsOf(i).filter((st) => tiesText(st) && (fitOf(i, st).score < 1000 || (plan[i].from && plan[i].from[st.id] != null)));
   const build = (o, review, recId) => {
     // a reading reopened after it was applied: its packages are on the deal now (made from it, or found by name)
     const again = (x, i) => {
@@ -860,6 +972,8 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
       addContact: !!o.contractor && !(ctx.contacts || []).some((c) => sameContact(c, { company: o.contractor, name: o.contact_name, email: o.email })),
       saveDoc: true,
       ...((review && review.opts) || {}),
+      // never from an earlier review: the deal's planned start may have been changed by hand since
+      planStart: !started && o.start_date && !(mg0.rehab.sched && mg0.rehab.sched.start) ? o.start_date : "",
     });
   };
   const openRecord = (r) => {
@@ -876,20 +990,21 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
   const run = async () => {
     if (!source) return;
     setStep("loading");
-    setErr("");
+    setErr(null);
     try {
-      const payload = await loadPayload(source, driveApi);
-      const o = await extractScope(apiKey, payload, msChoices.map((m) => m.label));
-      // v88: the document's start date becomes the planned start, unless the rehab started or one is planned already
-      const rg = mg.rehab || {};
-      if (o.start_date && ctx.onPlan && !rg.startDate && !(rg.sched && rg.sched.start)) ctx.onPlan(o.start_date);
+      const got = await R.read(async (signal) => {
+        const payload = await loadPayload(source, driveApi);
+        return { payload, o: await extractScope(apiKey, payload, msChoices.map((m) => m.label), signal) };
+      });
+      if (got === READ_OFF) return setStep("pick");
+      const { payload, o } = got;
       const r = onAnalyzed({ kind, fileName: payload.name, driveFileId: payload.driveSourceId || null, mimeType: payload.sourceMime || payload.mediaType, docType: o.document_type || "", result: o });
       setRec(r);
       setOut(o);
       build(o);
       setStep("review");
     } catch (e) {
-      setErr(e.message || String(e));
+      setErr(docError(e));
       setStep("error");
     }
   };
@@ -945,7 +1060,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
       opts,
       repairTotal: budgetAfter,
       signed: out.signed ? { by: out.signed_by, date: out.signed_date } : null,
-      startDate: out.start_date,
+      planStart: !started && opts.planStart && opts.planStart !== ((mg0.rehab.sched && mg0.rehab.sched.start) || "") ? opts.planStart : "",
       contractor: { company: out.contractor, name: out.contact_name, email: out.email, phone: out.phone },
       source,
       docType: out.document_type,
@@ -955,7 +1070,18 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
           const p = pkOut(i);
           const secs = p.sections.map((s, k) => ({ s, k, pl: x.secs[k] || { include: true, name: s.name } })).filter((y) => y.pl.include);
           const extra = p.options.filter((op, k) => x.opts[k]);
-          const stages = secs.map(({ s, pl }, n) => ({
+          // the old stages each section takes over: the first keeps its id and progress, the others' expenses and payments move to it
+          const takes = {};
+          oldsOf(i).forEach((st) => {
+            const k = goesTo(i, st);
+            if (k < 0) return;
+            const l = (takes[k] = takes[k] || []);
+            const nm = (x.secs[k] && x.secs[k].name) || p.sections[k].name;
+            if (sameLbl(st.label, nm) || sameLbl(st.label, p.sections[k].name)) l.unshift(st.id);
+            else if (tiesText(st)) l.push(st.id);
+          });
+          const stages = secs.map(({ s, pl, k: at }, n) => ({
+            takes: takes[at] || [],
             label: String(pl.name || s.name).trim() || s.name,
             budget: Math.round(s.amount + (n === secs.length - 1 ? extra.reduce((t, op) => t + op.amount, 0) : 0)),
             items: [...s.items, ...(n === secs.length - 1 ? extra.map((op) => ({ name: op.name, amount: op.amount, scope: op.scope, option: true })) : [])],
@@ -1129,6 +1255,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
                     </tbody>
                   </table>
                 )}
+                {x.stages !== "keep" && fromTable(p, i)}
                 {x.stages === "keep" && <p className="sc-hint">The {exStages.length} stages on the deal stay as they are, with their budgets.</p>}
               </div>
             )}
@@ -1229,6 +1356,39 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
     );
   };
   const nPk = used.length;
+  // v153: under a package's sections: its old stages that have something tied to them, and where that goes
+  const fromTable = (p, i) => {
+    const olds = tiedOlds(i);
+    if (!olds.length) return null;
+    const x = plan[i];
+    return (
+      <div className="sc-from">
+        <div className="sc-sub">
+          <span>
+            {olds.length === 1 ? "A stage on the deal has" : `${olds.length} stages on the deal have`} expenses, payments or progress, and another name here. Where {olds.length === 1 ? "does it" : "do they"} go?
+          </span>
+        </div>
+        {olds.map((st) => (
+          <label key={st.id} className="sc-from-r" data-from={st.id}>
+            <span>
+              <b>{st.label}</b>
+              <em>{tiesText(st)}</em>
+            </span>
+            <select value={goesTo(i, st)} onChange={(e) => setP(i, { from: { ...(x.from || {}), [st.id]: Number(e.target.value) } })} aria-label={`${st.label}: goes to`}>
+              {p.sections.map((s, k) =>
+                x.secs[k] && x.secs[k].include ? (
+                  <option key={k} value={k}>
+                    {x.secs[k].name || s.name}
+                  </option>
+                ) : null,
+              )}
+              <option value={-1}>None: its expenses go to “Not assigned to a line”</option>
+            </select>
+          </label>
+        ))}
+      </div>
+    );
+  };
   return (
     <Modal kicker={kind === "contract" ? "Contractor agreement" : "Scope of work"} title={step === "review" ? "What the contractor's document says" : "Read a contractor's SOW, bid or agreement"} onClose={step === "loading" ? () => {} : onClose} width={step === "review" ? 980 : 560}>
       {(step === "pick" || step === "error") && (
@@ -1247,7 +1407,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
               <DocSourcePicker source={source} onSource={setSource} connected={ctx.connected} driveApi={driveApi} dealDocs={ctx.dealDocs} />
             </React.Fragment>
           )}
-          {step === "error" && readErrorNote(err, onOpenSettings)}
+          {step === "error" && readErrorNote(err, onOpenSettings, source ? run : null)}
           <Note>
             Claude reads the document as the contractor wrote it: each part of the job priced on its own (the house, a garage, permits), its sections and line items with their amounts, and its payment
             schedule. The sections become the rehab stages; the payments go to Lien waivers with their contractor. You review everything before anything changes.
@@ -1264,13 +1424,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
           </div>
         </React.Fragment>
       )}
-      {step === "loading" && (
-        <div style={{ textAlign: "center", padding: "26px 10px" }}>
-          <div className="spin" />
-          <div style={{ fontWeight: 700, marginTop: 8 }}>Reading {source && source.name}…</div>
-          <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginTop: 4 }}>Usually 30–90 seconds.</div>
-        </div>
-      )}
+      {step === "loading" && <ReadingNow name={source && source.name} usual="Usually 30 to 90 seconds." onCancel={R.cancel} />}
       {step === "review" && out && (
         <div className="sc">
           <div className="sc-head">
@@ -1313,7 +1467,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
           {used.some((x) => x.pays.some((y) => y.include && (y.wk || y.ms))) && (
             <React.Fragment>
               <RehabStartFix mgmt={mg} onUnstart={ctx.onUnstart} onKeep={ctx.onKeep} />
-              {ctx.onPlan && <SchedFrom mgmt={mg} onPlan={ctx.onPlan} docStart={out.start_date} noDocStart={!out.start_date && !out.legacy} />}
+              <SchedFrom mgmt={mg} onPlan={o("planStart")} docStart={out.start_date} noDocStart={!out.start_date && !out.legacy} />
             </React.Fragment>
           )}
           {out.packages.map(pkCard)}
@@ -1321,8 +1475,15 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
           <div className="sc-apply">
             {legacy.length > 0 && used.some((x) => x.stages === "replace") && (
               <CheckRow checked={!!opts.legacyMs} onChange={o("legacyMs")}>
-                Replace the {legacy.length} stage{legacy.length === 1 ? "" : "s"} from an earlier reading (they aren't in any package)
-                {legacy.some((x) => x.status && x.status !== "todo") ? ": some have progress, which a stage with the same name keeps" : ""}
+                Take off the {legacy.length} other stage{legacy.length === 1 ? "" : "s"} on the Schedule (in no package: from a template, an earlier reading or added by hand)
+                {!legacy.some((x) => tiesText(x)) ? "" : opts.legacyMs ? ". What's tied to them goes where it says above" : `. ${legacy.filter((x) => tiesText(x)).length} of them ${legacy.filter((x) => tiesText(x)).length === 1 ? "has" : "have"} expenses, payments or progress: tick this to choose where they go`}
+              </CheckRow>
+            )}
+            {!started && opts.planStart && opts.planStart !== ((mg0.rehab.sched && mg0.rehab.sched.start) || "") && (
+              <CheckRow checked={true} onChange={() => setOpts((p) => ({ ...p, planStart: "" }))}>
+                Set the planned start to {fmtDate(opts.planStart)}
+                {opts.planStart === out.start_date ? ", the document's" : ""}
+                {mg0.rehab.sched && mg0.rehab.sched.start ? ` (now ${fmtDate(mg0.rehab.sched.start)})` : ""}
               </CheckRow>
             )}
             {payPlan.length > 0 && replacing > 0 && (

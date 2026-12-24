@@ -1469,7 +1469,7 @@ function uwMissing(di) {
   return [num(d.arv) > 0 ? "" : "ARV", num(d.purchase) > 0 ? "" : "purchase price", num(d.repair) > 0 ? "" : "rehab", num(d.holdMonths) > 0 ? "" : "hold time"].filter(Boolean);
 }
 const uwList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || "");
-function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, dealInputs, deal }) {
+function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact, dealInputs, deal }) {
   const today = todayISO();
   const need = uwMissing(dealInputs);
   const open = (tasks || []).filter((t) => !t.from || t.from <= today).slice().sort(sortTasks);
@@ -1512,11 +1512,11 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, dealInputs, d
           {open.length === 0 && <div className="nx-empty">Nothing open. Every task at this stage is done.</div>}
           {open.slice(0, 5).map((t) => {
             const ds = taskDueState(t, today);
-            const link = t.pm || t.ck === "liens";
+            const link = t.pm || t.ck === "liens" || t.ck === "insur";
             return (
               <div key={t.ck + ":" + t.id} className="nx-row">
                 {link ? (
-                  <button className="nx-go" onClick={() => onGo(t.pm ? "expenses" : "liens")} aria-label={`Open: ${t.label}`}>
+                  <button className="nx-go" onClick={() => (t.ck === "insur" ? onOpenContact && onOpenContact(t.ct) : onGo(t.pm ? "expenses" : "liens"))} aria-label={`Open: ${t.label}`}>
                     <Icon name="chevron" size={13} />
                   </button>
                 ) : (
@@ -1628,6 +1628,7 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
         </div>
       </section>
       {stage === "rehab" && <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />}
+      {stage === "rehab" && !mgmt.rehab.endDate && <TwoLists mgmt={mgmt} setMgmt={setMgmt} actuals={actuals} addLog={addLog || (() => {})} />}
       {stage === "rehab" && rc.waiting && (
         <div className="ov-wait">
           <Icon name="clock" size={16} />
@@ -1660,11 +1661,11 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
       <div className="ov-ops">
         {mgmt.found && (stage === "analyzing" || stage === "dead") ? (
           <div className="ov-main">
-            <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} dealInputs={dealInputs} deal={deal} />
+            <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />
             <FoundCard found={mgmt.found} onGo={onGo} photosUrl={photosUrl} />
           </div>
         ) : (
-          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} dealInputs={dealInputs} deal={deal} />
+          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />
         )}
         <div className="ov-side">
           {photosCard}

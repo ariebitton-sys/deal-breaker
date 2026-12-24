@@ -148,6 +148,10 @@ function SchedFrom({ mgmt, onPlan, docStart, noDocStart, today }) {
 }
 
 // The schedule: every task's start and end, the critical path, and how it compares with today.
+// v153: two sets of dates. The plan (plan) is what the lengths and the order give. start and end are how it stands now:
+// a finished task ended the day it was finished, one that isn't finished ends today at the earliest, and what comes after
+// them moves along, later or earlier. (Nothing that happened used to move anything: with five tasks late, the finish, the
+// sale in the forecast and the payments tied to a stage all stayed on the first dates.) Late and behind are against the plan.
 function schedOf(mg, today) {
   const t = today || todayISO();
   const r = (mg && mg.rehab) || {};
@@ -190,37 +194,68 @@ function schedOf(mg, today) {
     K[id] = { id, dur, auto: !locked, s, e: s + dur, es, preds: preds[id], succ: [] };
   });
   topo.forEach((id) => K[id].preds.forEach((p) => K[p].succ.push(id)));
-  const F = order.length ? Math.max(...order.map((x) => K[x.id].e)) : p0;
-  [...topo].reverse().forEach((id) => {
-    const k = K[id];
-    const lf = k.succ.length ? Math.min(...k.succ.map((s) => K[s].ls)) : F;
-    k.ls = lf - k.dur;
-    k.slack = k.ls - k.s;
-  });
+  // the days of a task that takes the work days s..e (dur 0: a point, shown on the day it's reached)
+  const daysOf = (s, e, dur) => {
+    const atEnd = !dur && s > p0;
+    const sDn = gtFromW(atEnd ? s - 1 : s, wd);
+    const lastDn = dur ? gtFromW(e - 1, wd) : sDn;
+    return { s, e, atEnd, sDn, lastDn, start: gtIso(sDn), end: gtIso(lastDn) };
+  };
   const todayDn = gtDn(t);
+  const T = gtToW(todayDn, wd);
+  // once the rehab is over nothing more moves; before it starts, nothing can start before today
+  const over = !!r.endDate;
+  const from = !r.startDate && !over ? Math.max(p0, T) : p0;
+  const X = {};
+  topo.forEach((id) => {
+    const x = byId[id],
+      k = K[id];
+    const es = Math.max(from, ...k.preds.map((p) => X[p].e));
+    const s0 = k.auto ? es : k.s;
+    if (x.status === "done") {
+      const on = dayOfTs(x.doneAt);
+      const dn = parseISO(on) ? gtDn(on) : null;
+      const e = dn != null ? gtToW(dn, wd) + (gtDow(dn) < wd ? 1 : 0) : Math.min(s0 + k.dur, T + 1);
+      X[id] = { es, s: !k.dur ? e : s0 < e ? s0 : e - k.dur, e };
+    } else {
+      // in progress: it began, on its planned day or by today, whatever still isn't marked done before it
+      const s = x.status === "doing" && k.auto && !over ? Math.min(es, Math.max(from, Math.min(k.s, T))) : s0;
+      const e = over ? s + k.dur : Math.max(s + k.dur, T + 1);
+      X[id] = { es, s: k.dur ? s : e, e };
+    }
+  });
+  const F = order.length ? Math.max(...order.map((x) => K[x.id].e)) : p0;
+  const XF = order.length ? Math.max(...order.map((x) => X[x.id].e)) : p0;
+  [...topo].reverse().forEach((id) => {
+    const k = K[id],
+      x = X[id];
+    const lf = k.succ.length ? Math.min(...k.succ.map((s) => K[s].ls)) : XF;
+    k.ls = lf - (x.e - x.s);
+    k.slack = k.ls - x.s;
+  });
   const tasks = order.map((x) => {
-    const k = K[x.id];
-    const atEnd = !k.dur && k.s > p0;
-    const sDn = gtFromW(atEnd ? k.s - 1 : k.s, wd);
-    const lastDn = k.dur ? gtFromW(k.e - 1, wd) : sDn;
+    const k = K[x.id],
+      now = X[x.id];
+    const plan = daysOf(k.s, k.e, k.dur);
+    const d = daysOf(now.s, now.e, k.dur);
     const status = x.status || "todo";
     const done = status === "done";
+    const late = !done && plan.lastDn < todayDn;
     return {
       ...k,
+      ...d,
+      es: now.es,
+      plan,
+      slip: d.lastDn - plan.lastDn, // days later (or, below 0, earlier) than planned
       x,
-      atEnd,
       label: x.label || "",
       status,
       done,
       group: gOf(x),
-      sDn,
-      lastDn,
-      start: gtIso(sDn),
-      end: gtIso(lastDn),
-      critical: k.slack <= 0,
-      conflict: !k.auto && k.s < k.es,
-      late: !done && lastDn < todayDn,
-      behind: !done && status === "todo" && sDn < todayDn && !(lastDn < todayDn),
+      critical: !done && k.slack <= 0,
+      conflict: !done && !k.auto && status !== "doing" && now.s < now.es,
+      late,
+      behind: !done && !late && status === "todo" && plan.sDn < todayDn,
     };
   });
   const gs = groups.map((g) => {
@@ -233,6 +268,7 @@ function schedOf(mg, today) {
     return { ...g, kids, n: kids.length, nDone: kids.filter((k) => k.done).length, s, e, dur: e - s, sDn, lastDn, start: gtIso(sDn), end: gtIso(lastDn) };
   });
   const endDn = tasks.length ? Math.max(...tasks.map((k) => k.lastDn)) : null;
+  const planEndDn = tasks.length ? Math.max(...tasks.map((k) => k.plan.lastDn)) : null;
   return {
     wd,
     anchor,
@@ -242,7 +278,11 @@ function schedOf(mg, today) {
     groups: gs,
     endDn,
     end: endDn != null ? gtIso(endDn) : "",
-    workDays: F - p0,
+    planEndDn,
+    planEnd: planEndDn != null ? gtIso(planEndDn) : "",
+    slip: endDn != null ? endDn - planEndDn : 0,
+    workDays: XF - p0,
+    planWorkDays: F - p0,
     dropped,
     todayDn,
   };
@@ -328,6 +368,84 @@ function gtWithout(r, gone) {
     .filter((x) => !gone.has(x.id))
     .map((x) => (Array.isArray(x.after) && x.after.some((a) => gone.has(a)) ? { ...x, after: [...new Set(x.after.flatMap((a) => through(a, new Set())))].filter((a) => a !== x.id) } : x));
 }
+// v153: what goes with the stages in `go`, in words: progress, budget, and the payments and expenses tied to them
+function gtLost(mgmt, actuals, go) {
+  const ids = new Set(go.map((x) => x.id));
+  const s = (n) => (n === 1 ? "" : "s");
+  const done = go.filter((x) => x.status === "done").length;
+  const bud = sumBy(go, (x) => num(x.budget));
+  const pays = ((mgmt.liens && mgmt.liens.payments) || []).filter((p) => p.ms && ids.has(p.ms) && !p.paidOn).length;
+  const pm = ((mgmt.pm && mgmt.pm.installments) || []).filter((i) => String(i.when || "").startsWith("ms:") && ids.has(String(i.when).slice(3))).length;
+  const ex = (actuals || []).filter((a) => a.bl && String(a.bl).startsWith("ms:") && ids.has(String(a.bl).slice(3))).length;
+  return [
+    done && (go.length === 1 ? "its done mark" : `${done} marked done`),
+    bud > 0 && `${fmt(bud)} of budget`,
+    pays && `the date of ${pays} contractor payment${s(pays)} tied to ${go.length === 1 ? "it" : "them"}`,
+    pm && `the date of ${pm} project manager payment${s(pm)} tied to ${go.length === 1 ? "it" : "them"}`,
+    ex && `the budget line of ${ex} expense${s(ex)}`,
+  ].filter(Boolean);
+}
+// v153: two lists of stages for the same work: the contractor's (from its document, with the budget) and a full one beside
+// it (a template's, an earlier reading's, or typed by hand). sched.both: someone chose to keep both.
+function gtTwoLists(r) {
+  const ms = (r && r.milestones) || [];
+  const pk = ms.filter(gtContractor),
+    own = ms.filter((x) => !gtContractor(x));
+  return pk.length && own.length >= 5 && !(r.sched && r.sched.both) ? { pk, own } : null;
+}
+// the rehab with only the contractor's stages
+function gtOnlyContractor(r) {
+  const stay = gtWithout(r, new Set(((r && r.milestones) || []).filter((x) => !gtContractor(x)).map((x) => x.id)));
+  return { milestones: stay, groups: ((r && r.groups) || []).filter((g) => stay.some((x) => x.group === g.id)) };
+}
+function TwoLists({ mgmt, setMgmt, actuals, addLog }) {
+  const U = React.useContext(UndoCtx);
+  const [ask, setAsk] = useState(false);
+  const two = gtTwoLists(mgmt.rehab);
+  if (!two) return null;
+  const { pk, own } = two;
+  const lost = gtLost(mgmt, actuals, own);
+  const change = (fn, log) => {
+    if (U) U.step();
+    setMgmt((mm) => ({ ...mm, rehab: { ...mm.rehab, ...fn(mm.rehab) } }));
+    addLog(log);
+    setAsk(false);
+  };
+  return (
+    <div className="start-fix gt-two" role="note">
+      <div className="start-fix-t">
+        <b>The same work is listed twice.</b> The contractor's {pk.length} stage{pk.length === 1 ? " carries" : "s carry"} the budget ({fmt(sumBy(pk, (x) => num(x.budget)))}); {own.length} other stages (from a template, an earlier reading or added by
+        hand) sit beside {pk.length === 1 ? "it" : "them"}, with their own dates, tasks and progress. The finish date is the later of the two.
+      </div>
+      <span className="start-fix-acts">
+        <button className="start-fix-no" onClick={() => setAsk(true)}>
+          Keep only the contractor's {pk.length}
+        </button>
+        <button className="start-fix-yes" onClick={() => change((rh) => ({ sched: { ...(rh.sched || {}), both: true } }), "Schedule: both lists of stages stay")}>
+          Keep both
+        </button>
+      </span>
+      {ask && (
+        <AskWindow
+          kicker="Schedule"
+          title={`Take off ${own.length} stages`}
+          onClose={() => setAsk(false)}
+          actions={[["Take them off", () => change(gtOnlyContractor, `Schedule: the contractor's ${pk.length} stages stay; ${own.length} others taken off`), "main"]]}
+        >
+          <p>
+            The contractor's {pk.length} stay, with their budget, line items and payments: {pk.slice(0, 3).map((x) => x.label).join(", ")}
+            {pk.length > 3 ? ` and ${pk.length - 3} more` : ""}.
+          </p>
+          <p>
+            Going: {own.slice(0, 4).map((x) => x.label).join(", ")}
+            {own.length > 4 ? ` and ${own.length - 4} more` : ""}.{lost.length ? ` With them: ${lost.join(", ")}.` : ""}
+          </p>
+          <p>You can undo this while the app is open.</p>
+        </AskWindow>
+      )}
+    </div>
+  );
+}
 // mode "replace": the template's tasks take the place of the current ones (v150: the contractor's stages stay);
 // "append": added after the current ones (the template's first tasks then follow the current last task)
 function gtApplyTemplate(r, key, mode) {
@@ -362,11 +480,12 @@ const gtReadView = () => {
   }
 };
 const GT_ROW = 34;
+// v153: wide enough for the whole date and, on a wide screen, for the contractor's long stage names
+const gtCols = () => [["name", "Task", typeof window !== "undefined" && window.innerWidth >= 1400 ? 288 : 232], ...GT_COLS];
 const GT_COLS = [
-  ["name", "Task", 214],
-  ["start", "Start", 112],
+  ["start", "Start", 126],
   ["dur", "Days", 52],
-  ["who", "Assigned to", 100],
+  ["who", "Assigned to", 90],
   ["auto", "Auto", 40],
   ["done", "Done", 42],
   ["act", "", 76],
@@ -471,6 +590,8 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   const canUndo = U ? U.canUndo : !!hist.current.undo.length;
   const canRedo = U ? U.canRedo : !!hist.current.redo.length;
   const setTask = (id, patch) => commit((rh) => ({ milestones: rh.milestones.map((x) => (x.id === id ? gtPatch(x, patch) : x)) }));
+  // v153: the day a task was really finished: what comes after it, and a payment tied to it, count from there
+  const finishedOn = (id, iso) => iso && setTask(id, { doneAt: new Date(iso + "T12:00:00").toISOString() });
   const setStatus = (k, st) => {
     if (k.status === st) return;
     commit(
@@ -533,8 +654,16 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   const delTask = (id) => {
     const k = S.tasks.find((y) => y.id === id);
     if (!k) return;
-    const pmRef = ((mgmt.pm && mgmt.pm.installments) || []).some((i) => i.when === "ms:" + id);
-    if (pmRef && !window.confirm(`"${k.label}" triggers a project manager payment. Delete it anyway?`)) return;
+    // v153: asked first whenever something hangs on it (it was only for a project manager payment): a contractor's stage,
+    // with its budget and line items, went with one tap of the trash or the Delete key
+    const n = (k.x.items || []).length;
+    const lost = gtLost(mgmt, actuals, [k.x]);
+    const pk = k.x.pk ? pkById(mgmt, k.x.pk) : null;
+    if (pk || n || lost.length) {
+      const what = [n && `${n} line item${n === 1 ? "" : "s"}`, ...lost].filter(Boolean);
+      const msg = [`Delete “${k.label}”?`, pk ? `It's one of the stages in the contractor's ${pk.name} package.` : "", what.length ? `What goes with it: ${what.join(", ")}.` : "", "You can undo this while the app is open."].filter(Boolean).join("\n\n");
+      if (!window.confirm(msg)) return;
+    }
     // tasks that waited for it now wait for what it waited for
     commit((rh) => ({
       milestones: rh.milestones
@@ -555,27 +684,18 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   const setSched = (p) => commit((rh) => ({ sched: { ...(rh.sched || {}), ...p } }));
   const anyLocked = S.tasks.some((k) => !k.auto);
   const autoAll = () => commit((rh) => ({ milestones: rh.milestones.map((x) => (x.auto === false || x.start ? gtPatch(x, { auto: undefined, start: undefined }) : x)) }));
-  const applyTemplate = (key, mode) => {
+  // v153: with the contractor's stages there already, a template lists the same work a second time: say so first
+  const [tplAsk, setTplAsk] = useState(null); // { key, mode }
+  const applyTemplate = (key, mode, sure) => {
     const tp = GT_TEMPLATES[key];
+    if (!sure && r.milestones.some(gtContractor)) return setTplAsk({ key, mode });
     if (mode === "replace" && r.milestones.length) {
       // v150: what stays and what goes, in full: it used to name only the number of tasks, and took the contractor's
       // budgets, line items and payments with them
       const stay = r.milestones.filter(gtContractor),
         go = r.milestones.filter((x) => !gtContractor(x));
-      const ids = new Set(go.map((x) => x.id));
       const s = (n) => (n === 1 ? "" : "s");
-      const done = go.filter((x) => x.status === "done").length;
-      const bud = sumBy(go, (x) => num(x.budget));
-      const pays = ((mgmt.liens && mgmt.liens.payments) || []).filter((p) => p.ms && ids.has(p.ms) && !p.paidOn).length;
-      const pm = ((mgmt.pm && mgmt.pm.installments) || []).filter((i) => String(i.when || "").startsWith("ms:") && ids.has(String(i.when).slice(3))).length;
-      const ex = (actuals || []).filter((a) => a.bl && String(a.bl).startsWith("ms:") && ids.has(String(a.bl).slice(3))).length;
-      const lost = [
-        done && `${done} marked done`,
-        bud > 0 && `${fmt(bud)} of budget`,
-        pays && `the date of ${pays} contractor payment${s(pays)} tied to them`,
-        pm && `the date of ${pm} project manager payment${s(pm)} tied to them`,
-        ex && `the budget line of ${ex} expense${s(ex)}`,
-      ].filter(Boolean);
+      const lost = gtLost(mgmt, actuals, go);
       const kept = stay.length ? `The contractor's ${stay.length} stage${s(stay.length)} stay${stay.length === 1 ? "s" : ""}, with ${stay.length === 1 ? "its" : "their"} budget (${fmt(sumBy(stay, (x) => num(x.budget)))}), line items and payments.` : "";
       const msg = [
         go.length ? `Replace ${stay.length ? "the other " : "the "}${go.length} task${s(go.length)} with the ${tp.label} template's ${tp.tasks.length}?` : `Add the ${tp.label} template's ${tp.tasks.length} tasks?`,
@@ -585,9 +705,10 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
       ]
         .filter(Boolean)
         .join("\n\n");
-      if (!window.confirm(msg)) return;
+      if (go.length && !window.confirm(msg)) return;
     }
-    commit((rh) => gtApplyTemplate(rh, key, mode), `Schedule: ${mode === "append" ? "added" : "applied"} the ${tp.label} template`);
+    const both = r.milestones.some(gtContractor);
+    commit((rh) => ({ ...gtApplyTemplate(rh, key, mode), ...(both ? { sched: { ...(rh.sched || {}), both: true } } : {}) }), `Schedule: ${mode === "append" ? "added" : "applied"} the ${tp.label} template`);
     setTplOpen(false);
     setPanel(null);
   };
@@ -673,31 +794,43 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   }, [focusId]);
 
   // ---------- geometry ----------
-  const cols = ro ? GT_PRINT_COLS : GT_COLS;
+  const cols = ro ? GT_PRINT_COLS : gtCols();
   const gridW = gtWidth(cols);
   const hideWe = !!view.hideWe && S.wd < 7;
   const targetDn = r.targetEnd && parseISO(r.targetEnd) ? gtDn(r.targetEnd) : null;
-  const firstDn = S.tasks.length ? Math.min(...S.tasks.map((k) => k.sDn)) : S.startDn;
+  const firstDn = S.tasks.length ? Math.min(...S.tasks.map((k) => Math.min(k.sDn, k.plan.sDn))) : S.startDn;
   let lo = Math.min(firstDn, S.startDn, S.todayDn) - 3;
   lo -= gtDow(lo);
-  const hiCore = Math.max(S.endDn != null ? S.endDn : S.startDn, targetDn != null ? targetDn : -Infinity, S.todayDn);
+  const hiCore = Math.max(S.endDn != null ? Math.max(S.endDn, S.planEndDn) : S.startDn, targetDn != null ? targetDn : -Infinity, S.todayDn);
   const hi = hiCore + (ro ? 9 : 14);
   const unitOf = (dn) => (hideWe ? gtToW(dn, S.wd) : dn);
   const u0 = unitOf(lo);
   const unitsTo = (dn) => unitOf(dn + 1) - u0;
   const printW = 990 - gridW;
-  const dayW = ro ? Math.max(1.5, Math.min(40, printW / unitsTo(hi))) : Math.max(1.5, num(view.dayW) || 18);
+  const dayW = ro ? Math.max(1.5, Math.min(40, printW / unitsTo(hi))) : Math.max(1, num(view.dayW) || 18);
   const px = (dn) => (unitOf(dn) - u0) * dayW;
-  const chartW = Math.ceil(px(hi + 1));
+  // at least as wide as the window it's in, so the names beside the last bars aren't cut where the days end
+  const [boxW, setBoxW] = useState(0);
+  useEffect(() => {
+    const see = () => scrollRef.current && setBoxW(scrollRef.current.clientWidth);
+    see();
+    window.addEventListener("resize", see);
+    return () => window.removeEventListener("resize", see);
+  }, [full]);
+  const chartW = Math.max(Math.ceil(px(hi + 1)), ro ? 0 : boxW - gridW - 2);
   const zoom = (dir) => {
     const cur = dayW;
     const next = dir > 0 ? GT_ZOOMS.find((z) => z > cur + 0.01) : [...GT_ZOOMS].reverse().find((z) => z < cur - 0.01);
     if (next) setView({ dayW: next });
   };
+  // v153: the whole chart, from its first day to the finish, the target and the name beside the last bar (the days before
+  // the first task weren't counted, so the end stayed off the screen)
   const fit = () => {
     const w = (scrollRef.current && scrollRef.current.clientWidth) || 1000;
-    const span = unitOf(hiCore + 3) - unitOf(Math.min(firstDn, S.todayDn) - 2);
-    setView({ dayW: Math.max(1.5, Math.min(60, (w - gridW - 8) / Math.max(1, span))) });
+    const room = Math.max(120, w - gridW - 8);
+    const ends = S.tasks.filter((k) => k.lastDn >= S.endDn - 3).map((k) => k.label.length * 6.6 + 14);
+    const label = Math.min(room * 0.45, Math.max(24, ...ends));
+    setView({ dayW: Math.max(1, Math.min(60, (room - label) / Math.max(1, unitOf(hiCore + 1) - u0))) });
     if (scrollRef.current) scrollRef.current.scrollLeft = 0;
   };
 
@@ -750,10 +883,17 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
       else weekend.push({ from: d, to: d });
     }
     if (hideWe && !work) continue;
-    if (dayMode) ticks.push({ d, x: px(d), w: dayW, label: String(Number(gtIso(d).slice(8, 10))), we: !work, today: d === S.todayDn });
-    else if (gtDow(d) === 0) {
+    // v153: narrow days take a number every other day (Monday, Wednesday, Friday), so they don't run into each other
+    if (dayMode) {
+      const today = d === S.todayDn;
+      const beside = !today && Math.abs(d - S.todayDn) === 1 && dayW < 22;
+      ticks.push({ d, x: px(d), w: dayW, label: dayW >= 22 || today || (gtDow(d) % 2 === 0 && gtDow(d) < 5 && !beside) ? String(Number(gtIso(d).slice(8, 10))) : "", we: !work, today });
+    } else if (gtDow(d) === 0) {
+      // and narrow weeks a date every few weeks: there were none at all, so the printed page had only month names
       const w = px(d + 7) - px(d);
-      ticks.push({ d, x: px(d), w, label: w >= 36 ? fmtDateShort(gtIso(d)) : "", week: true });
+      const every = Math.max(1, Math.ceil(46 / Math.max(1, w)));
+      const n = Math.round((d - lo) / 7);
+      ticks.push({ d, x: px(d), w, label: n % every === 0 ? fmtDateShort(gtIso(d)) : "", week: true });
     }
   }
   const mondays = [];
@@ -808,14 +948,19 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
     setDrag(null);
     if (!n) return;
     if (mode === "move") setTask(k.id, { auto: false, start: gtIso(hideWe ? gtFromW(gtToW(k.sDn, S.wd) + n, S.wd) : k.sDn + n) });
-    else setTask(k.id, { dur: Math.max(1, hideWe ? k.dur + n : gtToW(k.lastDn + n + 1, S.wd) - k.s) });
+    // a finished task's end is the day it was finished
+    else if (k.done) finishedOn(k.id, gtIso(Math.min(S.todayDn, Math.max(k.sDn, hideWe ? gtFromW(k.e - 1 + n, S.wd) : k.lastDn + n))));
+    else setTask(k.id, { dur: Math.max(1, hideWe ? k.e - k.s + n : gtToW(k.lastDn + n + 1, S.wd) - k.s) });
   };
 
   // ---------- summary ----------
   const nDone = S.tasks.filter((k) => k.done).length;
   const nLate = S.tasks.filter((k) => k.late).length;
   const nBehind = S.tasks.filter((k) => k.behind).length;
-  const tgtGap = r.targetEnd && S.end ? daysBetween(r.targetEnd, S.end) : null;
+  const over = !!r.endDate;
+  const tgtGap = r.targetEnd && S.end ? daysBetween(r.targetEnd, over ? r.endDate : S.end) : null;
+  const moved = S.tasks.some((k) => k.slip !== 0);
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const fromNote = { rehab: "the rehab started", plan: "planned", closing: "the purchase closing", expected: "the expected closing", today: "today: the rehab hasn't started" }[S.anchor.from];
   const contacts = (mgmt.contacts || []).filter((c) => c && c.name);
   const whoList = [...new Set([...contacts.map((c) => c.name), ...r.milestones.map((x) => x.who).filter(Boolean)])];
@@ -823,7 +968,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   const pg = panel && panel.kind === "group" ? S.groups.find((g) => g.id === panel.id) : null;
   const empty = !S.tasks.length && !S.groups.length;
   const statusDot = (k) => (k.done ? "done" : k.late ? "late" : k.behind ? "behind" : k.status === "doing" ? "doing" : "todo");
-  const dotTitle = { done: "Done", late: "Late: should have been finished", behind: "Behind: should have started", doing: "In progress", todo: "To do" };
+  const dotTitle = { done: "Done", late: "Should be finished by now", behind: "Should have started by now", doing: "In progress", todo: "To do" };
 
   const cell = (key, child) => {
     const c = cols.find((x) => x[0] === key);
@@ -953,9 +1098,14 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
     const k = row.k;
     const dragging = drag && drag.id === k.id;
     const cls = (k.done ? " done" : k.status === "doing" ? " doing" : "") + (view.crit && k.critical ? " crit" : "") + (sel === k.id ? " sel" : "") + (dragging ? " dragging" : "");
-    const tip = `${k.label}\n${fmtDate(k.start)}${k.dur ? ` – ${fmtDate(k.end)} (${k.dur} work day${k.dur === 1 ? "" : "s"})` : " (milestone)"}${k.x.who ? `\n${k.x.who}` : ""}${
-      view.crit ? (k.critical ? "\nOn the critical path" : `\n${k.slack} work day${k.slack === 1 ? "" : "s"} of slack`) : ""
-    }`;
+    const tip = `${k.label}\n${fmtDate(k.start)}${k.dur ? ` – ${fmtDate(k.end)}${k.done || k.slip ? "" : ` (${plural(k.dur, "work day")})`}` : " (milestone)"}${
+      k.slip ? `\nPlanned ${k.dur ? `${fmtDate(k.plan.start)} – ` : "for "}${fmtDate(k.plan.end)}${k.dur ? ` (${plural(k.dur, "work day")})` : ""}: ${plural(Math.abs(k.slip), "day")} ${k.slip > 0 ? "later" : "earlier"}` : ""
+    }${k.x.who ? `\n${k.x.who}` : ""}${view.crit && !k.done ? (k.critical ? "\nOn the critical path" : `\n${k.slack} work day${k.slack === 1 ? "" : "s"} of slack`) : ""}`;
+    // the plan's dates as a thin grey line, where they aren't the bar's
+    const planLine =
+      k.plan.sDn !== k.sDn || k.plan.lastDn !== k.lastDn ? (
+        <div className="gt-plan keep-color" style={{ left: px(k.dur ? k.plan.sDn : k.plan.atEnd ? k.plan.sDn + 1 : k.plan.sDn) - (k.dur ? 0 : 4), width: k.dur ? Math.max(3, px(k.plan.lastDn + 1) - px(k.plan.sDn)) : 8, top: top + 28 }} aria-hidden="true" />
+      ) : null;
     const handlers = ro
       ? {}
       : {
@@ -969,6 +1119,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
       const x = xd(k) + (dragging && drag.mode === "move" ? snapPx : 0);
       return (
         <React.Fragment key={"b" + k.id}>
+          {planLine}
           <div data-id={k.id} className={"gt-dia keep-color" + cls} style={{ left: x - 7, top: top + GT_ROW / 2 - 7 }} title={tip} {...handlers} />
           <span className={"gt-blabel" + (k.late ? " late" : "")} style={{ left: x + 12, top: top + 8 }}>
             {k.label}
@@ -983,6 +1134,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
     if (dragging && drag.mode === "resize") w = Math.max(dayW, w + snapPx);
     return (
       <React.Fragment key={"b" + k.id}>
+        {planLine}
         <div data-id={k.id} className={"gt-bar keep-color" + cls} style={{ left: x, width: w, top: top + 8 }} title={tip} {...handlers}>
           {(k.done || k.status === "doing") && <i className="keep-color" style={{ width: k.done ? "100%" : "50%" }} />}
           {!ro && <span className="gt-grip" />}
@@ -1028,6 +1180,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
         const sa = rehabStartActs(mgmt, setMgmt, addLog);
         return <RehabStartFix mgmt={mgmt} onUnstart={sa.unstart} onKeep={sa.keep} />;
       })()}
+      {!ro && !over && <TwoLists mgmt={mgmt} setMgmt={setMgmt} actuals={actuals} addLog={addLog} />}
       <section className="dcard gt-sum">
         <div className="gt-sum-i">
           <span>Start</span>
@@ -1039,15 +1192,30 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           <em>{r.startDate ? "the rehab started" : r.sched && r.sched.start ? "planned start" : `from ${fromNote}`}</em>
         </div>
         <div className="gt-sum-i">
-          <span>Finish</span>
-          <b className="gt-finish">{S.end ? fmtDate(S.end) : "—"}</b>
-          <em>{S.tasks.length ? `${S.workDays} work days` : "no tasks"}</em>
+          <span>{over ? "Completed" : S.slip || nLate ? "Expected finish" : "Finish"}</span>
+          <b className="gt-finish">{over ? fmtDate(r.endDate) : S.end ? fmtDate(S.end) : "—"}</b>
+          {(() => {
+            const d = over && S.planEnd ? daysBetween(S.planEnd, r.endDate) : S.slip;
+            return d ? (
+              <em className={"gt-slip " + (d > 0 ? "neg" : "pos")}>{`${plural(Math.abs(d), "day")} ${d > 0 ? "later" : "earlier"} than planned (${fmtDateShort(S.planEnd)})`}</em>
+            ) : (
+              <em>{S.tasks.length ? (over ? "as planned" : plural(S.workDays, "work day")) : "no tasks"}</em>
+            );
+          })()}
         </div>
         <div className="gt-sum-i">
           <span>Target completion</span>
           <b>{r.targetEnd ? fmtDate(r.targetEnd) : "Not set"}</b>
-          <em className={"gt-tgt" + (tgtGap > 0 ? " neg" : tgtGap != null ? " pos" : "")}>
-            {tgtGap == null ? (S.end ? "set one from the schedule" : "") : tgtGap > 0 ? `the schedule runs ${tgtGap} day${tgtGap === 1 ? "" : "s"} late` : tgtGap < 0 ? `${-tgtGap} day${tgtGap === -1 ? "" : "s"} to spare` : "on target"}
+          <em className={"gt-tgt" + (tgtGap > 0 ? " neg" : tgtGap != null && !nLate ? " pos" : "")}>
+            {tgtGap == null
+              ? S.end
+                ? "set one from the schedule"
+                : ""
+              : tgtGap > 0
+                ? `${over ? "completed" : "the schedule ends"} ${plural(tgtGap, "day")} after it`
+                : tgtGap < 0
+                  ? `${over ? "completed " : ""}${plural(-tgtGap, "day")} ${over ? "before it" : nLate ? "after the expected finish" : "to spare"}`
+                  : "on target"}
           </em>
         </div>
         <div className="gt-sum-i">
@@ -1055,7 +1223,13 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           <b>
             {nDone} of {S.tasks.length} done
           </b>
-          <em className={nLate || nBehind ? "neg" : ""}>{nLate || nBehind ? [nLate ? `${nLate} late` : "", nBehind ? `${nBehind} behind` : ""].filter(Boolean).join(", ") : S.tasks.length ? "on schedule" : ""}</em>
+          {nLate || nBehind ? (
+            <em className="neg" title="Against the plan. Mark a task done, with the day it was finished, or In progress, and the dates after it follow.">
+              {[nLate ? `${nLate} should be finished by now` : "", nBehind ? `${nBehind} should have started` : ""].filter(Boolean).join(", ")}
+            </em>
+          ) : (
+            <em>{S.tasks.length ? "on schedule" : ""}</em>
+          )}
         </div>
         {!ro && stage === "rehab" && (
           <div className="gt-sum-i gt-board">
@@ -1072,19 +1246,20 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
                 : !r.startDate
                   ? "from the rehab start"
                   : (() => {
-                      const n = S.tasks.filter((k) => !k.done && k.start <= t0).length;
+                      const n = S.tasks.filter((k) => !k.done && (k.late || k.start <= t0)).length;
                       return `${n} task${n === 1 ? "" : "s"} there now, each from its start`;
                     })()}
             </em>
           </div>
         )}
-        {!ro && S.end && S.end !== r.targetEnd && (
+        {!ro && !over && S.end && S.end !== r.targetEnd && (
           <button
             className="gt-use"
             style={btnGhost()}
+            title={r.targetEnd ? `Moves the target ${plural(Math.abs(tgtGap), "day")} ${tgtGap > 0 ? "later" : "earlier"}, to the day the schedule ends` : "The day the schedule ends"}
             onClick={() => commit(() => ({ targetEnd: S.end }), `Target completion set to ${fmtDate(S.end)} from the schedule`)}
           >
-            Use {fmtDateShort(S.end)} as the target
+            {r.targetEnd ? `Move the target: ${fmtDateShort(r.targetEnd)} → ${fmtDateShort(S.end)}` : `Use ${fmtDateShort(S.end)} as the target`}
           </button>
         )}
         {!ro && (
@@ -1193,7 +1368,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
                     </div>
                   ))}
                   {ticks.map((tk) => (
-                    <div key={tk.d} className={"gt-tick" + (tk.we ? " we" : "") + (tk.today ? " today" : "")} style={{ left: tk.x, width: tk.w }}>
+                    <div key={tk.d} className={"gt-tick" + (tk.week ? "" : " d") + (tk.we ? " we" : "") + (tk.today ? " today" : "")} style={{ left: tk.x, width: tk.w }}>
                       {tk.label}
                     </div>
                   ))}
@@ -1267,6 +1442,29 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           </div>
         )}
 
+        {!empty && moved && (
+          <p className="gt-key">
+            <i className="keep-color" /> Bars show where each task stands now: a task not marked done ends today at the earliest, and what follows it moves. The thin grey line is the plan.
+          </p>
+        )}
+        {tplAsk &&
+          (() => {
+            const tp = GT_TEMPLATES[tplAsk.key];
+            const n = r.milestones.filter(gtContractor).length;
+            return (
+              <AskWindow
+                kicker="Schedule"
+                title={`Add the ${tp.label} template?`}
+                onClose={() => setTplAsk(null)}
+                actions={[["Add it anyway", () => (setTplAsk(null), applyTemplate(tplAsk.key, tplAsk.mode, true))]]}
+              >
+                <p>
+                  The Schedule has the contractor's {plural(n, "stage")}, with {n === 1 ? "its" : "their"} budget and payments. The template's {tp.tasks.length} tasks list the same work again, with their own dates, tasks and progress.
+                </p>
+                <p>To plan in more detail, change the contractor's stages: their days, their order, who does them.</p>
+              </AskWindow>
+            );
+          })()}
         {pt && (
           <div className="gt-panel" role="dialog" aria-label="Task">
             <div className="gt-panel-h">
@@ -1293,6 +1491,12 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
                 ))}
               </div>
             </div>
+            {pt.done && (
+              <label className="gt-f">
+                <span>Finished on</span>
+                <input type="date" className="gt-pin" value={dayOfTs(pt.x.doneAt)} max={t0} onChange={(e) => e.target.value && e.target.value <= t0 && finishedOn(pt.id, e.target.value)} aria-label="Finished on" />
+              </label>
+            )}
             <div className="gt-f2">
               <label className="gt-f">
                 <span>Start</span>
@@ -1308,9 +1512,10 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
               Auto: start when the tasks before it finish
             </label>
             <p className={"gt-hint" + (pt.conflict ? " neg" : "")}>
-              {pt.dur ? `Ends ${fmtDate(pt.end)}.` : "0 days: a milestone (a diamond on the chart)."}{" "}
+              {pt.done ? "" : pt.dur ? `${pt.slip ? "Expected to end" : "Ends"} ${fmtDate(pt.end)}.` : "0 days: a milestone (a diamond on the chart)."}{" "}
+              {pt.slip ? `Planned ${pt.dur ? `${fmtDateShort(pt.plan.start)} to ` : "for "}${fmtDate(pt.plan.end)}: ${plural(Math.abs(pt.slip), "day")} ${pt.slip > 0 ? "later" : "earlier"}.` : ""}{" "}
               {pt.conflict ? "It's locked to a date before the tasks it follows finish." : !pt.auto ? `Locked to ${fmtDate(pt.start)}.` : ""}
-              {view.crit ? (pt.critical ? " On the critical path." : ` ${pt.slack} work day${pt.slack === 1 ? "" : "s"} of slack.`) : ""}
+              {view.crit && !pt.done ? (pt.critical ? " On the critical path." : ` ${pt.slack} work day${pt.slack === 1 ? "" : "s"} of slack.`) : ""}
             </p>
             <label className="gt-f">
               <span>Assigned to</span>

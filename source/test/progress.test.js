@@ -57,7 +57,19 @@ const tk = vcTracks({ videoDate: "2026-12-20", planned: [
   { id: "d", label: "Insulation", status: "todo", planStart: "2026-12-28", planEnd: "2026-12-29", group: "g3" },
   { id: "e", label: "Scope line", status: "done", planStart: "2026-12-07", planEnd: "2026-12-11" },
 ], result: { stages: [{ stage_id: "a", seen: "in_progress" }, { stage_id: "b", seen: "in_progress" }, { stage_id: "d", seen: "not_started" }] } }, TG);
-assert(tk.map((x) => x.label + ":" + x.v).join("|") === "Structure & systems:behind|Exterior:unseen|Interior:later", "one row per Schedule group: behind, not in the video, not due yet (a stage with no group stays out)");
+assert(tk.map((x) => x.label + ":" + x.v).join("|") === "Structure & systems:behind|Exterior:unseen|Interior:later", "one row per Schedule group: behind, not in the video, not due yet (a stage marked done that the video didn't show isn't asked about)");
+// v153: the contractor's own stages are in no group; and a stage that should be finished, in no video, isn't "on pace"
+const tkc = vcTracks({ id: "snapshot", videoDate: "2026-12-24", planned: [
+  { id: "a", label: "Demolition", status: "done", planStart: "2026-12-07", planEnd: "2026-12-11" },
+  { id: "b", label: "Drywall and floors", status: "todo", planStart: "2026-12-14", planEnd: "2026-12-18" },
+  { id: "c", label: "Kitchen", status: "todo", planStart: "2026-12-21", planEnd: "2026-12-25" },
+  { id: "d", label: "Garage", status: "todo", planStart: "2027-01-18", planEnd: "2027-01-22" },
+  { id: "e", label: "Permits", status: "todo", planStart: "2027-01-25", planEnd: "2027-01-29" },
+  { id: "f", label: "Roof", status: "todo", planStart: "2026-12-14", planEnd: "2026-12-17", group: "g2" },
+  { id: "h", label: "Gutters", status: "todo", planStart: "2026-12-21", planEnd: "2026-12-29", group: "g2" },
+], result: { stages: [{ stage_id: "a", seen: "in_progress" }, { stage_id: "h", seen: "in_progress" }] } }, TG);
+assert(tkc.map((x) => x.label + ":" + x.v).join("|") === "Demolition:behind|Drywall and floors:overdue|Kitchen:unseen|Exterior:overdue|2 more stages:later", "v153: each of the contractor's stages is a row of its own, the ones not due yet together; Exterior isn't on pace while its roof is a week late and in no video");
+assert(tkc[0].line === "Still going (planned done by 12/11)." && tkc[1].line === "Should have been done by 12/18 and isn't in any video." && tkc[3].line === "Roof should have been done by 12/17 and isn't in any video. Under way: Gutters." && tkc[4].line === "Next: Garage, from 01/18.", "and each says why, in a line");
 assert(/Demo still going \(planned done by 12\/11\)\. Under way: Framing\./.test(tk[0].line) && tk[1].line === "Not in the video: Roof." && tk[2].line === "Next: Insulation, from 12/28.", "each track in one line: what's late with its date, what's under way, what isn't in the video, or what's next");
 assert(vcTracks({ videoDate: "2026-12-20", planned: [{ id: "x", label: "X" }], result: {} }, { rehab: {} }) === null, "a Schedule with no groups: no tracks");
 const SN = vcSnapshot([
@@ -118,7 +130,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
     letGo = null;
   const RESULT = {
     language: "he",
-    summary: "Ilanit walks through the house: demolition is finished, drywall is going up upstairs. The kitchen hasn't been touched yet, and the back bedroom gets a new window opening that wasn't in the plan.",
+    summary: "Noa walks through the house: demolition is finished, drywall is going up upstairs. The kitchen hasn't been touched yet, and the back bedroom gets a new window opening that wasn't in the plan.",
     transcript: [
       { t: "00:03", text: "שלום, אנחנו בבית בקרולטון", v: 1 },
       { t: "00:05", text: "זה הסרטון השני", v: 2 },
@@ -207,7 +219,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   for (let i = 0; i < 60 && !doc.querySelector(".vc-inline .vc-report"); i++) await wait(4);
   const rep = doc.querySelector(".vc-inline .vc-report");
   assert(rep && calls.filter((c) => c.kind === "get").every((c) => c.body.job === "J1" && c.body.googleToken), "asked for the result with the job until it was done; the report opens");
-  assert(/Gemini 3\.8 Flash/.test(rep.textContent) && !/Ilanit walks through the house/.test(rep.textContent), "the model; the long summary waits under Show details");
+  assert(/Gemini 3\.8 Flash/.test(rep.textContent) && !/Noa walks through the house/.test(rep.textContent), "the model; the long summary waits under Show details");
   assert(/2 videos, as of 12\/16\/2026/.test(rep.querySelector(".vc-title").textContent) && /Week of 12\/13–12\/19 · 2 videos/.test(rep.querySelector(".vc-title").textContent), "the week and the count, as of the last video");
   console.log("v144: it opens on the brief and the tracks");
   assert(rep.classList.contains("vc-short") && rep.querySelector(".vc-head").textContent === "Demolition is wrapping up and drywall has started upstairs.", "one line on where the job stands");

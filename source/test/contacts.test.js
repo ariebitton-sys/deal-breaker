@@ -22,7 +22,7 @@ const deal = (address, contacts) => ({
   buyTxn: txn(), sellTxn: txn(), actualSale: 0, stage: "rehab", uwBaseline: null, actuals: [],
   mgmt: { closing: { date: day(-30), price: 110000 }, rehab: { startDate: day(-25) }, contacts },
 });
-const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Your Choice Remodels LLC", phone: "317-555-0101", email: "yourchoice@example.com" };
+const GC = { id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue Door Remodels LLC", phone: "317-555-0101", email: "bluedoor@example.com" };
 
 (async () => {
   const drive = makeDrive();
@@ -47,7 +47,7 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   await wait();
   assert(doc.querySelector(".ct .pf-title").textContent === "Contacts" && /No contacts yet/.test(doc.querySelector(".ct-list").textContent), "the Contacts screen, with an empty directory");
   assert(orphRows().length === 2, "two people on the projects: the contractor (on both, one row) and the title company");
-  const gcRow = orphRows().find((r) => /Mauricio Ferrer/.test(r.textContent));
+  const gcRow = orphRows().find((r) => /Marco Fuentes/.test(r.textContent));
   assert(gcRow.querySelectorAll(".ct-proj").length === 2 && /317-555-0101/.test(gcRow.textContent), "the contractor shows both projects, and the phone from the one that has it");
 
   console.log("2. Add all: the directory file is created in the deals folder, and isn't a deal");
@@ -63,11 +63,11 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   const form = doc.querySelector(".ct-new");
   await setVal(form.querySelector('[aria-label="Role"]'), "Lender");
   await setVal(form.querySelector('[aria-label="Name"]'), "Dana Cole");
-  await setVal(form.querySelector('[aria-label="Company"]'), "Bridgeit LLC");
+  await setVal(form.querySelector('[aria-label="Company"]'), "Northway LLC");
   await setVal(form.querySelector('[aria-label="Email"]'), "not-an-email");
   await click(btn("Save contact", form));
   assert(/doesn't look right/.test(form.textContent) && dir().length === 2, "a bad email is caught before saving");
-  await setVal(form.querySelector('[aria-label="Email"]'), "dana@bridgeit.com");
+  await setVal(form.querySelector('[aria-label="Email"]'), "dana@northway.example.com");
   await setVal(form.querySelector('[aria-label="Phone"]'), "216-555-0300");
   await setVal(form.querySelector('[aria-label="Secondary email"]'), "dana at gmail");
   await click(btn("Save contact", form));
@@ -75,24 +75,24 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   await setVal(form.querySelector('[aria-label="Secondary email"]'), "dana.cole@gmail.com");
   await click(btn("Save contact", form));
   await wait();
-  assert(dir().length === 3 && dir().some((c) => c.name === "Dana Cole" && c.role === "Lender" && c.email === "dana@bridgeit.com" && c.email2 === "dana.cole@gmail.com"), "saved to the file: Dana Cole, lender, with both emails");
+  assert(dir().length === 3 && dir().some((c) => c.name === "Dana Cole" && c.role === "Lender" && c.email === "dana@northway.example.com" && c.email2 === "dana.cole@gmail.com"), "saved to the file: Dana Cole, lender, with both emails");
   assert(rows().length === 3 && /Dana Cole added/.test(doc.querySelector(".ct-msg").textContent), "listed, with a confirmation");
 
   console.log("4. Search and role filter");
-  await setVal(doc.querySelector('[aria-label="Search contacts"]'), "bridgeit");
+  await setVal(doc.querySelector('[aria-label="Search contacts"]'), "northway");
   assert(rows().length === 1 && /Dana Cole/.test(rows()[0].textContent), "search by company");
   await setVal(doc.querySelector('[aria-label="Search contacts"]'), "dana.cole@gmail");
-  assert(rows().length === 1 && rows()[0].querySelector('a[href="mailto:dana.cole@gmail.com"]') && rows()[0].querySelector('a[href="mailto:dana@bridgeit.com"]'), "search by the secondary email; the row has both emails");
+  assert(rows().length === 1 && rows()[0].querySelector('a[href="mailto:dana.cole@gmail.com"]') && rows()[0].querySelector('a[href="mailto:dana@northway.example.com"]'), "search by the secondary email; the row has both emails");
   await setVal(doc.querySelector('[aria-label="Search contacts"]'), "5550101");
-  assert(rows().length === 1 && /Mauricio/.test(rows()[0].textContent), "search by phone digits");
+  assert(rows().length === 1 && /Marco/.test(rows()[0].textContent), "search by phone digits");
   await setVal(doc.querySelector('[aria-label="Search contacts"]'), "");
   await click(btn(/^Contractor/, doc.querySelector(".ct-bar")));
-  assert(rows().length === 1 && /Mauricio/.test(rows()[0].textContent), "the Contractor chip shows the contractor only");
+  assert(rows().length === 1 && /Marco/.test(rows()[0].textContent), "the Contractor chip shows the contractor only");
   await click(btn(/^All/, doc.querySelector(".ct-bar")));
 
   console.log("5. Edit: a new phone number");
-  const gcId = dir().find((c) => c.name === "Mauricio Ferrer").id;
-  await click(doc.querySelector(`[data-contact="${gcId}"] [aria-label="Edit Mauricio Ferrer"]`));
+  const gcId = dir().find((c) => c.name === "Marco Fuentes").id;
+  await click(doc.querySelector(`[data-contact="${gcId}"] [aria-label="Edit Marco Fuentes"]`));
   const ed = doc.querySelector(".ct-row.editing");
   await setVal(ed.querySelector('[aria-label="Phone"]'), "317-555-0999");
   await click(btn("Save contact", ed));
@@ -108,12 +108,12 @@ const GC = { id: "c1", role: "Contractor", name: "Mauricio Ferrer", company: "Yo
   const card = () => doc.querySelector(".ov-contacts");
   assert(card() && /317-555-0999/.test(card().textContent) && !/317-555-0101/.test(card().textContent), "the deal's Contacts card shows the new phone");
   const saved = () => JSON.parse(drive.files[fa].content).mgmt.contacts;
-  assert(saved().find((c) => c.name === "Mauricio Ferrer").phone === "317-555-0999" && saved().find((c) => c.name === "Mauricio Ferrer").dirId === gcId, "and the deal file is saved with it, linked by id");
+  assert(saved().find((c) => c.name === "Marco Fuentes").phone === "317-555-0999" && saved().find((c) => c.name === "Marco Fuentes").dirId === gcId, "and the deal file is saved with it, linked by id");
 
   console.log("7. On the deal: pick someone from the team's contacts, or add someone new (who joins the directory)");
   await click(btn("+ Add", card()));
   const pick = card().querySelector('[aria-label="From the team\'s contacts"]');
-  assert(pick && [...pick.querySelectorAll("option:not([disabled])")].map((o) => o.textContent).join("|") === "From the team's contacts…|Dana Cole · Bridgeit LLC" && [...pick.querySelectorAll("option[disabled]")].every((o) => / · on this project$/.test(o.textContent)), "the picker offers only who isn't on the deal yet: Dana Cole (who's on it shows greyed out)");
+  assert(pick && [...pick.querySelectorAll("option:not([disabled])")].map((o) => o.textContent).join("|") === "From the team's contacts…|Dana Cole · Northway LLC" && [...pick.querySelectorAll("option[disabled]")].every((o) => / · on this project$/.test(o.textContent)), "the picker offers only who isn't on the deal yet: Dana Cole (who's on it shows greyed out)");
   const danaId = dir().find((c) => c.name === "Dana Cole").id;
   await setVal(pick, `${danaId}|Lender`);
   assert(/Dana Cole/.test(card().textContent) && !card().querySelector('[aria-label="From the team\'s contacts"]'), "Dana Cole is on the deal");

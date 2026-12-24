@@ -79,7 +79,7 @@ const monthly = (amt, from, to) => {
   console.log("2. Enter the real loan in the details window");
   await click(card().querySelector(".dcard-link"));
   assert(w() && /These terms come from the Flip analysis/.test(w().textContent), "the window opens on the derived terms");
-  await commit("Lender name", "Bridgeit LLC");
+  await commit("Lender name", "Northway LLC");
   await commit("Note amount", "90,000");
   await commit("Interest rate", 18);
   await setVal(inp("Interest is charged on"), "full");
@@ -128,7 +128,7 @@ const monthly = (amt, from, to) => {
   await settle(6);
   let s = saved();
   const L = s.mgmt.financing.lender;
-  assert(L.name === "Bridgeit LLC" && L.note === 90000 && L.funded === 80000 && L.rate === 0.18 && L.defaultRate === 0.3 && L.maturity === day(8) && L.accrual === "full", "lender terms saved with the deal");
+  assert(L.name === "Northway LLC" && L.note === 90000 && L.funded === 80000 && L.rate === 0.18 && L.defaultRate === 0.3 && L.maturity === day(8) && L.accrual === "full", "lender terms saved with the deal");
   assert(L.fees.some((f) => f.label === "Extension fee (1 point)" && f.amount === 900 && !f.paid), "the $900 fee saved as due at payoff");
   assert(s.mgmt.draws.length === 1 && s.mgmt.draws[0].amount === 10000 && s.mgmt.draws[0].received === day(-93), "the release saved as a received lender draw");
   assert(s.mgmt.financing.investors[0].amount === 30000 && s.mgmt.financing.investors[0].basis === "flat", "investor saved");

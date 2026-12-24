@@ -324,7 +324,7 @@ const PT_LISTS = [
   ["market", "On market"],
 ];
 const whoLabel = (w, names) => (!w ? "" : /@/.test(w) ? whoName(w, names) : w);
-function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, onAdd, onRemove, onWho, onGo, list, setList }) {
+function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, onAdd, onRemove, onWho, onGo, onOpenContact, list, setList }) {
   const today = todayISO();
   const sel = list || "all";
   const [draft, setDraft] = useState({ label: "", due: "", who: "" });
@@ -341,6 +341,7 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
     hasSched && { k: "sched", l: "Rehab schedule", n: (mgmt.rehab.milestones || []).filter((x) => x.status !== "done").length, total: mgmt.rehab.milestones.length },
     openN("pm") > 0 && { k: "pm", l: "Project manager", n: openN("pm"), total: openN("pm") },
     openN("liens") > 0 && { k: "liens", l: "Lien waivers", n: openN("liens"), total: openN("liens") },
+    openN("insur") > 0 && { k: "insur", l: "Contractor's insurance", n: openN("insur"), total: openN("insur") },
   ].filter(Boolean);
   const teamOpts = (team || []).map((e) => [e, whoName(e, names)]);
   const whoSel = (value, onChange, label) => (
@@ -362,11 +363,15 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
     ["upcoming", "Upcoming", sorted.filter((t) => t.due && t.due > today)],
     ["none", "No due date", sorted.filter((t) => !t.due)],
   ];
-  const editable = (t) => !t.pm && t.ck !== "liens" && t.ck !== "sched";
+  const editable = (t) => !t.pm && t.ck !== "liens" && t.ck !== "sched" && t.ck !== "insur";
   const openRow = (t) => (
     <div key={t.ck + ":" + t.id} className="pt-row" data-task={t.ck + ":" + t.id}>
       {t.pm || t.ck === "liens" ? (
         <button className="tk-pm" onClick={() => onGo(t.pm ? "expenses" : "liens")} aria-label={`Open: ${t.label}`} title={t.pm ? "Open the project manager payments" : "Open Lien waivers"}>
+          <Icon name="chevron" size={13} />
+        </button>
+      ) : t.ck === "insur" ? (
+        <button className="tk-pm" onClick={() => onOpenContact && onOpenContact(t.ct)} aria-label={`Open the contact: ${t.label}`} title="Open the contractor's contact">
           <Icon name="chevron" size={13} />
         </button>
       ) : (
@@ -462,7 +467,9 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
               <span className="pt-meta">
                 {k.x.pk && pkList(mgmt).length > 1 && pkById(mgmt, k.x.pk) ? <span className={"ms-pk s-" + pkStatus(pkById(mgmt, k.x.pk))}>{pkById(mgmt, k.x.pk).name}</span> : null}
                 {k.start ? (k.start === k.end ? fmtDate(k.start) : `${fmtDateShort(k.start)} – ${fmtDateShort(k.end)}`) : ""}
-                {!k.done && k.end && <span className={"tk-due " + taskDueState({ due: k.end }, today)}>{taskDueLabel({ due: k.end, dueSet: true }, today)}</span>}
+                {/* v153: late against the plan; the dates are where it stands now */}
+                {!k.done && k.end && <span className={"tk-due " + taskDueState({ due: k.late ? k.plan.end : k.end }, today)}>{taskDueLabel({ due: k.late ? k.plan.end : k.end, dueSet: true }, today)}</span>}
+                {!k.done && !k.late && k.slip !== 0 ? <span className="pt-plan">planned {fmtDateShort(k.plan.end)}</span> : null}
               </span>
             </div>
             <span className="pt-who-ro">{k.end ? fmtDate(k.end) : ""}</span>
@@ -476,12 +483,18 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
   const linkView = (k) => (
     <React.Fragment>
       <div className="pt-note">
-        {k === "pm" ? "Done on the Expenses page, in Project manager payments." : "Done on the Lien waivers screen."}{" "}
-        <button className="link-btn" onClick={() => onGo(k === "pm" ? "expenses" : "liens")}>
-          {k === "pm" ? "Open Expenses" : "Open Lien waivers"}
-        </button>
+        {k === "insur" ? (
+          "The certificate is kept on the contractor's contact, with the day it runs out. A task comes up 30 days before."
+        ) : (
+          <React.Fragment>
+            {k === "pm" ? "Done on the Expenses page, in Project manager payments." : "Done on the Lien waivers screen."}{" "}
+            <button className="link-btn" onClick={() => onGo(k === "pm" ? "expenses" : "liens")}>
+              {k === "pm" ? "Open Expenses" : "Open Lien waivers"}
+            </button>
+          </React.Fragment>
+        )}
       </div>
-      {sorted.filter((t) => (k === "pm" ? t.pm : t.ck === "liens")).map(openRow)}
+      {sorted.filter((t) => (k === "pm" ? t.pm : t.ck === k)).map(openRow)}
     </React.Fragment>
   );
   const cur = lists.find((x) => x.k === sel);

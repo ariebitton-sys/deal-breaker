@@ -65,11 +65,11 @@ const assert = (c, msg) => {
   await setVal(inp("Name"), "Amy Chen");
   await setVal(inp("Company"), "F.C. Tucker");
   await setVal(inp("Phone"), "317-555-0122");
-  await setVal(inp("Email"), "amy@talktotucker.com");
+  await setVal(inp("Email"), "amy@example.com");
   assert(/Saved to the team's contacts too/.test(person().textContent), "says it's saved to the team's contacts");
   await click(btn(/Save seller's agent/, person()));
   await wait(12);
-  assert(dir().some((c) => c.name === "Amy Chen" && c.role === "Seller's agent" && c.email === "amy@talktotucker.com"), "Amy Chen in the team's contacts, as a seller's agent");
+  assert(dir().some((c) => c.name === "Amy Chen" && c.role === "Seller's agent" && c.email === "amy@example.com"), "Amy Chen in the team's contacts, as a seller's agent");
   assert(/Amy Chen, F\.C\. Tucker/.test(person().textContent), "and on the deal");
 
   console.log("3. Direct from the owner: kept with the deal");

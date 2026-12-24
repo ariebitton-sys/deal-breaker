@@ -9,8 +9,8 @@
 const TASK_INDEX_KEY = "kappa_task_index_v1";
 const TASK_SEEN_KEY = "kappa_tasks_seen_v1";
 const TASK_CKS = ["contract", "rehab", "market"];
-const TASK_CK_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On market", pm: "Project manager", sched: "Rehab schedule", liens: "Lien waivers" };
-const TASK_INDEX_V = 4; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to. Older entries are read again
+const TASK_CK_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On market", pm: "Project manager", sched: "Rehab schedule", liens: "Lien waivers", insur: "Contractor's insurance" };
+const TASK_INDEX_V = 5; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to; v153: the dates follow what happened, and waivers still out. Older entries are read again
 const TASK_STAGES = ["contract", "rehab", "market", "sold"];
 const readTaskIndex = () => {
   try {
@@ -121,9 +121,15 @@ function dealTasks(d, today) {
     const S = schedOf(mg, t);
     const base = { ck: "sched", note: "", url: "", ut: "", custom: false, carried: false };
     return {
-      open: S.tasks.filter((k) => !k.done).map((k) => ({ ...base, id: "sch-" + k.id, ms: k.id, label: k.label, who: k.x.who || "", start: k.start, due: k.end, dueSet: true, at: k.start, from: k.start })),
+      // v153: a late one keeps the day it should have been finished by the plan; one waiting for it comes when it can start
+      open: S.tasks
+        .filter((k) => !k.done)
+        .map((k) => {
+          const d = k.late ? k.plan : k;
+          return { ...base, id: "sch-" + k.id, ms: k.id, label: k.label, who: k.x.who || "", start: d.start, due: d.end, dueSet: true, at: d.start, from: d.start };
+        }),
       done: S.tasks
-        .filter((k) => k.done && k.x.doneAt && k.x.doneAt.slice(0, 10) >= weekAgo)
+        .filter((k) => k.done && k.x.doneAt && dayOfTs(k.x.doneAt) >= weekAgo)
         .map((k) => ({ ...base, id: "sch-" + k.id, ms: k.id, label: k.label, doneAt: k.x.doneAt, by: k.x.by || "" })),
     };
   })();
@@ -152,9 +158,55 @@ function dealTasks(d, today) {
   });
   return { st, open: [...open, ...pmTasks, ...sched.open, ...lwTasks(mg, st, t, d.actuals)], done: [...done, ...sched.done] };
 }
+// v153: the contractors on a deal under way, for their insurance: whoever its unpaid payments go to (Lien waivers), with
+// the next of them, and its contacts in that role while the rehab runs
+function dealContractors(mg, st, t) {
+  if (st !== "rehab" && st !== "market") return [];
+  const out = [];
+  const put = (c, next) => {
+    if (!c || !(c.company || c.name)) return;
+    const had = out.find((x) => ctSame(x, c) || (lwSameEmail(x.email, c.email) && ctCo(x.company) === ctCo(c.company)));
+    if (!had) return out.push({ name: c.name || "", company: c.company || "", email: c.email || "", phone: c.phone || "", dirId: c.dirId || "", next: next || null });
+    if (!had.dirId) had.dirId = c.dirId || "";
+    if (next && (!had.next || (next.planned && (!had.next.planned || next.planned < had.next.planned)))) had.next = next;
+  };
+  if (mg.liens) {
+    const L = lwResolve(lwOf(mg), mg, t);
+    const chains = {};
+    (L.payments || []).forEach((p) => (chains[lwChainOf(L, p)] = chains[lwChainOf(L, p)] || []).push(p));
+    Object.values(chains).forEach((pays) => {
+      const nx = pays.find((p) => !p.paidOn && num(p.amount) > 0);
+      if (nx) put(lwPayee(L, nx), { n: pays.indexOf(nx) + 1, planned: nx.planned || "" });
+    });
+  }
+  if (st === "rehab" && !mg.rehab.endDate) (mg.contacts || []).filter((c) => ctHas(c, "Contractor")).forEach((c) => put(c, null));
+  return out;
+}
+// what's to do about it: the certificate runs out within 30 days, ran out, or isn't on file
+function insuranceTasks(con, cards, today) {
+  if (!Array.isArray(cards)) return [];
+  const t = today || todayISO();
+  return (con || [])
+    .map((w) => {
+      const card = lwCardOf(w, cards);
+      const x = ctInsurance(card, t);
+      const name = w.company || w.name;
+      const id = card ? card.id : ctNorm(name);
+      const pay = w.next ? ` before payment ${w.next.n}${w.next.planned ? ` (${fmtDateShort(w.next.planned)})` : ""}` : "";
+      const base = { id: "ins-" + id, ck: "insur", ins: id, ct: { role: "Contractor", name: w.name, company: w.company, email: w.email, phone: w.phone, dirId: card ? card.id : "" }, note: "", url: "", ut: "", custom: false, carried: false };
+      if (x.st === "expired") return { ...base, label: `${name}: insurance expired. Get the new certificate${pay}`, due: x.expires, dueSet: true, at: x.expires };
+      if (x.st === "soon") return { ...base, label: `${name}: insurance is about to expire. Ask for the renewed certificate`, due: x.expires, dueSet: true, at: addDaysISO(x.expires, -INS_DAYS) };
+      if (x.st === "none") return { ...base, label: `${name}: no insurance certificate on file. Get it${pay}`, due: (w.next && w.next.planned) || "", dueSet: !!(w.next && w.next.planned), at: "" };
+      return null;
+    })
+    .filter(Boolean);
+}
+// sg (v153): the lien waiver requests still out, so their signatures can be checked for every project at once;
+// con: its contractors, for their insurance (the certificates are on the team's contacts, not in the deal)
 const taskIndexEntry = (d, mt, name) => {
   const x = dealTasks(d);
-  return { v: TASK_INDEX_V, mt, name: name || "", address: d.address || "", st: x.st, open: x.open, done: x.done };
+  const mg = mergeMgmt(d.mgmt);
+  return { v: TASK_INDEX_V, mt, name: name || "", address: d.address || "", st: x.st, open: x.open, done: x.done, sg: lwWaiting(mg).map((w) => w.token), con: dealContractors(mg, x.st, todayISO()) };
 };
 const taskDueState = (t, today) => (!t.due ? "none" : t.due < today ? "overdue" : t.due <= addDaysISO(today, 3) ? "soon" : t.due <= addDaysISO(today, 7) ? "week" : "later");
 const taskDueLabel = (t, today) => {
@@ -173,18 +225,27 @@ const agoLabel = (iso) => {
 };
 // every open task across the deals: index entries, with the open deal's live state in place of its entry
 // (a task with a start date of its own, from the schedule, only once that date has come)
-function collectTasks(index, files, live, today) {
+// cards (v153): the team's contacts, for the contractors' insurance: one task for each contractor, on the project whose
+// payment comes first
+function collectTasks(index, files, live, today, cards) {
   const t0 = today || todayISO();
   const ids = new Set(files.map((f) => f.id));
   const out = [];
-  const add = (fid, e) =>
-    e.open.forEach((t) => (!t.from || t.from <= t0) && out.push({ ...t, fid, key: fid + ":" + t.id, address: e.address || (e.name || "").replace(/\.json$/i, ""), st: e.st }));
+  const ins = {};
+  const add = (fid, e) => {
+    const of = (t) => ({ ...t, fid, key: fid + ":" + t.id, address: e.address || (e.name || "").replace(/\.json$/i, ""), st: e.st });
+    e.open.forEach((t) => (!t.from || t.from <= t0) && out.push(of(t)));
+    insuranceTasks(e.con, cards, t0).forEach((t) => {
+      const had = ins[t.ins];
+      if (!had || (t.due || "9999") < (had.due || "9999")) ins[t.ins] = of(t);
+    });
+  };
   Object.entries(index).forEach(([fid, e]) => {
     if (!ids.has(fid) || (live && live.id === fid) || !e || !e.open) return;
     add(fid, e);
   });
   if (live && live.entry) add(live.id || "live", live.entry);
-  return out;
+  return [...out, ...Object.values(ins)];
 }
 const sortTasks = (a, b) => (a.due || "9999") < (b.due || "9999") ? -1 : (a.due || "9999") > (b.due || "9999") ? 1 : (a.at || "") < (b.at || "") ? 1 : -1;
 
@@ -289,7 +350,7 @@ const TASK_FILTERS = [
   ["overdue", "Overdue"],
   ["week", "Due this week"],
 ];
-function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd, onOpen, onOpenPm, onOpenSchedule, onOpenLiens, focus }) {
+function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd, onOpen, onOpenPm, onOpenSchedule, onOpenLiens, onOpenContact, focus }) {
   const today = todayISO();
   const weekAgo = addDaysISO(today, -7);
   const [filter, setFilter] = useState("all");
@@ -417,6 +478,10 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
                     <button className="tk-pm" onClick={() => onOpenLiens && onOpenLiens(t)} title="Open the project's lien waivers" aria-label={`Open the lien waivers: ${t.label}`}>
                       <Icon name="chevron" size={13} />
                     </button>
+                  ) : t.ck === "insur" ? (
+                    <button className="tk-pm" onClick={() => onOpenContact && onOpenContact(t.ct)} title="Open the contractor's contact" aria-label={`Open the contact: ${t.label}`}>
+                      <Icon name="chevron" size={13} />
+                    </button>
                   ) : t.pm ? (
                     <button className="tk-pm" onClick={() => onOpenPm(t)} title="Open the project manager payments on the Expenses page" aria-label={`${t.pm === "terms" ? "Set the terms" : "Log the payment"}: ${t.label}`}>
                       <Icon name="chevron" size={13} />
@@ -449,6 +514,13 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
                             Open lien waivers
                           </button>
                         </React.Fragment>
+                      ) : t.ck === "insur" ? (
+                        <React.Fragment>
+                          Contractor's insurance ·{" "}
+                          <button className="link-btn tk-ins-link" onClick={() => onOpenContact && onOpenContact(t.ct)}>
+                            Open the contact
+                          </button>
+                        </React.Fragment>
                       ) : t.ck === "sched" ? (
                         <React.Fragment>
                           Rehab schedule · {t.start === t.due ? fmtDateShort(t.due) : `${fmtDateShort(t.start)} – ${fmtDateShort(t.due)}`}
@@ -468,7 +540,7 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
                     </span>
                   </div>
                   <span className={"tk-due " + ds}>{taskDueLabel(t, today)}</span>
-                  {t.pm || t.ck === "sched" || t.ck === "liens" ? (
+                  {t.pm || t.ck === "sched" || t.ck === "liens" || t.ck === "insur" ? (
                     <span />
                   ) : t.dueSet || dueEdit === t.key ? (
                     <input

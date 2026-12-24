@@ -121,7 +121,7 @@ assert(G.calcDeal(G.inputsFromState(plan({ purchaseLender: "kappa" }))).kappaLoa
 console.log("5. The summary the dashboards read");
 const active = bought(fin({}), stmt);
 let s = J(G.summarizeDeal(active));
-assert(s.fnp === Math.round(run(active).f.profit) && s.fgr === run(active).f.grade && s.fd === T && s.fs === 3 && G.dealProfit(s) === s.fnp, "an active deal: the forecast's profit and grade, and the day they were worked out");
+assert(s.fnp === Math.round(run(active).f.profit) && s.fgr === run(active).f.grade && s.fd === T && s.fs === 4 && G.dealProfit(s) === s.fnp, "an active deal: the forecast's profit and grade, and the day they were worked out");
 assert(Object.keys(G.summaryToProps(s, true)).length <= 26, "and it still fits in the file's properties");
 s = J(G.summarizeDeal(plan({ stage: "dead", holdMonths: 0, manualRepair: 0, mgmt: { dead: { date: T, reason: "Other", fromStage: "analyzing" } } })));
 assert(s.np === undefined && G.dealProfit(s) === null && G.dealProfit({ st: "dead", gr: "—", np: 67433 }) === null, "a dead deal that was never filled in has no profit (nor one saved with a number by an older version)");

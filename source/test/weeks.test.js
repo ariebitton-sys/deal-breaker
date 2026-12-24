@@ -48,7 +48,7 @@ assert(G.lwResolve(G.lwOf(m), m, T0).payments[0].planned === G.addDaysISO(day(9)
 m = mg({ startDate: "" });
 assert(G.lwResolve(G.lwOf(m), m, T0).payments[0].planned === G.addDaysISO(T0, 21), "no start date at all: today + 3 weeks");
 m = mg({ startDate: day(-19) });
-m.liens.parties = [{ id: "gc", role: "contractor", company: "Your Choice Remodels LLC", email: "yc@example.com" }];
+m.liens.parties = [{ id: "gc", role: "contractor", company: "Blue Door Remodels LLC", email: "yc@example.com" }];
 const tk = G.lwTasks(m, "rehab", T0);
 assert(tk.some((x) => x.id === "lw-pay-p1" && x.due === day(2)), "the Tasks reminder for the week-3 payment, due in 2 days");
 assert(G.contactLinksOf({ address: "1 A St", mgmt: m }).some((l) => l.t === "payment" && l.planned === day(2)), "the contact screen shows the same planned date");
@@ -68,7 +68,7 @@ const MS = [
 ];
 // a reading saved by v81–v88: the weekly draws were tied to milestones
 const SAVED = {
-  document_type: "Final construction scope and pricing with draw plans", contractor: "Your Choice Remodels LLC", contact_name: "", email: "", phone: "",
+  document_type: "Final construction scope and pricing with draw plans", contractor: "Blue Door Remodels LLC", contact_name: "", email: "", phone: "",
   property_address: "4623 Week Ave, Indianapolis, IN 46205", contract_date: "", contract_total: 128000, start_date: "", completion_date: "",
   payment_terms: "House renovation ($98,000) is paid in 12 weekly progress draws, with the final $5,000 due after the walkthrough and punch list.",
   payments: [
@@ -89,7 +89,7 @@ const deal = {
     contacts: [],
     log: [],
     analyses: [{ id: "an1", kind: "contract", date: "2026-11-30T09:52:00Z", by: "arie@kappainv.com", fileName: "4623-Week-Ave-Revised-Scope-and-Pricing.pdf", docType: SAVED.document_type, result: SAVED, review: null, appliedAt: null }],
-    liens: { owner: "Kappa Flips LLC", threshold: 1000, signer: null, parties: [{ id: "gc", role: "contractor", company: "Your Choice Remodels LLC", name: "", email: "yc@example.com", phone: "", trade: "" }], payments: [], waivers: [] },
+    liens: { owner: "Kappa Flips LLC", threshold: 1000, signer: null, parties: [{ id: "gc", role: "contractor", company: "Blue Door Remodels LLC", name: "", email: "yc@example.com", phone: "", trade: "" }], payments: [], waivers: [] },
   },
 };
 
@@ -189,7 +189,7 @@ const deal = {
     const D2 = JSON.parse(JSON.stringify(deal));
     D2.address = "11 Move Ave, Indianapolis, IN 46205";
     D2.mgmt.analyses = [];
-    D2.mgmt.rehab = { startDate: S, targetEnd: "", endDate: "", milestones: MS, groups: [{ id: "g1", label: "House" }], sched: { start: S }, packages: [{ id: "house", name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Your Choice Remodels LLC" } }, { id: "garage", name: "Detached garage", kind: "work", status: "open", amount: 25000, after: "house", who: { company: "Your Choice Remodels LLC" } }] };
+    D2.mgmt.rehab = { startDate: S, targetEnd: "", endDate: "", milestones: MS, groups: [{ id: "g1", label: "House" }], sched: { start: S }, packages: [{ id: "house", name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Blue Door Remodels LLC" } }, { id: "garage", name: "Detached garage", kind: "work", status: "open", amount: 25000, after: "house", who: { company: "Blue Door Remodels LLC" } }] };
     D2.mgmt.liens.payments = pays;
     D2.mgmt.liens.waivers = [cpw];
     const dr = makeDrive();

@@ -32,8 +32,8 @@ const deal = (address, liens, extra) => ({
     rehab: {
       startDate: day(-2), targetEnd: "", endDate: "", milestones: [], groups: [],
       packages: [
-        { id: H, name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Your Choice Remodels LLC" } },
-        { id: GA, name: "Detached garage", kind: "work", status: "open", amount: 25000, who: { company: "Your Choice Remodels LLC" }, after: H },
+        { id: H, name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Blue Door Remodels LLC" } },
+        { id: GA, name: "Detached garage", kind: "work", status: "open", amount: 25000, who: { company: "Blue Door Remodels LLC" }, after: H },
       ],
       ...(extra && extra.rehab),
     },
@@ -42,7 +42,7 @@ const deal = (address, liens, extra) => ({
     liens,
   },
 });
-const yc = { id: "yc", role: "contractor", company: "Your Choice Remodels LLC", name: "Mauricio Ferrer", email: "yc@example.com", phone: "", trade: "General Contractor" };
+const yc = { id: "yc", role: "contractor", company: "Blue Door Remodels LLC", name: "Marco Fuentes", email: "yc@example.com", phone: "", trade: "General Contractor" };
 const signedAt = day(-3) + "T15:20:04.028Z",
   sentAt = day(0) + "T08:58:10.832Z";
 const carrollton = {
@@ -56,7 +56,7 @@ const carrollton = {
     pay("g2", GA, 16500, { note: "Framing, roofing and doors", planned: day(80), final: true }),
   ],
   waivers: [
-    { id: "w1", key: "cp|yc|h1", kind: "cp", party: "yc", payment: "h1", about: "h1", amount: 11000, through: day(5), pk: H, status: "complete", via: "esign", sentAt: day(-3) + "T10:16:12Z", signedAt, signer: { name: "Mauricio Ferrer", title: "Owner" }, file: { driveFileId: "x1", name: "w1.pdf" } },
+    { id: "w1", key: "cp|yc|h1", kind: "cp", party: "yc", payment: "h1", about: "h1", amount: 11000, through: day(5), pk: H, status: "complete", via: "esign", sentAt: day(-3) + "T10:16:12Z", signedAt, signer: { name: "Marco Fuentes", title: "Owner" }, file: { driveFileId: "x1", name: "w1.pdf" } },
     { id: "w2", key: "up|yc|h1", kind: "up", party: "yc", payment: "h1", about: "h1", amount: 11000, through: day(5), pk: H, status: "sent", via: "esign", token: "tok2", sentAt },
   ],
 };
@@ -98,7 +98,7 @@ const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie
   console.log("1. The setup: one line, with what's missing");
   await open("4623 Carrollton Ave");
   const sum = LW().querySelector(".lw-sum");
-  assert(sum && /Contractor\s*Your Choice Remodels LLC/.test(sum.textContent) && /E-signature\s*on/.test(sum.textContent), "the setup in a line: the contractor, e-signature on");
+  assert(sum && /Contractor\s*Blue Door Remodels LLC/.test(sum.textContent) && /E-signature\s*on/.test(sum.textContent), "the setup in a line: the contractor, e-signature on");
   assert(/Owner of record missing: the waivers say “the Owner”/.test(sum.textContent) && /Sent by: not set/.test(sum.textContent), "what's missing is flagged: the owner LLC, who sends");
   assert(hidden(LW().querySelector(".lw-setup")) && hidden(LW().querySelector('[aria-label="Owner of record"]')), "the setup fields are folded away");
   await click(btn(/Edit setup/, sum));
@@ -126,9 +126,9 @@ const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie
   assert(/^\d\d\/\d\d$/.test(row("h1").querySelector(".lw-ps-d").textContent) && /Paid/.test(row("h1").querySelector(".lw-pay-st").textContent) && /^Signed /.test(k1("h1")) && /^Waiting since/.test(k2("h1")), "payment 1: paid; its conditional waiver signed, its unconditional one waiting");
   assert(/^Waiting since/.test(k1("h2")) && k2("h2") === "After paying" && /2 of 2 missing/.test(row("h2").querySelector(".lw-pay-st").textContent) && row("h2").classList.contains("next"), "payment 2, the next: its conditional waiver waiting, the unconditional one after paying; 2 of 2 missing");
   assert(k1("h3") === "Not yet" && k2("h3") === "After paying" && !row("h3").querySelector(".lw-pay-st").textContent, "payment 3: not yet");
-  assert(row("h4").querySelector(".lw-fin") && k2("h4") === "After the final payment", "the final payment, marked; its final waivers after it");
+  assert(row("h4").querySelector(".lw-fin") && k2("h4") === "After paying", "the final payment, marked; its final waivers after it");
   assert(LW().querySelectorAll('.lw-w[data-key="up|yc|h1"]').length === 1 && row("h1").querySelector('.lw-w[data-key="up|yc|h1"]') && !row("h2").querySelector('.lw-w[data-key="up|yc|h1"]'), "the unconditional waiver on payment 1 shows once, under payment 1");
-  assert(/Also needed before paying it: Your Choice Remodels LLC's unconditional waiver on payment 1, waiting since/.test(row("h2").textContent), "payment 2 says it needs it too");
+  assert(/Also needed before paying it: Blue Door Remodels LLC's unconditional waiver on payment 1, waiting since/.test(row("h2").textContent), "payment 2 says it needs it too");
   const bar = [...LW().querySelectorAll('.lw-grp[data-pk="ph"] .lw-prog-bar > span')];
   assert(bar.length === 4 && bar[0].className === "paid" && bar[1].className === "next" && /\$11,000 of \$98,000 paid · 1 of 4 payments/.test(LW().querySelector('.lw-grp[data-pk="ph"] .lw-prog').textContent), "the progress bar: 1 of 4 paid, the next one marked");
 

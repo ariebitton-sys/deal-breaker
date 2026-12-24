@@ -6,6 +6,65 @@
 const catShort = (c) => (c === "Rehab / Construction" ? "Rehab" : c);
 const isEmdEntry = (a) => a.tag === "emd" || (a.cat === "Acquisition" && !a.tag && STMT_DEPOSIT_RE.test(a.label || ""));
 const amtOf = (a) => parseFloat(a.amount) || 0;
+// v153: the project manager's fee has a line of its own beside Services (they shared one, so an electric bill logged
+// under Services read as part of the fee)
+const PM_CAT = "Project manager";
+const catOf = (a) => (a.tag === "pm_fee" ? PM_CAT : a.cat);
+const LEDGER_CATS = [...ACTUAL_CATS.slice(0, ACTUAL_CATS.indexOf("Services")), PM_CAT, ...ACTUAL_CATS.slice(ACTUAL_CATS.indexOf("Services"))];
+
+// ---------- v153: is this expense in the ledger already? ----------
+// The same file attached to one; the same invoice number (from the same vendor, or for the same amount); the same amount
+// from the same vendor within 10 days; or just the same amount within 3 days. Two invoices with different numbers are
+// two invoices. It only asks: "Add anyway" is always there. Returns { a, why } or null.
+const invKey = (s) =>
+  String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/^(invoice|inv|number|num|no)+(?=\d)/, "")
+    .replace(/^0+(?=\d)/, "");
+const vendorOf = (a) => ctCo(a.vendor || (a.payee && (a.payee.company || a.payee.name)) || "");
+function dupEntry(actuals, e, file) {
+  const list = (actuals || []).filter((a) => a && Math.abs(amtOf(a)) > 0.004 && !SALE_TAGS.includes(a.tag));
+  if (file) {
+    const a = list.find((x) => (x.files || []).some((f) => (file.id && f.driveFileId === file.id) || (!!file.name && f.name === file.name && num(file.size) > 0 && num(f.size) === num(file.size))));
+    if (a) return { a, why: "The same file is attached to it" };
+  }
+  const amt = Math.round(num(e.amount) * 100),
+    inv = invKey(e.inv),
+    who = vendorOf(e);
+  const sameAmt = (a) => Math.round(amtOf(a) * 100) === amt;
+  const sameWho = (a) => who.length > 2 && (vendorOf(a) ? vendorOf(a) === who : ctCo(ctNorm(a.label)).includes(who));
+  const apart = (a) => (a.date && e.date ? Math.abs(daysBetween(a.date, e.date)) : null);
+  const days = (n) => (n === 0 ? "on the same day" : `${n} day${n === 1 ? "" : "s"} apart`);
+  if (inv.length > 1) {
+    const a = list.find((x) => invKey(x.inv) === inv && (sameWho(x) || sameAmt(x)));
+    if (a) return { a, why: `It has the same invoice number, ${String(e.inv).trim()}` };
+  }
+  if (!amt) return null;
+  const otherInv = (a) => inv && invKey(a.inv) && invKey(a.inv) !== inv;
+  const near = (n, f) =>
+    list
+      .filter((a) => sameAmt(a) && !otherInv(a) && apart(a) != null && apart(a) <= n && f(a))
+      .sort((x, y) => apart(x) - apart(y))[0];
+  let a = near(10, sameWho);
+  if (a) return { a, why: `The same amount from the same vendor, ${days(apart(a))}` };
+  a = near(3, (x) => !(who && vendorOf(x)));
+  return a ? { a, why: `The same amount, ${days(apart(a))}` } : null;
+}
+// the question, wherever an expense is added
+function DupNote({ hit, children }) {
+  return (
+    <div className="dup-note" role="alert">
+      <b>Is it in the ledger already?</b>
+      <LwEntryLine a={hit.a} />
+      <span>
+        {hit.why}
+        {hit.a.unpaid ? ", and it isn't paid yet" : ""}.
+      </span>
+      {children && <div className="dup-acts">{children}</div>}
+    </div>
+  );
+}
 
 // ---------- what a dropped file most likely is ----------
 const DOC_KINDS = [
@@ -130,10 +189,11 @@ function budgetCats(P, actuals, fc) {
     ["Financing", P.totalFinancing || 0, "interest, points, investor return"],
     ["Holding", P.totalHolding || 0, "taxes, insurance, utilities"],
     ["Selling", P.totalSelling || 0, "commission, title, transfer"],
-    ["Services", fc ? num(fc.pm) : P.pmFee || 0, "project manager", src, P.pmFee || 0],
+    [PM_CAT, fc ? num(fc.pm) : P.pmFee || 0, "the project manager's fee", src, P.pmFee || 0],
+    ["Services", 0, "not budgeted"],
     ["Other", 0, "not budgeted"],
   ].map(([cat, budget, note, from, was]) => {
-    const actual = sumActuals(actuals, cat);
+    const actual = (actuals || []).filter((a) => catOf(a) === cat).reduce((t, a) => t + amtOf(a), 0);
     return { cat, budget, note, src: from || "", was: from && Math.abs(budget - was) >= 1 ? was : null, actual, projected: Math.max(actual, budget) };
   });
 }
@@ -571,7 +631,7 @@ const entryHay = (label, cat, amount) => `${label} ${cat} ${catShort(cat)} ${Mat
 function matchEntry(a, toks) {
   if (!toks.length) return { hit: true, items: [] };
   const items = Array.isArray(a.items) ? a.items : [];
-  const hay = entryHay(a.label || "", a.cat || "", amtOf(a));
+  const hay = entryHay(a.inv ? `${a.label || ""} ${String(a.inv).toLowerCase()}` : a.label || "", a.cat || "", amtOf(a));
   const itemHits = items.filter((it) => {
     const il = String(it.label || "").toLowerCase();
     return toks.some((t) => il.includes(t)) && hasAll(`${il} ${Math.round(Math.abs(Number(it.amount) || 0))} ${hay}`, toks);
@@ -613,7 +673,7 @@ function EntryRow({ a, src, child, itemsOpen, toks, onOpen, onDelete, onToggleIt
           </span>
           <span className="lg-meta">
             <span>{a.date ? fmtDate(a.date) : "No date"}</span>
-            <span>{catShort(a.cat)}</span>
+            <span>{catShort(catOf(a))}</span>
             {a.unpaid && <span className="lg-unpaid">Not paid</span>}
             {items && (
               <button className={"ledger-items-btn" + (itemsOpen ? " open" : "")} onClick={stop(onToggleItems)} aria-expanded={itemsOpen} title={itemsOpen ? "Hide the breakdown" : `Show the ${items.length} items`}>
@@ -703,7 +763,7 @@ function PayeeSelect({ a, people, onPatch }) {
   );
 }
 function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelete, onClose, onOpenEntry, onBack, onOpenSource, entryTools, people, credit, pay, onOpenLiens }) {
-  const [d, setD] = useState(() => (a ? { label: a.label || "", amount: String(amtOf(a)) } : null));
+  const [d, setD] = useState(() => (a ? { label: a.label || "", amount: String(amtOf(a)), inv: a.inv || "" } : null));
   const [fi, setFi] = useState(0);
   const [link, setLink] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -712,6 +772,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
     if (!a || !d) return;
     const patch = {};
     if (d.label !== (a.label || "")) patch.label = d.label;
+    if (d.inv.trim() !== (a.inv || "")) patch.inv = d.inv.trim() || undefined;
     const amt = parseFloat(d.amount);
     if (Number.isFinite(amt) && Math.abs(amt - amtOf(a)) > 0.0049) patch.amount = Math.round(amt * 100) / 100;
     if (Object.keys(patch).length) onPatch(a.id, patch);
@@ -737,7 +798,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
       e.target.blur();
     } else if (e.key === "Escape") {
       e.preventDefault();
-      setD((x) => ({ ...x, [field]: field === "amount" ? String(amtOf(a)) : a.label || "" }));
+      setD((x) => ({ ...x, [field]: field === "amount" ? String(amtOf(a)) : a[field] || "" }));
       setTimeout(() => e.target.blur(), 0);
     }
   };
@@ -818,7 +879,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
               </button>
             )}
             <span className="xw-k">
-              {catShort(a.cat)} · {src.title}
+              {catShort(catOf(a))} · {src.title}
             </span>
             <h3>{t.title}</h3>
             {t.detail && <p className="xw-sub">{t.detail}</p>}
@@ -894,6 +955,10 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
               <label className="span2">
                 <span>Description</span>
                 <input className="xw-label" data-xw="text" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} onBlur={commit} onKeyDown={fieldKeys("label")} />
+              </label>
+              <label>
+                <span>Invoice number</span>
+                <input data-xw="text" value={d.inv} onChange={(e) => setD({ ...d, inv: e.target.value })} onBlur={commit} onKeyDown={fieldKeys("inv")} aria-label="Invoice number" />
               </label>
               {people && (people.deal.length > 0 || people.dir.length > 0) && !a.lwPay && <PayeeSelect a={a} people={people} onPatch={onPatch} />}
               {/* v115: paid straight to a supplier for the contractor: credited to one of its payments */}
@@ -1076,17 +1141,37 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
     </div>
   );
 }
-function AddExpenseRow({ onAdd, defaultCat }) {
+// v153: the category follows the filter (a water bill added with Holding on went to Rehab and out of sight); an amount is
+// needed (a line without one was saved as $0); and one that may be in the ledger already is asked about
+function AddExpenseRow({ onAdd, defaultCat, dupOf, onOpen }) {
   const blank = (cat, unpaid) => ({ date: todayISO(), cat: cat || "Rehab / Construction", label: "", amount: "", unpaid: !!unpaid });
   const [d, setD] = useState(() => blank(defaultCat));
+  const [need, setNeed] = useState(false);
+  const [dup, setDup] = useState(null); // { hit, e }
+  const amtRef = useRef(null);
+  useEffect(() => {
+    if (defaultCat) setD((x) => ({ ...x, cat: defaultCat }));
+  }, [defaultCat]);
+  const put = (e) => {
+    onAdd(e);
+    setDup(null);
+    setD(blank(e.cat));
+  };
   const add = () => {
-    const amount = parseFloat(d.amount) || 0;
-    if (!d.label.trim() && !amount) return;
-    onAdd({ date: d.date || todayISO(), cat: d.cat, label: d.label.trim(), amount, ...(d.unpaid ? { unpaid: true } : {}) });
-    setD(blank(d.cat));
+    const amount = Math.round((parseFloat(d.amount) || 0) * 100) / 100;
+    if (!d.label.trim() && !amount) return amtRef.current && amtRef.current.focus();
+    if (!amount) {
+      setNeed(true);
+      return amtRef.current && amtRef.current.focus();
+    }
+    const e = { date: d.date || todayISO(), cat: d.cat, label: d.label.trim(), amount, ...(d.unpaid ? { unpaid: true } : {}) };
+    const hit = dupOf ? dupOf(e) : null;
+    if (hit) return setDup({ hit, e });
+    put(e);
   };
   const enter = (e) => e.key === "Enter" && add();
   return (
+    <React.Fragment>
     <div className="ledger-add-row">
       <button onClick={add} className="lg-add-btn" aria-label="Add expense" title="Add to the ledger (Enter)">
         <Icon name="plus" size={15} stroke={2.2} />
@@ -1100,11 +1185,39 @@ function AddExpenseRow({ onAdd, defaultCat }) {
         ))}
       </select>
       <input placeholder="Description" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} onKeyDown={enter} />
-      <input type="number" step="0.01" placeholder="$ amount" value={d.amount} onFocus={(e) => e.target.select()} onChange={(e) => setD({ ...d, amount: e.target.value })} onKeyDown={enter} />
+      <input
+        ref={amtRef}
+        type="number"
+        step="0.01"
+        placeholder="$ amount"
+        className={need ? "need" : ""}
+        aria-invalid={need || undefined}
+        value={d.amount}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => (setNeed(false), setD({ ...d, amount: e.target.value }))}
+        onKeyDown={enter}
+      />
       <button className={"lg-paid-tog" + (d.unpaid ? " unpaid" : "")} onClick={() => setD({ ...d, unpaid: !d.unpaid })} aria-pressed={!!d.unpaid} title="Switch between paid and not paid yet">
         {d.unpaid ? "Not paid" : "Paid"}
       </button>
     </div>
+    {need && <div className="lg-need" role="alert">Enter the amount to add it.</div>}
+    {dup && (
+      <DupNote hit={dup.hit}>
+        <button style={btnGhost()} onClick={() => (setDup(null), setD(blank(d.cat)))}>
+          Don't add it
+        </button>
+        {onOpen && (
+          <button style={btnGhost()} onClick={() => (onOpen(dup.hit.a.id), setDup(null))}>
+            Open that one
+          </button>
+        )}
+        <button style={btnPrimary()} onClick={() => put(dup.e)}>
+          Add anyway, {fmt2(dup.e.amount)}
+        </button>
+      </DupNote>
+    )}
+    </React.Fragment>
   );
 }
 
@@ -1112,7 +1225,8 @@ function AddExpenseRow({ onAdd, defaultCat }) {
 const BASIS_KEY = "kappa_ledger_basis";
 // fc: an active deal's forecast (the Forecast tab's main scenario); budgetFrom: the saved scenario the rehab and project
 // management budgets come from
-function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, filter, onFilter, setActualSale, onReadSale, fc, budgetFrom, extra }) {
+// owed (v153): what of the total isn't paid yet
+function BudgetRail({ cats, actualsTotal, owed, actualSale, arv, plan, baselineDate, filter, onFilter, setActualSale, onReadSale, fc, budgetFrom, extra }) {
   const [chosen, setBasisRaw] = useState(() => {
     try {
       return localStorage.getItem(BASIS_KEY) === "cash" ? "cash" : "projected";
@@ -1162,8 +1276,14 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
         {basis === "cash" ? (
           <div className="xd-head">
             <span className="xd-head-k">{sold ? "Actual net profit" : "Cash out so far"}</span>
-            <b className={"xd-head-v" + (sold && actualProfit < 0 ? " neg" : "")}>{sold ? fmt(actualProfit) : fmt(actualsTotal)}</b>
-            <span className="xd-head-sub">{sold ? `${fmt(actualSale)} sale less ${fmt(actualsTotal)} spent` : `${totBudget > 0 ? Math.round((actualsTotal / totBudget) * 100) : 0}% of the ${fmt(totBudget)} project budget, credits netted`}</span>
+            {/* v153: only what was really paid; what's still owed is beside it (an $8,000 invoice nobody had paid counted as cash out) */}
+            <b className={"xd-head-v" + (sold && actualProfit < 0 ? " neg" : "")}>{sold ? fmt(actualProfit) : fmt(actualsTotal - owed)}</b>
+            {!sold && Math.abs(owed) >= 0.5 && <span className="xd-owed">+ {fmt(owed)} not paid yet</span>}
+            <span className="xd-head-sub">
+              {sold
+                ? `${fmt(actualSale)} sale less ${fmt(actualsTotal)} spent${Math.abs(owed) >= 0.5 ? `, ${fmt(owed)} of it not paid yet` : ""}`
+                : `${totBudget > 0 ? Math.round(((actualsTotal - owed) / totBudget) * 100) : 0}% of the ${fmt(totBudget)} project budget, credits netted`}
+            </span>
           </div>
         ) : (
           <div className="xd-head">
@@ -1285,6 +1405,7 @@ function BudgetRail({ cats, actualsTotal, actualSale, arv, plan, baselineDate, f
 // status and contractor, its stages (the contractor's sections) and, opened, the line items as printed.
 function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, repairTotal, baseline, fsc, onGo, onEditPk, onImportSow }) {
   const [openLine, setOpenLine] = useState(null);
+  const [emptyOpen, setEmptyOpen] = useState(false);
   const RL = rehabBudgetLines({ milestones: mgmt.rehab.milestones, repairs, useRepairBuilder, repairTotal });
   const keys = new Set(RL.lines.map((l) => l.key));
   const rehabEntries = actuals.filter((a) => a.cat === "Rehab / Construction");
@@ -1293,12 +1414,20 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
     const entries = rehabEntries.filter((a) => lineOf(a) === l.key);
     return { ...l, entries, actual: entries.reduce((t, a) => t + amtOf(a), 0) };
   });
-  const unassigned = rehabEntries.filter((a) => lineOf(a) === RB_UNASSIGNED);
+  const pks = RL.kind === "milestones" ? pkList(mgmt) : [];
+  // v153: a contractor payment (Lien waivers) belongs to its work package, also before anyone ties it to a stage: it
+  // counts in the package's Actual, on a line of its own. (The first payment of a package sat in "Not assigned".)
+  const payPk = {};
+  ((mgmt.liens && mgmt.liens.payments) || []).forEach((q) => q.pk && (payPk[q.id] = q.pk));
+  const pkOfEntry = (a) => {
+    const k = lineOf(a) === RB_UNASSIGNED && a.lwPay ? pks.find((x) => x.id === payPk[a.lwPay]) : null;
+    return k ? k.id : "";
+  };
+  const unassigned = rehabEntries.filter((a) => lineOf(a) === RB_UNASSIGNED && !pkOfEntry(a));
   const unassignedTotal = unassigned.reduce((t, a) => t + amtOf(a), 0);
   const lineBudgetTotal = lineRows.reduce((t, l) => t + l.budget, 0);
   const rSpent = sumActuals(actuals, "Rehab / Construction");
   const assign = (id, key) => setActuals((p) => p.map((a) => (a.id === id ? { ...a, bl: key || undefined } : a)));
-  const pks = RL.kind === "milestones" ? pkList(mgmt) : [];
   const grouped = pks.length > 0;
   // whose numbers the lines are: the contractor's document, or the analysis's own estimate
   const lineSrc = RL.kind === "items" ? "estimate" : RL.kind === "milestones" && (grouped || (mgmt.rehab.milestones || []).some((x) => x.src === "sow")) ? "SOW" : "";
@@ -1382,11 +1511,44 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
       </React.Fragment>
     );
   };
+  // the package's payments that aren't tied to one of its stages, each with the choice of a stage
+  const ownRow = (k, own) => {
+    const key = "own:" + k.id;
+    const isOpen = openLine === key;
+    return (
+      <React.Fragment key={key}>
+        <tr className="ba-line has in-pk ba-own" onClick={() => setOpenLine(isOpen ? null : key)}>
+          <td>
+            <div className="dt-prop">
+              <b>
+                <Icon name="chevron" size={13} style={{ transform: isOpen ? "rotate(90deg)" : "none", marginRight: 4, verticalAlign: -2 }} />
+                Contractor payments not tied to a stage
+              </b>
+              <span>
+                {own.length} payment{own.length === 1 ? "" : "s"}, counted in {k.name}
+              </span>
+            </div>
+          </td>
+          <td className="num">
+            <span className="dt-mute">—</span>
+          </td>
+          <td className="num">{fmt(own.reduce((t, a) => t + amtOf(a), 0))}</td>
+          <td className="num" />
+          <td />
+        </tr>
+        {isOpen && (
+          <tr className="ba-entries">
+            <td colSpan={5}>{own.map((a) => entryRow(a, ""))}</td>
+          </tr>
+        )}
+      </React.Fragment>
+    );
+  };
   // a package's header: its status, contractor and totals; Edit opens the package
-  const pkHead = (k, rows) => {
+  const pkHead = (k, rows, own) => {
     const st = pkStatus(k);
     const bud = rows.reduce((t, l) => t + l.budget, 0),
-      act = rows.reduce((t, l) => t + l.actual, 0);
+      act = rows.reduce((t, l) => t + l.actual, 0) + own.reduce((t, a) => t + amtOf(a), 0);
     const dropped = st === "dropped";
     return (
       <tr key={"pk-" + k.id} className={"ba-pk s-" + st} data-pk={k.id}>
@@ -1416,13 +1578,35 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
       </tr>
     );
   };
+  // v153: stages with no budget and no expenses in one line (a template's twenty of them filled the screen with dashes)
+  const hollow = (l) => RL.kind === "milestones" && !l.budget && !l.entries.length && !(l.items || []).length;
+  const withEmpty = (rows) => {
+    const empty = rows.filter(hollow);
+    if (empty.length < 3) return rows.map(lineRow);
+    return [
+      ...rows.filter((l) => !hollow(l)).map(lineRow),
+      <tr key="empty" className="ba-line has ba-empty" onClick={() => setEmptyOpen(!emptyOpen)}>
+        <td colSpan={5}>
+          <div className="dt-prop">
+            <button type="button" className="link-btn" aria-expanded={emptyOpen}>
+              {emptyOpen ? "Hide" : "Show"} {empty.length} empty stages
+            </button>
+            <span>No budget and no expenses</span>
+          </div>
+        </td>
+      </tr>,
+      ...(emptyOpen ? empty.map(lineRow) : []),
+    ];
+  };
   const body = () => {
-    if (!grouped) return lineRows.map(lineRow);
+    if (!grouped) return withEmpty(lineRows);
     const out = [];
     pks.forEach((k) => {
       const rows = lineRows.filter((l) => l.pk === k.id);
-      out.push(pkHead(k, rows));
+      const own = rehabEntries.filter((a) => pkOfEntry(a) === k.id);
+      out.push(pkHead(k, rows, own));
       rows.forEach((l) => out.push(lineRow(l)));
+      if (own.length) out.push(ownRow(k, own));
     });
     const other = lineRows.filter((l) => !l.pk || !pks.some((k) => k.id === l.pk));
     if (other.length) {
@@ -1436,7 +1620,7 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
           </td>
         </tr>,
       );
-      other.forEach((l) => out.push(lineRow(l)));
+      out.push(...withEmpty(other));
     }
     return out;
   };
@@ -1527,6 +1711,46 @@ function RehabLines({ P, actuals, setActuals, mgmt, repairs, useRepairBuilder, r
   );
 }
 
+// v153: the purchase price logged in full, and the EMD on top of it: the house shows as costing both ($145,000 read as
+// $147,500). Offers to take the EMD off the price's line; "They're separate" is kept on it, so it's asked once
+function EmdFix({ actuals, mgmt, setActuals }) {
+  const pp = actuals.filter((a) => a.tag === "purchase_price");
+  const emd = ledgerEmd(actuals);
+  const full = num(mgmt.closing && mgmt.closing.price) || num(mgmt.contract && mgmt.contract.price);
+  const one = pp.length === 1 ? pp[0] : null;
+  if (!one || one.emdOk || !(emd > 0) || !(full > 0) || Math.abs(amtOf(one) - full) >= 1) return null;
+  const fix = () => {
+    const rest = Math.round((amtOf(one) - emd) * 100) / 100;
+    setActuals((p) =>
+      p.map((a) =>
+        a.id === one.id
+          ? {
+              ...a,
+              amount: rest,
+              label: `Purchase price ${fmt(full)}, paid at closing (EMD ${fmt2(emd)} logged separately)`,
+              ...(Array.isArray(a.items) && a.items.length ? { items: [...a.items, { label: "Less the EMD paid before closing (its own entry)", amount: -emd }] } : {}),
+            }
+          : a,
+      ),
+    );
+  };
+  return (
+    <div className="dup-note emd-fix" role="note">
+      <b>The EMD is counted twice.</b>
+      <span>
+        The purchase price is in the ledger in full, {fmt2(amtOf(one))}, and so is the {fmt2(emd)} earnest money, which is part of it. Together the house shows as {fmt2(amtOf(one) + emd)}.
+      </span>
+      <div className="dup-acts">
+        <button style={btnGhost()} onClick={() => setActuals((p) => p.map((a) => (a.id === one.id ? { ...a, emdOk: 1 } : a)))}>
+          They're separate
+        </button>
+        <button style={btnPrimary()} onClick={fix}>
+          Take the {fmt2(emd)} off the price
+        </button>
+      </div>
+    </div>
+  );
+}
 // ---------- the screen ----------
 function ExpensesDocs(p) {
   const { actuals, setActuals, mgmt, m, uwBaseline, arv, stage, actualSale, setActualSale, actualsTotal } = p;
@@ -1549,17 +1773,17 @@ function ExpensesDocs(p) {
     if (da !== db) return db.localeCompare(da);
     return (b.id || 0) - (a.id || 0);
   });
-  const eff = filter && actuals.some((a) => a.cat === filter) ? filter : filter && cats.some((c) => c.cat === filter) ? filter : null;
+  const eff = filter && actuals.some((a) => catOf(a) === filter) ? filter : filter && cats.some((c) => c.cat === filter) ? filter : null;
   const toks = searchTokens(q);
   const matches = toks.length ? new Map(actuals.map((a) => [a.id, matchEntry(a, toks)])) : null;
   const unpaidN = actuals.filter((a) => a.unpaid).length;
   const onlyUnpaid = unpaidOnly && unpaidN > 0;
-  const byCat = (eff ? sorted.filter((a) => a.cat === eff) : sorted).filter((a) => !onlyUnpaid || a.unpaid);
+  const byCat = (eff ? sorted.filter((a) => catOf(a) === eff) : sorted).filter((a) => !onlyUnpaid || a.unpaid);
   const list = matches ? byCat.filter((a) => matches.get(a.id).hit) : byCat;
   const unpaidTotal = actuals.filter((a) => a.unpaid).reduce((t, a) => t + amtOf(a), 0);
   // the category chips count what the search leaves
   const chipBase = matches ? sorted.filter((a) => matches.get(a.id).hit) : sorted;
-  const presentCats = ACTUAL_CATS.filter((c) => actuals.some((a) => a.cat === c));
+  const presentCats = LEDGER_CATS.filter((c) => actuals.some((a) => catOf(a) === c));
   const rows = ledgerRows(list);
   const listTotal = list.reduce((t, a) => t + amtOf(a), 0);
   const plan = P.netProfit != null ? P.netProfit : 0;
@@ -1601,13 +1825,19 @@ function ExpensesDocs(p) {
     }
     p.onFocused && p.onFocused();
   }, [p.focus && p.focus.n]);
-  const add = (e) => p.pushActuals([e]);
+  // v153: a line that the filter or the search would hide shows: they're cleared
+  const add = (e) => {
+    p.pushActuals([e]);
+    if (eff && catOf(e) !== eff) setFilter(null);
+    if (toks.length && !matchEntry(e, toks).hit) setQ("");
+    if (onlyUnpaid && !e.unpaid) setUnpaidOnly(false);
+  };
   // ---- the slide-over, built from the live data each render ----
   const linesOf = (pred) =>
     actuals
       .filter(pred)
       .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")))
-      .map((a) => ({ label: entryTitle(a).title, meta: [a.date ? fmtDate(a.date) : "", catShort(a.cat)].filter(Boolean).join(" · "), amount: amtOf(a) }));
+      .map((a) => ({ label: entryTitle(a).title, meta: [a.date ? fmtDate(a.date) : "", catShort(catOf(a))].filter(Boolean).join(" · "), amount: amtOf(a) }));
   const docFile = (an) => (an && an.driveFileId ? [{ type: "drive_file", driveFileId: an.driveFileId, name: an.fileName }] : []);
   const viewFor = (v) => {
     if (!v) return null;
@@ -1711,9 +1941,9 @@ function ExpensesDocs(p) {
                   All <em>{chipBase.length}</em>
                 </button>
                 {presentCats.map((c) => {
-                  const n = chipBase.filter((a) => a.cat === c).length;
+                  const n = chipBase.filter((a) => catOf(a) === c).length;
                   return (
-                    <button key={c} className={"lg-chip" + (eff === c ? " on" : "") + (n === 0 ? " zero" : "")} onClick={() => setFilter(eff === c ? null : c)} aria-pressed={eff === c} title={`${c}: ${fmt(sumActuals(actuals, c))}`}>
+                    <button key={c} className={"lg-chip" + (eff === c ? " on" : "") + (n === 0 ? " zero" : "")} onClick={() => setFilter(eff === c ? null : c)} aria-pressed={eff === c} title={`${c}: ${fmt(actuals.filter((a) => catOf(a) === c).reduce((t, a) => t + amtOf(a), 0))}`}>
                       {catShort(c)} <em>{n}</em>
                     </button>
                   );
@@ -1726,7 +1956,8 @@ function ExpensesDocs(p) {
               </div>
             </div>
           )}
-          <AddExpenseRow onAdd={add} defaultCat={eff || undefined} />
+          <AddExpenseRow onAdd={add} defaultCat={eff === PM_CAT ? "Services" : eff || undefined} dupOf={(e) => dupEntry(actuals, e)} onOpen={(id) => setWin({ id })} />
+          <EmdFix actuals={actuals} mgmt={mgmt} setActuals={setActuals} />
           {actuals.length === 0 ? (
             <div className="dcard-empty">No expenses logged yet. Drop a closing statement or an invoice above, or add a line.</div>
           ) : list.length === 0 ? (
@@ -1811,6 +2042,7 @@ function ExpensesDocs(p) {
       <BudgetRail
         cats={cats}
         actualsTotal={actualsTotal}
+        owed={unpaidTotal}
         actualSale={actualSale}
         arv={uwBaseline ? uwBaseline.inputs.arv || arv : arv}
         plan={plan}
@@ -1889,7 +2121,7 @@ const INVOICE_CATS = { rehab: "Rehab / Construction", holding: "Holding", servic
 const INVOICE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["document_type", "vendor", "invoice_number", "date", "total", "description", "category", "property_address"],
+  required: ["document_type", "vendor", "invoice_number", "date", "total", "description", "category", "property_address", "payment_status"],
   properties: {
     document_type: { type: "string" },
     vendor: { type: "string" },
@@ -1899,6 +2131,7 @@ const INVOICE_SCHEMA = {
     description: { type: "string" },
     category: { type: "string", enum: Object.keys(INVOICE_CATS) },
     property_address: { type: "string" },
+    payment_status: { type: "string", enum: ["paid", "due", "unknown"] },
   },
 };
 const INVOICE_PROMPT = `You are reading a contractor invoice, a draw request or a store receipt for a fix-and-flip of a single-family house.
@@ -1909,10 +2142,11 @@ Return one ledger entry for it:
 - total: the total amount due or paid, including tax. Never invent amounts; 0 if no total is printed.
 - description: what was billed, max 60 characters, e.g. "Roof replacement, draw 2 of 3" or "Lumber and drywall".
 - category: rehab (labor, materials, contractor draws, permits, dumpsters), holding (utilities, insurance, property taxes, lawn care), services (project management, inspections, legal, bookkeeping), selling (staging, photography, listing), acquisition (purchase costs), financing (interest, lender fees) or other.
-- property_address: as printed ("" if not shown). document_type: a short name of the document.
+- property_address: the property or job site the work was for, as printed ("" if not shown); not the vendor's own address. document_type: a short name of the document.
+- payment_status: paid when it shows it was paid (a store receipt, a PAID stamp, a zero balance), due when money is still owed on it (an amount or balance due, payment terms), else unknown.
 Return only the JSON object.`;
-async function extractInvoice(apiKey, payload) {
-  const out = await callClaudeDocWithFallback(apiKey, payload, INVOICE_PROMPT, INVOICE_SCHEMA);
+async function extractInvoice(apiKey, payload, signal) {
+  const out = await callClaudeDocWithFallback(apiKey, payload, INVOICE_PROMPT, INVOICE_SCHEMA, signal);
   if (!out || typeof out !== "object") throw new Error("Couldn't read an invoice in this document");
   return {
     vendor: String(out.vendor || "").trim(),
@@ -1923,28 +2157,30 @@ async function extractInvoice(apiKey, payload) {
     cat: INVOICE_CATS[out.category] || "Rehab / Construction",
     address: String(out.property_address || "").trim(),
     docType: String(out.document_type || "").trim(),
+    due: out.payment_status === "due",
   };
 }
 function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, onClose, onOpenSettings, driveApi }) {
   const [source, setSource] = useState(initialSource || null);
   const [step, setStep] = useState("pick"); // pick | loading | review | error
-  const [err, setErr] = useState("");
-  const [f, setF] = useState({ date: todayISO(), cat: "Rehab / Construction", vendor: "", label: "", amount: 0, bl: "", keep: true });
+  const [err, setErr] = useState(null);
+  const R = useReading(3);
+  const [f, setF] = useState({ date: todayISO(), cat: "Rehab / Construction", vendor: "", label: "", amount: 0, bl: "", keep: true, inv: "", unpaid: false });
   const [read, setRead] = useState(null);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const run = async (s) => {
     const use = s || source;
     if (!use) return;
     setStep("loading");
-    setErr("");
+    setErr(null);
     try {
-      const payload = await loadPayload(use, driveApi);
-      const o = await extractInvoice(apiKey, payload);
+      const o = await R.read(async (signal) => extractInvoice(apiKey, await loadPayload(use, driveApi), signal));
+      if (o === READ_OFF) return setStep("pick");
       setRead(o);
-      setF((x) => ({ ...x, date: o.date || x.date, cat: o.cat, vendor: o.vendor, label: o.description, amount: o.total }));
+      setF((x) => ({ ...x, date: o.date || x.date, cat: o.cat, vendor: o.vendor, label: o.description, amount: o.total, inv: o.number, unpaid: o.due }));
       setStep("review");
     } catch (e) {
-      setErr(e.message || String(e));
+      setErr(docError(e));
       setStep("error");
     }
   };
@@ -1952,12 +2188,22 @@ function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, 
     if (initialSource && apiKey) run(initialSource);
   }, []);
   const label = [f.vendor.trim(), f.label.trim()].filter(Boolean).join(": ");
-  const apply = () =>
-    onApply({
-      entry: { date: f.date || todayISO(), cat: f.cat, label: label || "Invoice", amount: Math.round((parseFloat(f.amount) || 0) * 100) / 100, bl: f.cat === "Rehab / Construction" && f.bl ? f.bl : undefined, vendor: f.vendor.trim() || undefined },
-      source,
-      keep: !!source && f.keep,
-    });
+  const entry = {
+    date: f.date || todayISO(),
+    cat: f.cat,
+    label: label || "Invoice",
+    amount: Math.round((parseFloat(f.amount) || 0) * 100) / 100,
+    bl: f.cat === "Rehab / Construction" && f.bl ? f.bl : undefined,
+    vendor: f.vendor.trim() || undefined,
+    ...(f.inv.trim() ? { inv: f.inv.trim() } : {}),
+    ...(f.unpaid ? { unpaid: true } : {}),
+  };
+  // v153: the same invoice in the ledger already (you both dragged the same PDF), and one for another house
+  const dup = step === "review" ? dupEntry(ctx.actuals, entry, source ? (source.kind === "drive" ? { id: source.file.id, name: source.file.name, size: source.file.size } : { name: source.file.name, size: source.file.size }) : null) : null;
+  const dn = houseNo(read && read.address),
+    an = houseNo(ctx.address);
+  const otherHouse = !!dn && !!an && dn !== an;
+  const apply = () => onApply({ entry, source, keep: !!source && f.keep });
   const showLines = f.cat === "Rehab / Construction" && budgetLines && budgetLines.length > 1;
   return (
     <Modal
@@ -1965,14 +2211,15 @@ function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, 
       title={step === "review" ? "Check the entry" : "Read an invoice"}
       onClose={onClose}
       width={560}
+      stick
       footer={
         step === "review" ? (
           <React.Fragment>
             <button onClick={onClose} style={btnGhost()}>
               Cancel
             </button>
-            <button onClick={apply} disabled={!(parseFloat(f.amount) || label)} style={btnPrimary()}>
-              Add to ledger
+            <button onClick={apply} disabled={!entry.amount} title={entry.amount ? undefined : "Enter the amount first"} style={btnPrimary()}>
+              {dup ? "Add anyway" : "Add to ledger"}
             </button>
           </React.Fragment>
         ) : step === "loading" ? null : (
@@ -1995,32 +2242,49 @@ function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, 
       {(step === "pick" || step === "error") && (
         <React.Fragment>
           {!apiKey && <ApiKeyNote onOpenSettings={onOpenSettings} />}
-          {step === "error" && readErrorNote(err, onOpenSettings)}
+          {step === "error" && readErrorNote(err, onOpenSettings, source ? () => run() : null)}
           <DocSourcePicker source={source} onSource={setSource} connected={ctx.connected} driveApi={driveApi} dealDocs={ctx.dealDocs} />
         </React.Fragment>
       )}
-      {step === "loading" && (
-        <div style={{ padding: "28px 0", textAlign: "center" }}>
-          <div className="spin" />
-          <div style={{ fontSize: "calc(14px * var(--fs, 1))", color: T.txtDim, marginTop: 12 }}>Claude is reading {source ? source.name : "the invoice"}…</div>
-        </div>
-      )}
+      {step === "loading" && <ReadingNow name={source ? source.name : "the invoice"} usual="Usually 5 to 20 seconds." onCancel={R.cancel} />}
       {step === "review" && (
         <React.Fragment>
           {read ? (
             <Note>
               Read from <b>{source && source.name}</b>
               {read.number ? `, invoice ${read.number}` : ""}
-              {read.address ? `, for ${read.address}` : ""}. Check each field before it goes into the ledger.
+              {read.address && !otherHouse ? `, for ${read.address}` : ""}. Check each field before it goes into the ledger.
             </Note>
           ) : (
             <Note>Type the invoice's details.{source ? ` ${source.name} is attached to the entry.` : ""}</Note>
+          )}
+          {otherHouse && (
+            <Note tone={T.red}>
+              The invoice is for {read.address}, and this deal is {ctx.address}. Check you picked the right file.
+            </Note>
+          )}
+          {dup && (
+            <div className="inv-dup">
+              <DupNote hit={dup} />
+            </div>
           )}
           <div className="field-grid-2" style={grid2}>
             <TextIn label="Date" type="date" value={f.date} onChange={set("date")} />
             <SelectIn label="Category" value={f.cat} onChange={set("cat")} options={ACTUAL_CATS} />
             <TextIn label="Vendor" value={f.vendor} onChange={set("vendor")} placeholder="Contractor or store" />
             <Field label="Amount" value={parseFloat(f.amount) || 0} onChange={set("amount")} prefix="$" step={50} />
+            <TextIn label="Invoice number" value={f.inv} onChange={set("inv")} placeholder="As printed" />
+            <div className="inv-paid">
+              <span>Paid?</span>
+              <div className="seg" role="group" aria-label="Paid or not">
+                <button type="button" className={f.unpaid ? "" : "on"} aria-pressed={!f.unpaid} onClick={() => set("unpaid")(false)}>
+                  Paid
+                </button>
+                <button type="button" className={f.unpaid ? "on" : ""} aria-pressed={f.unpaid} onClick={() => set("unpaid")(true)}>
+                  Not paid yet
+                </button>
+              </div>
+            </div>
           </div>
           <TextIn label="Description" value={f.label} onChange={set("label")} placeholder="What was billed" />
           {showLines && <SelectIn label="Rehab budget line" value={f.bl} onChange={set("bl")} placeholder="Unassigned" options={budgetLines.map((l) => [l.key, l.label])} />}
@@ -2030,7 +2294,8 @@ function InvoiceImportModal({ apiKey, initialSource, ctx, budgetLines, onApply, 
             </CheckRow>
           )}
           <div className="inv-preview">
-            Ledger line: <b>{label || "Invoice"}</b>, {catShort(f.cat)}, {f.date ? fmtDate(f.date) : "today"}, <b>{fmt(parseFloat(f.amount) || 0)}</b>
+            Ledger line: <b>{label || "Invoice"}</b>, {catShort(f.cat)}, {f.date ? fmtDate(f.date) : "today"}, <b>{fmt2(entry.amount)}</b>
+            {f.unpaid ? ", not paid yet" : ""}
           </div>
         </React.Fragment>
       )}

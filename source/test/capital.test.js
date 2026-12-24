@@ -54,9 +54,9 @@ const kappaDeal = base({
 
 console.log("1. The summary says where the money came from");
 let s = summarizeDeal(lenderDeal);
-assert(s.fs === 3 && s.ci === 30000 && s.cl === 100000 && s.cln === "Lima One", "outside lender: $30K investors in (the undated $15K isn't), $100K lender principal ($90K + $10K release), lender named");
+assert(s.fs === 4 && s.ci === 30000 && s.cl === 100000 && s.cln === "Lima One", "outside lender: $30K investors in (the undated $15K isn't), $100K lender principal ($90K + $10K release), lender named");
 s = summarizeDeal(kappaDeal);
-assert(s.fs === 3 && s.ci === undefined && s.cl === undefined && s.cln === undefined, "Kappa internal loan: no investors, no outside lender");
+assert(s.fs === 4 && s.ci === undefined && s.cl === undefined && s.cln === undefined, "Kappa internal loan: no investors, no outside lender");
 s = summarizeDeal(base({ address: "1 Lead St", stage: "analyzing", actuals: [], mgmt: {} }));
 assert(s.ci === undefined && s.cl === undefined, "a deal in analysis: nothing to split");
 const derived = summarizeDeal(base({ address: "9 Plan St", stage: "rehab", actuals: [{ id: 1, cat: "Acquisition", label: "Purchase", amount: 100000, date: day(-20) }], mgmt: { closing: { date: day(-20), price: 100000 } } }));

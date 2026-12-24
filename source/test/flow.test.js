@@ -383,7 +383,7 @@ const STMT = {
   assert(md.textContent.includes("What the contractor's document says") && md.textContent.includes("DK Renovations"), "SOW review shows contractor");
   assert(md.textContent.includes("Payment terms"), "payment terms shown");
   assert(/5 sections, 8 lines/.test(md.textContent) && /Not signed: a proposal/.test(md.textContent), "the contractor's sections and lines, as printed; a proposal");
-  assert(/Replace the 12 stages from an earlier reading/.test(md.textContent), "replace offered (no progress yet)");
+  assert(/Take off the 12 other stages on the Schedule \(in no package: from a template, an earlier reading or added by hand\)/.test(md.textContent), "replace offered (no progress yet)");
   await click(btn(/^Apply$/, md));
   await settle(6);
   assert(text().includes("SOW budget $41,800"), "milestones carry SOW budgets");

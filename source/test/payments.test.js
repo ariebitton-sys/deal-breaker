@@ -25,7 +25,7 @@ const deal = {
   mgmt: { closing: { date: day(-12), price: 150000 }, rehab: { startDate: day(-10), targetEnd: day(80), endDate: "" } },
 };
 const SARAH = { id: "pm", role: "Project manager", roles: ["Project manager", "Listing agent"], name: "Sarah Levi", company: "Kappa", phone: "216-555-0177", email: "sarah@kappainv.com", docs: [] };
-const MIKE = { id: "mk", role: "Buyer's agent", roles: ["Buyer's agent", "Project manager", "Contractor"], name: "Mike McCandless", company: "McCandless Realty", phone: "440-555-0101", email: "mike@mccandless.com", docs: [] };
+const MIKE = { id: "mk", role: "Buyer's agent", roles: ["Buyer's agent", "Project manager", "Contractor"], name: "Mike Hollis", company: "Hollis Realty", phone: "440-555-0101", email: "mike@hollis.example.com", docs: [] };
 const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Title", phone: "317-555-0200", email: "", docs: [] };
 
 (async () => {
@@ -51,7 +51,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await wait();
   const who = () => panel().querySelector(".pm-who");
   const sel = () => who().querySelector('[aria-label="The project manager"]');
-  assert(sel() && [...sel().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "Project managers: Mike McCandless · McCandless Realty + Sarah Levi · Kappa | Everyone else: Chicago Title", "no project manager yet: choose one, the team's project managers first");
+  assert(sel() && [...sel().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "Project managers: Mike Hollis · Hollis Realty + Sarah Levi · Kappa | Everyone else: Chicago Title", "no project manager yet: choose one, the team's project managers first");
   await setVal(sel(), "pm");
   await wait();
   assert(/Project manager:\s*Sarah Levi/.test(who().textContent) && who().querySelector("button.ct-name"), "Sarah, linked to her page");
@@ -81,7 +81,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await click(entry(/^Title: settlement fee/).querySelector(".ledger-row"));
   const xw = () => doc.querySelector(".xw");
   const pt = () => xw().querySelector('[aria-label="Paid to"]');
-  assert([...pt().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "On this project: Sarah Levi · Kappa (Project manager) | Team contacts: Chicago Title + Mike McCandless · McCandless Realty", "the people on the project, then the team's contacts");
+  assert([...pt().querySelectorAll("optgroup")].map((g) => g.label + ": " + [...g.children].map((o) => o.textContent).join(" + ")).join(" | ") === "On this project: Sarah Levi · Kappa (Project manager) | Team contacts: Chicago Title + Mike Hollis · Hollis Realty", "the people on the project, then the team's contacts");
   await setVal(pt(), "x:t1");
   await wait();
   assert(pt().value === "x:t1", "Chicago Title");
@@ -117,8 +117,8 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await click(btn("Save deal"));
   await wait();
   const cs = saved().mgmt.contacts;
-  assert(/Project manager:\s*Mike McCandless/.test(who().textContent) && !cs.some((c) => c.name === "Sarah Levi") && cs.find((c) => c.name === "Mike McCandless").roles.includes("Project manager"), "Mike now; Sarah off the deal (it was her only role here)");
-  assert(saved().mgmt.log.some((e) => /Project manager: Mike McCandless \(was Sarah Levi\)/.test(e.text)), "in the activity log");
+  assert(/Project manager:\s*Mike Hollis/.test(who().textContent) && !cs.some((c) => c.name === "Sarah Levi") && cs.find((c) => c.name === "Mike Hollis").roles.includes("Project manager"), "Mike now; Sarah off the deal (it was her only role here)");
+  assert(saved().mgmt.log.some((e) => /Project manager: Mike Hollis \(was Sarah Levi\)/.test(e.text)), "in the activity log");
   assert(fee().payee.dirId === "pm", "her payment stays hers");
 
   if (t.errors.length) throw new Error("page errors: " + t.errors.join(" | "));

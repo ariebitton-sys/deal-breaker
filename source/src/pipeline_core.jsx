@@ -6,6 +6,13 @@
 const pad2 = (n) => String(n).padStart(2, "0");
 const isoOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const todayISO = () => isoOf(new Date());
+// v153: the day a moment falls on here ("2026-12-24T22:30:00Z" is the 25th in Israel); a plain date stays as it is
+const dayOfTs = (ts) => {
+  const s = String(ts || "");
+  if (s.length <= 10) return s;
+  const d = new Date(s);
+  return isNaN(d) ? s.slice(0, 10) : isoOf(d);
+};
 const parseISO = (s) => {
   if (!s || typeof s !== "string") return null;
   const [y, mo, d] = s.slice(0, 10).split("-").map(Number);
@@ -204,7 +211,7 @@ const pmDueDate = (mg, when, inst) => {
   if (when === "date") return (inst && inst.on) || "";
   if (String(when || "").startsWith("ms:")) {
     const ms = (mg.rehab.milestones || []).find((x) => "ms:" + x.id === when);
-    return ms && ms.status === "done" ? String(ms.doneAt || "").slice(0, 10) || todayISO() : "";
+    return ms && ms.status === "done" ? dayOfTs(ms.doneAt) || todayISO() : "";
   }
   return (
     {
@@ -364,19 +371,17 @@ const inferStage = (d) => {
   if (d && d.acquired) return "rehab";
   return "analyzing";
 };
-// % of rehab work done. When every milestone has a budget (e.g. from a SOW), weight by budget so
-// it compares like-for-like with "% of budget spent"; otherwise every milestone counts the same.
+// % of rehab work done, by budget, so it compares like-for-like with "% of budget spent". v153: a stage with no budget
+// counts only when none has one: the contractor's stages carry the money, and a template's tasks beside them used to turn
+// the whole list into a head count (7% for 20%). It's 100% only when every stage is done.
 const milestonePct = (ms) => {
   if (!ms || !ms.length) return null;
   const w = (x) => (x.status === "done" ? 1 : x.status === "doing" ? 0.5 : 0);
-  const weighted = ms.every((x) => Number(x.budget) > 0);
-  if (weighted) {
-    const tot = ms.reduce((s, x) => s + Number(x.budget), 0);
-    return Math.round((ms.reduce((s, x) => s + w(x) * Number(x.budget), 0) / tot) * 100);
-  }
-  return Math.round((ms.reduce((s, x) => s + w(x), 0) / ms.length) * 100);
+  const top = ms.every((x) => x.status === "done") ? 100 : 99;
+  const tot = ms.reduce((t, x) => t + Math.max(0, Number(x.budget) || 0), 0);
+  if (tot > 0) return Math.min(top, Math.round((ms.reduce((t, x) => t + w(x) * Math.max(0, Number(x.budget) || 0), 0) / tot) * 100));
+  return Math.min(top, Math.round((ms.reduce((t, x) => t + w(x), 0) / ms.length) * 100));
 };
-const milestonesWeighted = (ms) => !!ms && ms.length > 0 && ms.every((x) => Number(x.budget) > 0);
 
 // ---------- defaults & pure deal inputs ----------
 const DEFAULT_BUY_TXN = () => dTxn({ escrow: { on: true, val: 1200 }, transfer: { on: true, val: 0.45 } });
@@ -606,6 +611,35 @@ const SALE_TAGS = ["investor_return", "rehab_loan_interest", "purchase_loan_inte
 const ACTUAL_CATS = ["Acquisition", "Rehab / Construction", "Financing", "Holding", "Services", "Selling", "Other"];
 const sumActuals = (acts, cat) => (acts || []).filter((a) => !cat || a.cat === cat).reduce((s, a) => s + (parseFloat(a.amount) || 0), 0);
 
+// v153: what people added to the lines a new reading replaces goes on with the lines that take their place: receipts, who
+// was paid, the budget line, the invoice number, "not paid yet". (Reading a statement again used to drop them: the files
+// stayed in Drive, tied to nothing.) Each old line goes to the new one with its tag and description, else its tag,
+// category and amount, else its tag and category, else its tag, else the first.
+function ledgerCarry(olds, news) {
+  if (!news.length || !olds.length) return news;
+  const out = news.map((n) => ({ ...n }));
+  const to = new Map(out.map((n) => [n, []]));
+  const c = (a) => Math.round((parseFloat(a.amount) || 0) * 100);
+  olds.forEach((o) => {
+    const t = out.filter((n) => n.tag === o.tag);
+    const k = t.filter((n) => n.cat === o.cat);
+    const hit = k.find((n) => ctNorm(n.label) === ctNorm(o.label)) || k.find((n) => c(n) === c(o)) || k[0] || t[0] || out[0];
+    to.get(hit).push(o);
+  });
+  const key = (f) => f.driveFileId || f.url || f.name;
+  out.forEach((n) => {
+    const from = to.get(n);
+    if (!from.length) return;
+    from.forEach((o) => {
+      const have = new Set((n.files || []).map(key));
+      n.files = [...(n.files || []), ...(o.files || []).filter((f) => f && !have.has(key(f)))];
+      ["payee", "bl", "inv", "emdOk"].forEach((x) => o[x] && !n[x] && (n[x] = o[x]));
+    });
+    if (from.every((o) => o.unpaid)) n.unpaid = true;
+  });
+  return out;
+}
+
 // ---------- deal summary (powers the Portfolio and Drive appProperties) ----------
 // v151: the profit, grade and plan the dashboards show for a deal. Sold: what it made. Active: its forecast, the Forecast
 // tab's main scenario, with the plan it was bought on beside it (it was the Flip analysis, a second number). Before that:
@@ -739,8 +773,9 @@ function summarizeDeal(d) {
     rbo: fsc && Math.abs(num(fsc.rehab) - num(base ? base.m.repair : m.repair)) >= 1 ? R0(num(base ? base.m.repair : m.repair)) : undefined,
     fr: 1,
     // fs 2 (v149): the summary also names the outside lender (cln). 3 (v151): it has the forecast, the loan's due date,
-    // late tasks and the schedule's end; a deal from an email, its offer deadline and visits; a sold one, what's missing
-    fs: st !== "dead" ? 3 : undefined,
+    // late tasks and the schedule's end; a deal from an email, its offer deadline and visits; a sold one, what's missing.
+    // 4 (v153): the schedule's end follows what happened, and the forecast's sale with it
+    fs: st !== "dead" ? 4 : undefined,
     ci: fund ? fund.ci : undefined,
     cl: fund ? fund.cl : undefined,
     cln: fund ? fund.cln : undefined,
@@ -748,6 +783,11 @@ function summarizeDeal(d) {
     tl: late.length || undefined,
     tx: late.length ? Math.max(...late) : undefined,
     se: schedEnd || undefined,
+    // v153: work marked done that the newest video shows still going on (worth a look before anyone is paid for it)
+    vp: (() => {
+      const b = st === "rehab" ? vcBeforePaying(mg) : null;
+      return b ? b.labels[0].slice(0, 44) + (b.n > 1 ? ` and ${b.n - 1} more` : "") : undefined;
+    })(),
     fdu: found && parseISO(found.due) ? String(found.due).slice(0, 10) : undefined,
     fsh: found ? foundDates(found.showing, found.sent || found.at).join(",") || undefined : undefined,
     // v151: how many things a sold deal's profit is still missing (saleMissing)
@@ -865,6 +905,7 @@ function attentionFor(s, today) {
     if (s.rb > 0 && s.mp != null && s.rsp / s.rb - s.mp / 100 > 0.25 && !(s.rsp > s.rb))
       out.push({ lvl: "amber", text: `Spent ${Math.round((s.rsp / s.rb) * 100)}% of budget, work ${s.mp}% done` });
   }
+  if (st === "rehab" && s.vp) out.push({ lvl: "amber", text: `Marked done, but the last video shows work still going on: ${s.vp}` });
   if (st === "market") {
     if (s.bcd) {
       const db = daysBetween(t, s.bec);
@@ -1120,10 +1161,14 @@ const checkDocSize = (mediaType, bytes, name) => {
   if (mediaType === "application/pdf" && bytes > MAX_PDF_BYTES) throw new Error(`PDF is ${Math.round(bytes / 1048576)} MB — the limit is 24 MB`);
   if (mediaType !== "application/pdf" && bytes > MAX_IMG_BYTES) throw new Error(`Image is ${(bytes / 1048576).toFixed(1)} MB — the limit is 5 MB (export it as PDF instead)`);
 };
+// v153: a phone's photo of a receipt is often over the 5 MB Claude takes, and was refused: it's sent smaller, as the app
+// does with the photos it uploads. The file kept with the deal is the one that was chosen
+const isPic = (type) => /^image\//.test(type || "");
 async function payloadFromLocal(file) {
-  const mediaType = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "");
-  checkDocSize(mediaType, file.size, file.name);
-  return { b64: await fileToBase64(file), mediaType, name: file.name, size: file.size };
+  const f = isPic(file.type) ? await shrinkImage(file) : file;
+  const mediaType = f.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "");
+  checkDocSize(mediaType, f.size, file.name);
+  return { b64: await fileToBase64(f), mediaType, name: file.name, size: file.size };
 }
 // Drive: search files the user can open (PDF, images, Google Docs)
 async function driveSearchDocs(token, query) {
@@ -1162,7 +1207,7 @@ const driveIdFromLink = (s) => {
 async function payloadFromDrive(token, f) {
   const isGdoc = f.mimeType === GDOC_MIME;
   const mediaType = isGdoc ? "application/pdf" : f.mimeType;
-  if (!isGdoc) checkDocSize(mediaType, Number(f.size) || 0, f.name);
+  if (!isGdoc && !isPic(mediaType)) checkDocSize(mediaType, Number(f.size) || 0, f.name);
   const url = isGdoc
     ? `https://www.googleapis.com/drive/v3/files/${f.id}/export?mimeType=application%2Fpdf`
     : `https://www.googleapis.com/drive/v3/files/${f.id}?alt=media&supportsAllDrives=true`;
@@ -1174,11 +1219,65 @@ async function payloadFromDrive(token, f) {
   }
   const buf = await r.arrayBuffer();
   if (isGdoc) checkDocSize(mediaType, buf.byteLength, f.name);
+  if (isPic(mediaType)) {
+    const g = await shrinkImage(new File([buf], f.name || "photo.jpg", { type: mediaType }));
+    checkDocSize(g.type, g.size, f.name);
+    return { b64: await fileToBase64(g), mediaType: g.type, name: f.name, size: buf.byteLength, driveFileId: f.id, driveSourceId: f.id, sourceMime: f.mimeType };
+  }
   return { b64: bufToBase64(buf), mediaType, name: f.name, size: buf.byteLength, driveFileId: isGdoc ? null : f.id, driveSourceId: f.id, sourceMime: f.mimeType };
 }
 
 // ---------- AI documents: one generic Claude call ----------
-async function callClaudeDoc(apiKey, payload, prompt, schema, structured) {
+// v153: what went wrong with a reading, in plain words, and what to do now. key: the key is the problem (Settings is
+// offered). The window used to show the API's own text, "Claude API 404: model …"
+function docError(e) {
+  const m = String((e && e.message) || e || "").trim();
+  const st = e && e.status;
+  if (e && e.timeout) return { text: `Claude hadn't finished after ${e.timeout} minutes, so the reading was stopped. Try again. If it happens again, read a file with fewer pages.` };
+  if (e && e.claude) {
+    if (/credit balance|billing|purchase credits/i.test(m)) return { text: "The Anthropic account is out of credit. Add credit at console.anthropic.com, under Billing, and try again." };
+    if (st === 401 || /invalid x-api-key/i.test(m)) return { text: "Anthropic rejected the key (401).", key: true };
+    if (st === 403) return { text: "Anthropic doesn't let this key read documents (403).", key: true };
+    if (st === 404) return { text: "The Claude model this version of Deal Breaker uses isn't available any more. Refresh the page to get the newest version, then try again." };
+    if (st === 413) return { text: "The file is too big for Claude. Read a file with fewer pages, or a smaller scan." };
+    if (st === 429) return { text: "Too many readings at once for this key. Wait a minute and try again." };
+    if (st === 529 || st >= 500) return { text: "Claude is overloaded right now. Wait a minute or two and try again." };
+    if (/password|encrypted/i.test(m)) return { text: "The PDF is locked with a password. Save a copy without it, and read that one." };
+    if (st === 400) return { text: `Claude couldn't open this file. Check that it opens on your computer, or save it again as a PDF. (${m.replace(/^Claude API 400:?\s*/, "").slice(0, 160)})` };
+  }
+  if (/failed to fetch|networkerror|load failed|network request/i.test(m)) return { text: "No connection. Check the internet and try again." };
+  if (/^Drive[^:]*: 40[34]/.test(m)) return { text: "Drive didn't give the file. Check that it's still there and shared with you, and try again." };
+  return { text: m || "Something went wrong. Try again." };
+}
+// one reading at a time in a window: Cancel stops it, and so does the time limit (one that hung left nothing to press
+// but the browser's refresh). A window closed another way lets its reading finish: the result goes to its own deal
+const READ_OFF = {}; // what a cancelled reading gives back
+function useReading(minutes) {
+  const ctl = useRef(null);
+  return {
+    cancel: () => ctl.current && ctl.current.abort(),
+    read: async (fn) => {
+      const c = new AbortController();
+      ctl.current = c;
+      const lim = (typeof window !== "undefined" && window.__DB_READ_MIN) || minutes; // tests shorten it
+      let late = false;
+      const tm = setTimeout(() => ((late = true), c.abort()), lim * 60000);
+      const off = new Promise((_, no) => c.signal.addEventListener("abort", () => no(new Error("stopped"))));
+      try {
+        return await Promise.race([fn(c.signal), off]);
+      } catch (e) {
+        if (late) throw Object.assign(new Error("timeout"), { timeout: minutes });
+        if (c.signal.aborted) return READ_OFF;
+        throw e;
+      } finally {
+        clearTimeout(tm);
+        if (ctl.current === c) ctl.current = null;
+      }
+    },
+  };
+}
+// signal: stops the request (Cancel, or the time limit)
+async function callClaudeDoc(apiKey, payload, prompt, schema, structured, signal) {
   const block =
     payload.mediaType === "application/pdf"
       ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: payload.b64 } }
@@ -1193,6 +1292,7 @@ async function callClaudeDoc(apiKey, payload, prompt, schema, structured) {
     method: "POST",
     headers: ANTHROPIC_HEADERS(apiKey),
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
   if (!r.ok) {
     let msg = `Claude API ${r.status}`;
@@ -1202,6 +1302,7 @@ async function callClaudeDoc(apiKey, payload, prompt, schema, structured) {
     } catch {}
     const e = new Error(msg);
     e.status = r.status;
+    e.claude = true;
     throw e;
   }
   const j = await r.json();
@@ -1213,17 +1314,17 @@ async function callClaudeDoc(apiKey, payload, prompt, schema, structured) {
     .join("");
   return parseJsonLoose(text);
 }
-async function callClaudeDocWithFallback(apiKey, payload, prompt, schema) {
+async function callClaudeDocWithFallback(apiKey, payload, prompt, schema, signal) {
   try {
-    return await callClaudeDoc(apiKey, payload, prompt, schema, true);
+    return await callClaudeDoc(apiKey, payload, prompt, schema, true, signal);
   } catch (e) {
     // If this account/API version rejects structured outputs, ask for plain JSON instead.
-    if (e.status === 400 && /output_config|format|schema/i.test(e.message)) return callClaudeDoc(apiKey, payload, prompt, schema, false);
+    if (e.status === 400 && /output_config|format|schema/i.test(e.message)) return callClaudeDoc(apiKey, payload, prompt, schema, false, signal);
     throw e;
   }
 }
-async function extractClosingStatement(apiKey, payload) {
-  const out = await callClaudeDocWithFallback(apiKey, payload, STMT_PROMPT, STMT_SCHEMA);
+async function extractClosingStatement(apiKey, payload, signal) {
+  const out = await callClaudeDocWithFallback(apiKey, payload, STMT_PROMPT, STMT_SCHEMA, signal);
   if (!out || !Array.isArray(out.lines)) throw new Error("No line items found in this document");
   out.lines = out.lines.map((l) => ({
     description: String(l.description || "").trim(),
@@ -1675,8 +1776,8 @@ function normScope(out) {
   };
 }
 // labels: the deal's rehab stages, for payments that wait for one of them
-async function extractScope(apiKey, payload, labels) {
-  const o = normScope(await callClaudeDocWithFallback(apiKey, payload, scopePrompt(labels), SCOPE_SCHEMA));
+async function extractScope(apiKey, payload, labels, signal) {
+  const o = normScope(await callClaudeDocWithFallback(apiKey, payload, scopePrompt(labels), SCOPE_SCHEMA, signal));
   if (!o.packages.length || !o.packages.some((p) => p.sections.length || p.payments.length || p.amount > 0)) throw new Error("No scope of work or payment schedule found in this document");
   return o;
 }

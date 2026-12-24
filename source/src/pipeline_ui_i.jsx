@@ -17,8 +17,11 @@ const writeLedgerIndex = (idx) => {
     localStorage.setItem(LEDGER_INDEX_KEY, JSON.stringify(idx));
   } catch (e) {} // full storage: the index still works for this session
 };
-// one deal's ledger, compact: [id, label, category, amount, date, tag, items | null, file count]
+// one deal's ledger, compact: [id, label, category, amount, date, tag, items | null, file count, 1 when not paid yet
+// (v153), invoice number (v153)]. v: entries from before are read again
+const LEDGER_INDEX_V = 2;
 const ledgerIndexEntry = (d, mt, fallbackName) => ({
+  v: LEDGER_INDEX_V,
   mt,
   ad: d.address || String(fallbackName || "").replace(/\.json$/i, ""),
   st: inferStage(d),
@@ -31,6 +34,8 @@ const ledgerIndexEntry = (d, mt, fallbackName) => ({
     a.tag || "",
     Array.isArray(a.items) && a.items.length ? a.items.map((it) => [String(it.label || ""), Number(it.amount) || 0]) : null,
     (a.files || []).length,
+    a.unpaid ? 1 : 0,
+    String(a.inv || ""),
   ]),
   // v78: the people on the deal, for Contacts
   c: ((d.mgmt && d.mgmt.contacts) || []).filter((x) => x && (x.name || x.company)).map((x) => [x.role || "", x.name || "", x.company || "", x.phone || "", x.email || "", x.dirId || "", Array.isArray(x.roles) && x.roles.length > 1 ? x.roles : null]),
@@ -72,13 +77,14 @@ function CostSearch({ files, index, live, busy, query, setQuery, onOpen }) {
     if (!x) return;
     if (!stageOk(x.st, stg)) return;
     const street = splitAddress(x.ad)[0] || x.ad;
-    x.e.forEach(([id, label, c, amount, date, tag, items, nf]) => {
-      const a = { id, label, cat: c, amount, tag, items: items ? items.map(([l, v]) => ({ label: l, amount: v })) : null };
+    x.e.forEach(([id, label, c0, amount, date, tag, items, nf, due, inv]) => {
+      const c = catOf({ cat: c0, tag });
+      const a = { id, label, cat: c, amount, tag, inv, items: items ? items.map(([l, v]) => ({ label: l, amount: v })) : null };
       const mt = matchEntry(a, toks);
       if (!mt.hit) return;
       const t = entryTitle(a);
-      const base = { fid: f.id, street, ad: x.ad, st: x.st, id, date, cat: c };
-      const entryHit = !toks.length || hasAll(entryHay(label, c, amount), toks);
+      const base = { fid: f.id, street, ad: x.ad, st: x.st, id, date, cat: c, due: !!due };
+      const entryHit = !toks.length || hasAll(entryHay(inv ? `${label} ${String(inv).toLowerCase()}` : label, c, amount), toks);
       if (entryHit) all.push({ ...base, key: `${f.id}:${id}`, title: t.title, detail: t.detail, amount, nItems: items ? items.length : 0, nf });
       else
         mt.items.forEach((it, k) =>
@@ -92,8 +98,9 @@ function CostSearch({ files, index, live, busy, query, setQuery, onOpen }) {
   );
   const amts = rows.map((r) => r.amount).filter((v) => v > 0);
   const total = rows.reduce((t, r) => t + r.amount, 0);
+  const due = rows.filter((r) => r.due).reduce((t, r) => t + r.amount, 0);
   const projects = new Set(rows.map((r) => r.fid)).size;
-  const presentCats = ACTUAL_CATS.filter((c) => all.some((r) => r.cat === c));
+  const presentCats = LEDGER_CATS.filter((c) => all.some((r) => r.cat === c));
   const shown = rows.slice(0, limit);
   return (
     <div className="cs">
@@ -149,7 +156,7 @@ function CostSearch({ files, index, live, busy, query, setQuery, onOpen }) {
         <div>
           <span>Total</span>
           <b>{fmt(total)}</b>
-          <em>{toks.length ? `for “${query.trim()}”` : cat === "all" ? "every ledger line" : catShort(cat)}</em>
+          <em>{Math.abs(due) >= 0.5 ? `${fmt(due)} of it not paid yet` : toks.length ? `for “${query.trim()}”` : cat === "all" ? "every ledger line" : catShort(cat)}</em>
         </div>
         <div>
           <span>Average</span>
@@ -195,6 +202,7 @@ function CostSearch({ files, index, live, busy, query, setQuery, onOpen }) {
                         ) : (
                           [r.detail, r.nItems ? `${r.nItems} items` : "", r.nf ? `${r.nf} file${r.nf === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")
                         )}
+                        {r.due && <span className="lg-unpaid">Not paid</span>}
                       </span>
                     </div>
                   </td>

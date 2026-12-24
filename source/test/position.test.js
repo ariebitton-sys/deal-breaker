@@ -34,7 +34,7 @@ const deal = {
     rehab: { startDate: day(-170) },
     draws: [{ id: "r1", requested: day(-113), received: day(-113), amount: 10000, fee: 0 }],
     financing: {
-      lender: { name: "Bridgeit LLC", note: 90000, funded: 80000, start: day(-174), rate: 0.18, accrual: "funded", dayCount: "365", maturity: day(8), defaultRate: 0.3, paidInterest: 0, fees: [{ id: "f1", label: "Extension fee", amount: 900, paid: false }] },
+      lender: { name: "Northway LLC", note: 90000, funded: 80000, start: day(-174), rate: 0.18, accrual: "funded", dayCount: "365", maturity: day(8), defaultRate: 0.3, paidInterest: 0, fees: [{ id: "f1", label: "Extension fee", amount: 900, paid: false }] },
       investors: [{ id: "i1", name: "Investors", amount: 30000, date: day(-174), rate: 0.09, basis: "flat", paidBack: "" }],
     },
   },
@@ -93,10 +93,10 @@ const deal = {
   const cat = (c) => [...w().querySelectorAll(".pos-tr")].find((r) => r.firstChild.textContent === c);
   assert(cat("Rehab / Construction").textContent.includes("$12,050$1,945") && cat("Financing").textContent.includes(money(interest + 900 + 2700)), "by category: rehab paid / not paid; financing owed = interest + fee + investor return");
   const owedRows = [...w().querySelectorAll(".pos-owed")].map((r) => r.textContent);
-  assert(owedRows.length === 4 && owedRows[0].includes("Countertops, balance due") && owedRows.some((r) => /Lender interest to date, Bridgeit LLC/.test(r) && r.includes(money(interest))), "owed: the open bill, lender interest, the fee, the investor return");
+  assert(owedRows.length === 4 && owedRows[0].includes("Countertops, balance due") && owedRows.some((r) => /Lender interest to date, Northway LLC/.test(r) && r.includes(money(interest))), "owed: the open bill, lender interest, the fee, the investor return");
   const estRows = [...w().querySelectorAll(".pos-est")].map((r) => r.textContent);
   assert(estRows.length === 3 && estRows[0].includes("Property tax owed") && estRows[0].includes("+ $892 the seller credited") && estRows[0].includes(money(tax)), "estimate: tax since closing plus the seller's credited share");
-  assert(w().textContent.includes("Bridgeit LLC$90,000") && w().textContent.includes("Investors$30,000") && w().textContent.includes("Loan and investor money not spent yet−" + money(120000 - paid)), "paid so far came from the lender and investors; what they put in beyond that is not spent yet");
+  assert(w().textContent.includes("Northway LLC$90,000") && w().textContent.includes("Investors$30,000") && w().textContent.includes("Loan and investor money not spent yet−" + money(120000 - paid)), "paid so far came from the lender and investors; what they put in beyond that is not spent yet");
   assert(w().textContent.includes("Profit, if nothing more is spent" + money(160000 - committed)) && /Break-even sale price today: \$/.test(w().textContent), "against the sale at the ARV, no selling costs set: profit and break-even");
 
   console.log("3. Untick an estimate, mark the bill paid");
