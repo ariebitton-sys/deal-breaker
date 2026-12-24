@@ -670,7 +670,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   const k = slSize(sales.index, sales.county);
   // where no map names the subdivision, its neighbors' sales do
   const mySub = homePlace && !homePlace.sub && sales.list ? slSubNear(sales.list) : "";
-  const me = cmpHomeOf(mgmt, sqft, yearBuilt, mySub ? { ...homePlace, sub: mySub } : homePlace);
+  const me = cmpHomeOf(hfHere(mgmt, address), sqft, yearBuilt, mySub ? { ...homePlace, sub: mySub } : homePlace);
   const size = num(me.facts.sqft);
   const roads = area && area.roads;
   const homeOn = homeAt && roads ? cmpOnRoad(homeAt, address, roads) : null;
@@ -904,7 +904,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
       )}
       {prReady(address) && (
         <div className="cmp-two">
-          <CompHome home={me} own={mgmt.compHome || {}} onSave={onHome} onGo={onGo} researched={!!mgmt.research} last={lastSale} />
+          <CompHome home={me} own={mgmt.compHome || {}} onSave={onHome} onGo={onGo} researched={!!hfHere(mgmt, address).research} last={lastSale} />
           <CompAround place={homePlace} area={area} busy={busy} retry={around.retry} address={address} look={mgmt.compLook} onLook={(v) => upd("compLook", v)} />
         </div>
       )}

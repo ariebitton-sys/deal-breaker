@@ -1276,7 +1276,7 @@ function prCuyahoga(x) {
     year: built,
     lot: num(x.parcel_lot_size) || (num(x.parcel_acreage) ? Math.round(num(x.parcel_acreage) * 43560) : null),
     parcel: pin.length === 8 ? `${pin.slice(0, 3)}-${pin.slice(3, 5)}-${pin.slice(5)}` : pin,
-    zoning: prTitle(x.zoning_use || x.zoning_code),
+    zoning: ((z) => (/^\S*\d\S*$/.test(z) ? prUp(z) : prTitle(z)))(String(x.zoning_use || x.zoning_code || "").trim()), // "2F", a code
     school: prTitle(x.school_descr),
     features: { rooms: num(x.total_res_rooms) || null, buildings: num(x.res_bldg_count) || null, floors: num(x.max_res_heights) || null, garage: num(x.garage_count) ? [prTitle(x.garage_type), cars ? `${cars} ${cars === 1 ? "car" : "cars"}` : ""].filter(Boolean).join(", ") || "Yes" : "" },
     abatement: x.tax_abatement && !/^(N|NO|0)$/i.test(String(x.tax_abatement)) ? String(x.tax_abatement) : "",

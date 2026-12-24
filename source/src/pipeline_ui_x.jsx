@@ -343,6 +343,16 @@ function houseFact(mgmt, k) {
   return { v, from, said: said.map(([f, x]) => ({ from: f, v: x })) };
 }
 const hfSaid = (f) => f.said.map((s) => `${HF_SAYS[s.from]} ${s.v}`).join(", ");
+// The deal's address was changed after they were read: the county's record and the web research of the other house don't
+// count. The same house written another way still does.
+function hfHere(mgmt, address) {
+  const m = mgmt || {};
+  const a = String(address || "").trim();
+  const zip = (t) => (t.match(/\b\d{5}\b(?!.*\b\d{5}\b)/) || [""])[0];
+  const other = (x) => !!(x && x.for && a) && String(x.for).trim().toLowerCase() !== a.toLowerCase() && !(slSame(slStreet(x.for), slStreet(a)) && zip(String(x.for)) === zip(a));
+  const [rec, web] = [other(m.records), other(m.research)];
+  return rec || web ? { ...m, records: rec ? null : m.records, research: web ? null : m.research } : m;
+}
 // They are typed in two places, on the house (Comps, Property data) and in the brief, and the last one typed is the one that
 // is kept. own: what's typed on the house now; also: a number cleared there. (Typed in the brief: InvestorBrief's setFact.)
 function hfKeep(mm, own, also) {

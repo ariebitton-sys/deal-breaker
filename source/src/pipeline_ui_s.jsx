@@ -179,8 +179,9 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
   const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
   const comps = cmpCount(mgmt);
   // v154: the bedrooms and bathrooms every screen uses, with where they come from; what's typed here wins
+  const here = hfHere(mgmt, a);
   const setFact = (k) => (v) => {
-    const auto = houseFact({ ...mgmt, compHome: null }, k).v;
+    const auto = houseFact({ ...here, compHome: null }, k).v;
     setMgmt((mm) => {
       const own = { ...(mm.compHome || {}) };
       if (num(v) > 0 && num(v) !== auto) own[k] = num(v);
@@ -189,7 +190,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
     });
   };
   const fact = (k, l, step) => {
-    const f = houseFact(mgmt, k);
+    const f = houseFact(here, k);
     return <Field label={l} value={f.v} onChange={setFact(k)} step={step} hint={f.v ? [HF_FROM[f.from], hfSaid(f)].filter(Boolean).join("; ") : a ? "not known yet" : undefined} />;
   };
   const savePhotos = () => {
@@ -320,7 +321,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
           </div>
         </section>
         <PublicRecords address={address} rec={mgmt.records || null} status={recStatus} onRun={onRecords} sqft={sqft} yearBuilt={yearBuilt} />
-        <WebResearch address={address} rs={mgmt.research || null} status={rsStatus} onRun={onResearch} connected={!!googleOn} sqft={sqft} yearBuilt={yearBuilt} mgmt={mgmt} onOwn={(v) => setMgmt((mm) => hfKeep(mm, v))} />
+        <WebResearch address={address} rs={mgmt.research || null} status={rsStatus} onRun={onResearch} connected={!!googleOn} sqft={sqft} yearBuilt={yearBuilt} mgmt={here} onOwn={(v) => setMgmt((mm) => hfKeep(mm, v))} />
         {stage !== "dead" && (
           <div className="pd-util">
             <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />

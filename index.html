@@ -32758,9 +32758,10 @@ function PropertyData({
   const upd = (path, val) => setMgmt(mm => setIn(mm, path, val));
   const comps = cmpCount(mgmt);
   // v154: the bedrooms and bathrooms every screen uses, with where they come from; what's typed here wins
+  const here = hfHere(mgmt, a);
   const setFact = k => v => {
     const auto = houseFact({
-      ...mgmt,
+      ...here,
       compHome: null
     }, k).v;
     setMgmt(mm => {
@@ -32772,7 +32773,7 @@ function PropertyData({
     });
   };
   const fact = (k, l, step) => {
-    const f = houseFact(mgmt, k);
+    const f = houseFact(here, k);
     return /*#__PURE__*/React.createElement(Field, {
       label: l,
       value: f.v,
@@ -32927,7 +32928,7 @@ function PropertyData({
     connected: !!googleOn,
     sqft: sqft,
     yearBuilt: yearBuilt,
-    mgmt: mgmt,
+    mgmt: here,
     onOwn: v => setMgmt(mm => hfKeep(mm, v))
   }), stage !== "dead" && /*#__PURE__*/React.createElement("div", {
     className: "pd-util"
@@ -34925,7 +34926,8 @@ function prCuyahoga(x) {
     year: built,
     lot: num(x.parcel_lot_size) || (num(x.parcel_acreage) ? Math.round(num(x.parcel_acreage) * 43560) : null),
     parcel: pin.length === 8 ? `${pin.slice(0, 3)}-${pin.slice(3, 5)}-${pin.slice(5)}` : pin,
-    zoning: prTitle(x.zoning_use || x.zoning_code),
+    zoning: (z => /^\S*\d\S*$/.test(z) ? prUp(z) : prTitle(z))(String(x.zoning_use || x.zoning_code || "").trim()),
+    // "2F", a code
     school: prTitle(x.school_descr),
     features: {
       rooms: num(x.total_res_rooms) || null,
@@ -38824,7 +38826,7 @@ function CompsScreen({
   const k = slSize(sales.index, sales.county);
   // where no map names the subdivision, its neighbors' sales do
   const mySub = homePlace && !homePlace.sub && sales.list ? slSubNear(sales.list) : "";
-  const me = cmpHomeOf(mgmt, sqft, yearBuilt, mySub ? {
+  const me = cmpHomeOf(hfHere(mgmt, address), sqft, yearBuilt, mySub ? {
     ...homePlace,
     sub: mySub
   } : homePlace);
@@ -39133,7 +39135,7 @@ function CompsScreen({
     own: mgmt.compHome || {},
     onSave: onHome,
     onGo: onGo,
-    researched: !!mgmt.research,
+    researched: !!hfHere(mgmt, address).research,
     last: lastSale
   }), /*#__PURE__*/React.createElement(CompAround, {
     place: homePlace,
@@ -39982,6 +39984,20 @@ function houseFact(mgmt, k) {
   };
 }
 const hfSaid = f => f.said.map(s => `${HF_SAYS[s.from]} ${s.v}`).join(", ");
+// The deal's address was changed after they were read: the county's record and the web research of the other house don't
+// count. The same house written another way still does.
+function hfHere(mgmt, address) {
+  const m = mgmt || {};
+  const a = String(address || "").trim();
+  const zip = t => (t.match(/\b\d{5}\b(?!.*\b\d{5}\b)/) || [""])[0];
+  const other = x => !!(x && x.for && a) && String(x.for).trim().toLowerCase() !== a.toLowerCase() && !(slSame(slStreet(x.for), slStreet(a)) && zip(String(x.for)) === zip(a));
+  const [rec, web] = [other(m.records), other(m.research)];
+  return rec || web ? {
+    ...m,
+    records: rec ? null : m.records,
+    research: web ? null : m.research
+  } : m;
+}
 // They are typed in two places, on the house (Comps, Property data) and in the brief, and the last one typed is the one that
 // is kept. own: what's typed on the house now; also: a number cleared there. (Typed in the brief: InvestorBrief's setFact.)
 function hfKeep(mm, own, also) {

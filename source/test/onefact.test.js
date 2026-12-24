@@ -308,6 +308,12 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
   await wait();
   assert(!doc.querySelector(".dh-actions .ib-dot"), "the original estimate moves: the link isn't old, it shows the forecast");
 
+  console.log("8b. The deal's address changed after the look-ups");
+  const here = (m, a) => win.eval("hfHere")(m, a);
+  const read = { records: { for: "123 Sample St, Cleveland, OH 44102", beds: 2 }, research: { for: "123 Sample St, Cleveland, OH 44102", facts: { baths: { v: "1" } } }, found: { baths: 2 } };
+  assert(F(here(read, "123 Sample Street, Cleveland, OH 44102"), "beds").v === 2 && here(read, "123 Sample St, Cleveland, OH 44102") === read, "the same house written another way: its facts stay");
+  assert(F(here(read, "125 Sample St, Cleveland, OH 44102"), "beds").v === 0 && here(read, "123 Sample St, Cleveland, OH 44105").research === null && here(read, "9 Other Rd, Lakewood, OH 44107").found.baths === 2, "another house: what the county and the web said about the first one doesn't count");
+
   console.log("9. The facts a brief gives");
   const bf = (m, sq, yr) => win.eval("briefFactsOf")(m.research || null, m.records || null, sq, yr, m);
   const f1 = bf(saved(idA).mgmt, 1500, 1950);
