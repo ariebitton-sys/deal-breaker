@@ -232,7 +232,9 @@ const vcNames = (rs) => rs.map((r) => r.st.label).join(", ");
 // v153: a stage in no group (every stage of the contractor's own list) is a track by itself: they were left out, so on a
 // job run by the contractor's stages this part showed nothing of them. And a stage that should be finished by now and that
 // no video showed comes before "On pace": a roof two weeks late, never filmed, sat in a track that was "on pace".
-function vcTracks(chk, mgmt) {
+// today: for "Where the job stands now". What a video showed is judged by that video's day; what no video has shown yet,
+// by today.
+function vcTracks(chk, mgmt, today) {
   const rehab = (mgmt && mgmt.rehab) || {};
   const groups = Array.isArray(rehab.groups) ? rehab.groups : [];
   const gOf = {};
@@ -240,16 +242,17 @@ function vcTracks(chk, mgmt) {
   const seenBy = {};
   ((chk.result || {}).stages || []).forEach((s) => (seenBy[s.stage_id] = s));
   const day = chk.videoDate || "";
+  const now = today && day && today > day ? today : day;
   const rows = (chk.planned || []).map((st) => {
     const s = seenBy[st.id] || {};
     const seen = s.seen || "not_shown";
     // v148: in the snapshot, a stage the newest video didn't show is named with the day it was last seen
     const on = s.on && day && s.on < day ? s.on : "";
-    return { st: on ? { ...st, label: `${st.label} (seen ${fmtDateShort(on)})` } : st, g: st.group || gOf[st.id] || "", seen, x: vcState(st, seen, day) };
+    return { st: on ? { ...st, label: `${st.label} (seen ${fmtDateShort(on)})` } : st, g: st.group || gOf[st.id] || "", seen, x: vcState(st, seen, seen === "not_shown" ? now : day) };
   });
   const snap = chk.id === "snapshot";
   // marked done in the app: a video that didn't show it isn't a reason to ask where it is
-  const isDue = (r) => r.x === "unseen" && r.st.status !== "done" && !!r.st.planEnd && vcAdd(r.st.planEnd, VC_TOL) < day;
+  const isDue = (r) => r.x === "unseen" && r.st.status !== "done" && !!r.st.planEnd && vcAdd(r.st.planEnd, VC_TOL) < now;
   // one: the track is a single stage, so its line doesn't name it again
   const track = (id, label, rs, one) => {
     const of = (k) => rs.filter((r) => r.x === k);
@@ -525,7 +528,7 @@ function VcSnapshot({ checks, mgmt, onOpen }) {
   const { chk, latest } = snap;
   const day = chk.videoDate;
   const brief = vcBrief(latest.result || {});
-  const tracks = vcTracks(chk, mgmt);
+  const tracks = vcTracks(chk, mgmt, todayISO());
   const { shown, quiet } = vcRows(chk);
   const pay = vcBeforePaying(mgmt);
   const box = (title, xs, cls, empty) => (

@@ -70,6 +70,14 @@ const tkc = vcTracks({ id: "snapshot", videoDate: "2026-12-24", planned: [
 ], result: { stages: [{ stage_id: "a", seen: "in_progress" }, { stage_id: "h", seen: "in_progress" }] } }, TG);
 assert(tkc.map((x) => x.label + ":" + x.v).join("|") === "Demolition:behind|Drywall and floors:overdue|Kitchen:unseen|Exterior:overdue|2 more stages:later", "v153: each of the contractor's stages is a row of its own, the ones not due yet together; Exterior isn't on pace while its roof is a week late and in no video");
 assert(tkc[0].line === "Still going (planned done by 12/11)." && tkc[1].line === "Should have been done by 12/18 and isn't in any video." && tkc[3].line === "Roof should have been done by 12/17 and isn't in any video. Under way: Gutters." && tkc[4].line === "Next: Garage, from 01/18.", "and each says why, in a line");
+const SN1 = { id: "snapshot", videoDate: "2026-12-21", planned: [
+  { id: "f", label: "Roof", status: "todo", planStart: "2026-12-14", planEnd: "2026-12-17", group: "g2" },
+  { id: "h", label: "Siding", status: "todo", planStart: "2026-12-14", planEnd: "2026-12-17", group: "g2" },
+  { id: "k", label: "Windows", status: "todo", planStart: "2026-12-22", planEnd: "2026-12-23", group: "g3" },
+], result: { stages: [{ stage_id: "h", seen: "in_progress" }] } };
+const s1 = vcTracks(SN1, TG),
+  s2 = vcTracks(SN1, TG, "2026-12-24");
+assert(s1.map((x) => x.v).join() === "pace,later" && s2.map((x) => x.v).join() === "overdue,unseen" && s2[0].line === "Roof should have been done by 12/17 and isn't in any video. Under way: Siding.", "where the job stands now: a stage no video has shown yet is judged by today, what a video showed by that video's day");
 assert(/Demo still going \(planned done by 12\/11\)\. Under way: Framing\./.test(tk[0].line) && tk[1].line === "Not in the video: Roof." && tk[2].line === "Next: Insulation, from 12/28.", "each track in one line: what's late with its date, what's under way, what isn't in the video, or what's next");
 assert(vcTracks({ videoDate: "2026-12-20", planned: [{ id: "x", label: "X" }], result: {} }, { rehab: {} }) === null, "a Schedule with no groups: no tracks");
 const SN = vcSnapshot([
