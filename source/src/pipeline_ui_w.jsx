@@ -99,6 +99,7 @@ function useCompPlaces(list) {
   const [got, setGot] = useState(() => cmpRead(CMP_PLACE_KEY));
   const [busy, setBusy] = useState(0);
   const [again, setAgain] = useState(0);
+  const [miss, setMiss] = useState({});
   const todoKey = list.join("|");
   useEffect(() => {
     let stop = false;
@@ -125,6 +126,7 @@ function useCompPlaces(list) {
         else if (!p.part) cmpWrite(CMP_PLACE_KEY, a, p, 600);
         if (!stop) {
           if (p) setGot((x) => ({ ...x, [a]: p }));
+          else setMiss((x) => ({ ...x, [a]: true }));
           setBusy((n) => Math.max(0, n - 1));
         }
       }
@@ -136,9 +138,10 @@ function useCompPlaces(list) {
   }, [todoKey, again]);
   const retry = () => {
     list.forEach((a) => cmpTried.delete(a));
+    setMiss({});
     setAgain((n) => n + 1);
   };
-  return { of: (a) => (a && got[a]) || null, busy, retry };
+  return { of: (a) => (a && got[a]) || null, missed: (a) => !!a && !got[a] && (cmpTried.has(a) || !!miss[a]), busy, retry };
 }
 // the roads, tracks and industrial property around the house (cmpArea), kept in this browser for two months
 function useCompArea(place) {
@@ -553,7 +556,7 @@ function CompHome({ home, own, onSave, onGo, researched, last }) {
 }
 
 // what's around it: the things Arie looks for on Google Maps. A finding here is a reason to look, not a verdict.
-function CompAround({ place, area, busy, retry, address, look, onLook }) {
+function CompAround({ place, lost, area, busy, retry, address, look, onLook }) {
   const [note, setNote] = useState(look || "");
   useEffect(() => setNote(look || ""), [look]);
   const at = place && place.at;
@@ -586,7 +589,7 @@ function CompAround({ place, area, busy, retry, address, look, onLook }) {
         <Icon name="map" size={18} />
         Around it
         {busy && <span className="dcard-r">Checking the maps…</span>}
-        {failed && (
+        {(failed || (lost && !busy)) && (
           <button className="link-btn dcard-r" onClick={retry}>
             Try again
           </button>
@@ -606,6 +609,7 @@ function CompAround({ place, area, busy, retry, address, look, onLook }) {
             ))}
           </ul>
         )}
+        {lost && !busy && <p className="cmp-hint">This house wasn't found on the map, so what's around it and how far the sales are can't be checked. See that the address is right.</p>}
         {area && !area.all && <p className="cmp-hint">Outside Indiana only highways and state roads are on this map, so check the city's main streets yourself.</p>}
         {at && (
           <div className="cmp-look">
@@ -905,7 +909,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
       {prReady(address) && (
         <div className="cmp-two">
           <CompHome home={me} own={mgmt.compHome || {}} onSave={onHome} onGo={onGo} researched={!!hfHere(mgmt, address).research} last={lastSale} />
-          <CompAround place={homePlace} area={area} busy={busy} retry={around.retry} address={address} look={mgmt.compLook} onLook={(v) => upd("compLook", v)} />
+          <CompAround place={homePlace} lost={!homePlace && places.missed(home)} area={area} busy={busy} retry={homePlace ? around.retry : places.retry} address={address} look={mgmt.compLook} onLook={(v) => upd("compLook", v)} />
         </div>
       )}
       {(comps.length > 0 || listed.length > 0) && <CompsMap home={home || address} homeAt={homeAt} rows={rows} busy={places.busy} missing={missing} area={area} sales={listed} retry={places.retry} />}

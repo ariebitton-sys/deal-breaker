@@ -37931,6 +37931,7 @@ function useCompPlaces(list) {
   const [got, setGot] = useState(() => cmpRead(CMP_PLACE_KEY));
   const [busy, setBusy] = useState(0);
   const [again, setAgain] = useState(0);
+  const [miss, setMiss] = useState({});
   const todoKey = list.join("|");
   useEffect(() => {
     let stop = false;
@@ -37964,6 +37965,9 @@ function useCompPlaces(list) {
           if (p) setGot(x => ({
             ...x,
             [a]: p
+          }));else setMiss(x => ({
+            ...x,
+            [a]: true
           }));
           setBusy(n => Math.max(0, n - 1));
         }
@@ -37976,10 +37980,12 @@ function useCompPlaces(list) {
   }, [todoKey, again]);
   const retry = () => {
     list.forEach(a => cmpTried.delete(a));
+    setMiss({});
     setAgain(n => n + 1);
   };
   return {
     of: a => a && got[a] || null,
+    missed: a => !!a && !got[a] && (cmpTried.has(a) || !!miss[a]),
     busy,
     retry
   };
@@ -38678,6 +38684,7 @@ function CompHome({
 // what's around it: the things Arie looks for on Google Maps. A finding here is a reason to look, not a verdict.
 function CompAround({
   place,
+  lost,
   area,
   busy,
   retry,
@@ -38718,7 +38725,7 @@ function CompAround({
     size: 18
   }), "Around it", busy && /*#__PURE__*/React.createElement("span", {
     className: "dcard-r"
-  }, "Checking the maps…"), failed && /*#__PURE__*/React.createElement("button", {
+  }, "Checking the maps…"), (failed || lost && !busy) && /*#__PURE__*/React.createElement("button", {
     className: "link-btn dcard-r",
     onClick: retry
   }, "Try again")), /*#__PURE__*/React.createElement("div", {
@@ -38734,7 +38741,9 @@ function CompAround({
     name: s === "ok" ? "check" : s === "warn" ? "alert" : "minus",
     size: 13,
     stroke: 2.4
-  })), /*#__PURE__*/React.createElement("b", null, l), /*#__PURE__*/React.createElement("span", null, t)))), area && !area.all && /*#__PURE__*/React.createElement("p", {
+  })), /*#__PURE__*/React.createElement("b", null, l), /*#__PURE__*/React.createElement("span", null, t)))), lost && !busy && /*#__PURE__*/React.createElement("p", {
+    className: "cmp-hint"
+  }, "This house wasn't found on the map, so what's around it and how far the sales are can't be checked. See that the address is right."), area && !area.all && /*#__PURE__*/React.createElement("p", {
     className: "cmp-hint"
   }, "Outside Indiana only highways and state roads are on this map, so check the city's main streets yourself."), at && /*#__PURE__*/React.createElement("div", {
     className: "cmp-look"
@@ -39139,9 +39148,10 @@ function CompsScreen({
     last: lastSale
   }), /*#__PURE__*/React.createElement(CompAround, {
     place: homePlace,
+    lost: !homePlace && places.missed(home),
     area: area,
     busy: busy,
-    retry: around.retry,
+    retry: homePlace ? around.retry : places.retry,
     address: address,
     look: mgmt.compLook,
     onLook: v => upd("compLook", v)

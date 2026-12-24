@@ -42,6 +42,9 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
       ],
     },
   });
+  // ---- a house the map doesn't find at first ----
+  const C = "9 Lost Rd, Lakewood, OH 44107";
+  drive.add(C + ".json", { address: C, sqft: 1200, holdMonths: 5, arv: 200000, purchase: 90000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing", mgmt: { source: "MLS" } });
   // ---- bought: the forecast has moved away from the estimate it was bought on; its brief has a link investors have ----
   const B = "77 Example Ave, Cleveland, OH 44102";
   const sell = txn();
@@ -81,7 +84,7 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
   });
   const { doc, win, click, btn, setVal, settle, sleep, nav, field } = t;
   // the map services: an Ohio address, a state road in the area, and one address that isn't found at first
-  let missing = /^604/;
+  let missing = /^(604|9 Lost)/;
   const askedFor = [];
   win.__jsonpMock = async (url) => {
     const u = decodeURIComponent(url);
@@ -219,10 +222,22 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
 
   console.log("6. The map of the comps, asked again");
   assert(/604 Sample Lane wasn't found on the map/.test(doc.querySelector(".cmp-map").textContent), "one address wasn't found");
-  missing = /^$/;
+  missing = /^9 Lost/;
   await click(btn(/Try again/, doc.querySelector(".cmp-map")));
   await until(() => !/wasn't found|Finding/.test(doc.querySelector(".cmp-map").textContent) && !/Checking/.test(doc.querySelector(".cmp-houses").textContent));
   assert(/0\.\d mi/.test(comp("k2").textContent), "Try again finds it, without opening the app again");
+
+  await t.dash(/^Properties/);
+  await click(row(/9 Lost/));
+  await wait();
+  await click(nav(/^Comps/));
+  const around = () => doc.querySelector(".cmp-around").textContent;
+  await until(() => /wasn't found on the map/.test(around()));
+  assert(/This house wasn't found on the map, so what's around it and how far the sales are can't be checked/.test(around()), "a house that isn't found, with no comps yet: it says so, instead of an empty card");
+  missing = /^$/;
+  await click(btn(/Try again/, doc.querySelector(".cmp-around")));
+  await until(() => /Main road/.test(around()));
+  assert(/Main road/.test(around()) && !/wasn't found/.test(around()), "and it can be asked again");
 
   console.log("7. A bought deal's brief: the original estimate or the forecast, chosen before it goes out");
   await t.dash(/^Active projects/);
