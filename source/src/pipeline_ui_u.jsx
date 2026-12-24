@@ -114,8 +114,8 @@ function rsNormalize(j, a) {
     conflicts: (Array.isArray(d.conflicts) ? d.conflicts : []).map(rsClean).filter(Boolean).slice(0, 6),
     hood: {
       name: rsClean(h.name),
-      summary: briefScrub(rsClean(h.summary)),
-      highlights: (Array.isArray(h.highlights) ? h.highlights : []).map((x) => briefScrub(rsClean(x))).filter(Boolean).slice(0, 6),
+      summary: rsHood(rsClean(h.summary)),
+      highlights: (Array.isArray(h.highlights) ? h.highlights : []).map((x) => rsHood(rsClean(x))).filter(Boolean).slice(0, 6),
       src: ids(h.source_ids),
       market: rsMarket({ area: rsVal(mk.area), price: rsVal(mk.median_sale_price), dom: rsVal(mk.median_days_on_market), yoy: rsVal(mk.yoy_change), asOf: rsVal(mk.as_of), src: ids(mk.source_ids) }),
     },
@@ -173,8 +173,17 @@ const rsFact = (v) =>
     .replace(/[;,\s]+$/, "")
     .trim();
 const rsHoodName = (n) => rsClean(n).replace(/\s*\([^)]*\)/g, "").trim();
+// v154: the neighborhood text as it can be read. A sentence that had words cut out of its middle ("The active A gutted
+// interior…", "The property as near Fountain Square.") goes altogether, also in research kept from before.
+const RS_CUT = /\b[a-z]{3,}\s+(?:A|An|The|It|Its|This|That|These|There|Is|Has)\s+[a-z]|^\s*[Tt]he (?:property|home|house|address|area|neighbou?rhood|location) as\b|,\s*[,.]/;
+const rsHood = (t) =>
+  briefSentences(briefScrub(t))
+    .filter((s) => !RS_CUT.test(s))
+    .join(" ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 
-function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt }) {
+function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt, mgmt, onOwn }) {
   const a = (address || "").trim();
   const busy = !!(status && status.busy);
   const err = status && status.err;
@@ -186,22 +195,49 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
     if (k === "year_built" && num(yearBuilt) && rsNum(v) && rsNum(v) !== num(yearBuilt)) return ` (deal: ${num(yearBuilt)})`;
     return "";
   };
+  // v154: every line can be corrected by hand, and what was typed is what all the screens use
+  const [edit, setEdit] = useState(false);
+  const own = (mgmt && mgmt.compHome) || {};
+  const home = cmpHomeOf(mgmt || {}, sqft, yearBuilt, null);
+  const typedOf = (k) => {
+    const h = home.facts;
+    if (k === "stories") return own.levels || "";
+    if (k === "basement") return own.base || own.fin ? cmpBaseText(h) : "";
+    if (k === "garage") return own.gar || own.garKind ? cmpGarText(h) : "";
+    if (k === "lot_sqft") return num(own.lot) ? `${num(own.lot).toLocaleString("en-US")} sq ft` : "";
+    return (own.txt || {})[k] || "";
+  };
   const row = ([k, l]) => {
-    const v = f[k] ? rsFact(f[k].v) : "";
+    const web = f[k] ? rsFact(f[k].v) : "";
+    let v = web,
+      note = "";
+    const bb = home.bb[k];
+    if (bb) {
+      // the bedrooms and the bathrooms: the same number as on Comps and in the brief
+      const other = bb.said.filter((s) => s.from !== "web").map((s) => `${HF_SAYS[s.from]} ${s.v}`);
+      if (bb.from !== "web") {
+        v = bb.v ? String(bb.v) : web ? "Not known" : "";
+        note = [HF_FROM[bb.from], web && rsNum(web) !== bb.v ? `the web says ${web}${hfOk(rsNum(web)) ? "" : ", which can't be all of them"}` : "", ...other].filter(Boolean).join("; ");
+      } else note = other.join("; ");
+    } else if (typedOf(k)) {
+      v = typedOf(k);
+      note = `${HF_FROM.own}${web && web !== v ? `; the web says ${web}` : ""}`;
+    }
     return v ? (
       <div className="pr-row" key={k}>
         <span>{l}</span>
         <b>
           {v}
-          {dealDiff(k, v)}
+          {v === web ? dealDiff(k, v) : ""}
+          {note && <small className="rs-said">{note}</small>}
         </b>
       </div>
     ) : null;
   };
   const hood = (rs && rs.hood) || {};
   const hoodName = rsHoodName(hood.name);
-  const summary = briefScrub(hood.summary);
-  const highlights = (hood.highlights || []).map(briefScrub).filter(Boolean);
+  const summary = rsHood(hood.summary);
+  const highlights = (hood.highlights || []).map(rsHood).filter(Boolean);
   const mk = rsMarket(hood.market);
   const houseRows = RS_HOUSE.map(row).filter(Boolean);
   const saleRows = RS_SALE.map(row).filter(Boolean);
@@ -249,9 +285,28 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
                 <Icon name="alert" size={14} /> These details are for {rs.matched}. Check they're about this house before using them.
               </div>
             )}
+            {edit ? (
+              <HouseForm
+                auto={home.auto}
+                own={own}
+                more={Object.fromEntries(HF_MORE.map(([k]) => [k, f[k] ? rsFact(f[k].v) : ""]))}
+                onSave={(v) => {
+                  onOwn(v);
+                  setEdit(false);
+                }}
+                onCancel={() => setEdit(false)}
+              />
+            ) : null}
             <div className="rs-grid">
               <div>
-                <div className="pr-h">The house</div>
+                <div className="pr-h">
+                  The house
+                  {onOwn && !edit && (
+                    <button className="link-btn rs-edit" onClick={() => setEdit(true)} title="Correct a detail. What you type is used on every screen, instead of the web's">
+                      Edit
+                    </button>
+                  )}
+                </div>
                 {houseRows.length ? houseRows : <div className="pr-none">No details for this house online.</div>}
                 {conflicts.length > 0 && (
                   <div className="rs-dis">
@@ -327,24 +382,40 @@ function WebResearch({ address, rs, status, onRun, connected, sqft, yearBuilt })
 // remembered in this browser for the next one
 const BRIEF_CONTACT_KEY = "kappa_brief_contact_v2";
 const BRIEF_CONTACT_DEFAULT = "Kappa Real Estate Investments · ofer@kappainv.com";
-function briefFactsOf(rs, rec, sqft, yearBuilt) {
+// v154: the same facts as on Comps and Property data (houseFact): what was typed, then the deal email, the web, the county
+function briefFactsOf(rs, rec, sqft, yearBuilt, mgmt) {
   const f = (rs && rs.facts) || {};
   const r = rec && !rec.none ? rec : {};
   const v = (k) => (f[k] ? f[k].v : "");
-  const baths = f.baths ? rsNum(f.baths.v) : r.baths || 0;
+  const own = (mgmt && mgmt.compHome) || {},
+    mail = (mgmt && mgmt.found) || {};
+  const src = { compHome: own, found: mail, research: rs, records: rec };
+  const h = cmpHomeOf(src, sqft, yearBuilt, null).facts;
+  const txt = own.txt || {};
   return {
-    beds: rsNum(v("beds")) || r.beds || "",
-    baths: baths || "",
+    beds: houseFact(src, "beds").v || "",
+    baths: houseFact(src, "baths").v || "",
     sqft: num(sqft) || rsNum(v("living_sqft")) || r.sqft || "",
     year: num(yearBuilt) || rsNum(v("year_built")) || r.year || "",
-    basement: rsFact(v("basement")),
-    parking: rsFact(v("garage") || v("parking")),
+    basement: own.base || own.fin ? cmpBaseText(h) : rsFact(v("basement")) || rsFact(mail.basement),
+    parking: txt.parking || (own.gar || own.garKind ? cmpGarText(h) : rsFact(v("garage") || v("parking")) || rsFact(mail.garage)),
   };
 }
 function briefNumbersOf(m, arv, holdMonths) {
   const R = (x) => Math.round(Number(x) || 0);
   return { buy: R(m.purchase + m.totalBuying), rehab: R(m.repair + m.pmFee), pm: m.pmFee > 0, hold: R(m.totalHolding + m.totalFinancing), sell: R(m.totalSelling), sale: R(arv), months: Number(holdMonths) || 0 };
 }
+// v154: once the deal is bought there are two sets: the estimate it was bought on, and the forecast of today (the scenario
+// marked Forecast). Rounded to a hundred, since the forecast's interest moves by a few dollars every day. The costs that
+// aren't on the page by name (inspections, a scenario's own changes) go with the holding.
+function briefNumbersFc(fc) {
+  if (!fc || !fc.rows) return null;
+  const H = (x) => Math.round((Number(x) || 0) / 100) * 100;
+  const r = fc.rows;
+  return { buy: Math.round(num(r.acquisition)), rehab: H(num(r.rehab) + num(r.pm)), pm: num(r.pm) > 0, hold: H(num(r.holding) + num(r.financing) + num(r.other)), sell: H(r.selling), sale: Math.round(num(fc.price)), months: Math.max(1, Math.round(num(fc.held))) };
+}
+// the two sets are told apart when an investor would see a difference
+const briefTwo = (a, b) => !!(a && b) && (["buy", "rehab", "hold", "sale"].some((k) => Math.abs(a[k] - b[k]) > 100) || Math.round(num(a.months)) !== b.months);
 const b64url = (bytes) => {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
@@ -409,8 +480,9 @@ const briefOldKey = (pub, p) => {
   const at = new Date(pub.at);
   return [String(pub.at).slice(0, 10), isNaN(at) ? "" : isoOf(at)].some((d) => d && briefHash(JSON.stringify({ ...p, d })) === pub.key);
 };
-// what an investor would see as zero: nothing goes out without these four
-const briefMissing = (m, arv, holdMonths) => [!(num(m.purchase) > 0) && "the purchase price", !(num(m.repair) > 0) && "the rehab estimate", !(num(arv) > 0) && "the sale price (ARV)", !(num(holdMonths) > 0) && "the hold time"].filter(Boolean);
+// what an investor would see as zero: nothing goes out without these four. price: the purchase itself (its closing costs
+// alone aren't one)
+const briefMissing = (n, price) => [!(num(price) > 0) && "the purchase price", !(num(n.rehab) > 0) && "the rehab estimate", !(num(n.sale) > 0) && "the sale price (ARV)", !(num(n.months) > 0) && "the hold time"].filter(Boolean);
 // what the link shows (was) against the page as it is here (now): { l, was, now } for a figure, { l } for a text
 function briefDiff(was, now, map) {
   const out = [];
@@ -477,7 +549,8 @@ const BRIEF_RES = [
   new RegExp(`${HE_START}(?:ו)?לא מדידה${HE_END}`, "g"),
   new RegExp(`${HE_START}(?:אך |אם כי )?(?:ללא|בלי|אין)\\s+(?:נתונים|מידע|פרטים)(?:\\s+[^\\s,.;:!?]+){0,3}`, "g"),
 ];
-function briefFlagsOf(text) {
+// market: what the page's own block says, when it's on the page: a market figure in the text can be of another month
+function briefFlagsOf(text, market) {
   const t = String(text || "");
   const out = [];
   const take = (res, why) =>
@@ -489,16 +562,18 @@ function briefFlagsOf(text) {
     });
   take(BRIEF_SRC, "Says where a fact came from:");
   take(BRIEF_RES, "Says something isn't known:");
+  const s = market && briefSentences(t).find((x) => MK_HE.test(x));
+  if (s) out.push({ why: `A market figure. The page has a block for them (${market}), and two sets on one page can disagree:`, what: s.trim().slice(0, 90) + (s.trim().length > 90 ? "…" : ""), mk: true });
   return out;
 }
-function briefFlags(b, facts) {
+function briefFlags(b, facts, market) {
   const he = (x) => /[א-ת]/.test(x);
   const line = (x) => (String(x || "").trim() && !he(x) && /[A-Za-z]/.test(x) ? [{ why: "In English, on a page in Hebrew:", what: String(x).trim() }] : briefFlagsOf(x));
   const ba = rsNum(facts.baths);
   return {
     title: briefFlagsOf(b.title),
-    intro: briefFlagsOf(b.intro),
-    points: (b.points || []).flatMap(briefFlagsOf),
+    intro: briefFlagsOf(b.intro, market),
+    points: (b.points || []).flatMap((p, i) => briefFlagsOf(p, market).map((x) => ({ ...x, i }))),
     basementHe: line(b.basementHe),
     parkingHe: line(b.parkingHe),
     baths: ba > 0 && ba < 1 ? [{ why: `${ba} of a bathroom doesn't look right. Correct it above before sending.` }] : [],
@@ -547,29 +622,40 @@ const BRIEF_SCHEMA = {
   required: ["title", "intro", "points", "basement", "parking"],
   properties: { title: { type: "string" }, intro: { type: "string" }, points: { type: "array", items: { type: "string" } }, basement: { type: "string" }, parking: { type: "string" } },
 };
+// v154: the area's market figures have a block of their own on the page, with their month. In the text too, they were of
+// another month ("$295,750" next to "$305,000"), so they stay out of what Claude reads and of what it writes.
+// ("a $25 million park" and "open 7 days a week" aren't market figures.)
+const MK_EN = /\$\s?\d[\d,.]*(?![\d,.]|\s*(?:million|billion|[MB]\b))|\bmedian\b|\d(?:\.\d+)?\s?%|\bdays on (?:the )?market\b|\byear[\s-]over[\s-]year\b/i;
+const MK_HE = /\$\s?\d[\d,.]*(?![\d,.]|\s*(?:מיליון|מיליארד))|\d[\d,.]*\s?(?:דולר|\$)|(?:^|[\s(\"'-])(?:[והבשמל]{0,3})?חציונ[^\s,.;:!?]*|[−–-]?\d+(?:\.\d+)?\s?%|\d+\s+(?:ימים|יום)(?!\s+ב(?:שבוע|שנה))/;
+const noMarket = (t, re) =>
+  briefSentences(String(t || ""))
+    .filter((s) => !re.test(s))
+    .join(" ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 function briefPrompt(ctx) {
   const { address, facts, rs, nums } = ctx;
   const hood = (rs && rs.hood) || {};
-  const mk = rsMarket(hood.market);
+  const about = noMarket(rsHood(hood.summary), MK_EN);
+  const points = (hood.highlights || []).map((x) => noMarket(rsHood(x), MK_EN)).filter(Boolean);
   const lines = [
     "You write the text of a one-page investment brief, in Hebrew, for Israeli investors who are considering joining Kappa Real Estate Investments in a US fix-and-flip deal.",
     "",
     `Property: ${address}`,
     `House: ${[facts.beds && `${facts.beds} bedrooms`, facts.baths && `${facts.baths} bathrooms`, facts.sqft && `${facts.sqft} sq ft`, facts.year && `built ${facts.year}`, facts.basement && `basement: ${facts.basement}`, facts.parking && `parking: ${facts.parking}`].filter(Boolean).join("; ") || "no details"}`,
     hood.name ? `Neighborhood: ${hood.name}` : "",
-    hood.summary ? `Neighborhood overview (from web sources): ${hood.summary}` : "No neighborhood research: write about the house and the city only, briefly.",
-    hood.highlights && hood.highlights.length ? `Highlights: ${hood.highlights.join(" | ")}` : "",
-    mk.price || mk.dom || mk.yoy ? `Local market (${[mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")}): median sale price ${mk.price || "?"}, median days on market ${mk.dom || "?"}, year over year ${mk.yoy || "?"}` : "",
+    about ? `Neighborhood overview (from web sources): ${about}` : "No neighborhood research: write about the house and the city only, briefly.",
+    points.length ? `Highlights: ${points.join(" | ")}` : "",
     "",
     `The deal's numbers appear separately on the page as cards (purchase with closing costs ${fmt(nums.buy)}, rehab ${fmt(nums.rehab)}, holding and financing ${fmt(nums.hold)}, expected sale price ${fmt(nums.sale)}, about ${nums.months} months). Do not repeat these numbers in the text, and do not mention profit or returns.`,
     "",
     "Write:",
     "- title: a short headline (up to 8 words) naming the neighborhood or city, e.g. “בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס”.",
     "- intro: 2 to 4 sentences: where the house is and why the location supports selling it after the renovation, based only on the information above.",
-    "- points: 3 to 4 short points about the location and the local market (access, employers, amenities, how fast homes sell and at what prices, with the date of the data).",
+    "- points: 3 to 4 short points about the location (access, employers, amenities, what draws buyers there).",
     "- basement and parking: the house's basement and parking in short Hebrew (e.g. “מרתף מלא, לא גמור”, “גראז' נפרד ל-2 רכבים”), or an empty string when unknown.",
     "",
-    "Rules: natural, professional Israeli Hebrew; keep place and street names in English letters; use only the facts given here and invent no numbers; no promises, guarantees or superlatives; do not describe who lives there (race, religion, origin, family status), crime, safety or schools.",
+    "Rules: natural, professional Israeli Hebrew; keep place and street names in English letters; use only the facts given here and invent no numbers; no promises, guarantees or superlatives; no market figures at all (prices, medians, days on the market, yearly changes): the page shows them in a block of their own; do not describe who lives there (race, religion, origin, family status), crime, safety or schools.",
     "Never name websites, apps or data sources (Homes.com, Zillow, Redfin, Realtor.com, Trulia, city or neighborhood guides…), and never write about the information itself: nothing about what a source says or doesn't say, how places are labelled, which figures are missing, or how a figure was measured (weekly, monthly). Leave out what isn't known, without saying so. Never write that a distance or a detail wasn't verified or measured (“לא אומת”, “לא נבדק”), and never mention another property's listing.",
     "Hebrew word order: start every sentence and every point with a Hebrew word; use English letters only for the proper names of streets, places and businesses.",
     "State every fact directly, as the brief's own words. Never say where a fact came from or that it was reported: no “לפי המודעה”, “על פי המודעה”, “לפי המקורות”, “לפי Zillow”, “המודעה מציינת”, “כפי שמופיע”, “מדווח”, “נטען”, and no mention of listings, ads, websites, sources or research. Leave out a fact rather than hedge it. This text goes to investors.",
@@ -596,7 +682,12 @@ const SCRUB = [
   [/\b(?:was|is)\s+reported\s+as\b/gi, "was"],
   // English, for the web research's overview
   [/(^|[.!?]\s+)(?:according to|per|as (?:stated|noted|listed|described) (?:in|on|by))\s+(?:the\s+)?(?:listings?|sources?|search results?|zillow|redfin|realtor\.com|website|data)[^,.]{0,40},\s*(\w)/gi, (m, a, c) => a + c.toUpperCase()],
-  [/(?:the\s+)?(?:listing|sources?)\s+(?:says|states|notes|mentions|indicates|indicate|describes)\s+(?:that\s+)?(\w)/gi, (m, c) => c.toUpperCase()],
+  // v154: "is described in the listing as near the park" → "is near the park"
+  [/\b(is|are|was|were)\s+(?:described|listed|shown|reported|advertised|identified|marketed)\s+(?:in|on|by)\s+(?:the\s+)?(?:\w+\s+)?(?:listings?|sources?|records?)\s+as\s+(?:being\s+)?/gi, "$1 "],
+  // v154: "The listing says that the roof is new." → "The roof is new." Only at the start of a sentence and before "that",
+  // where what's left is a sentence too. Any other ("The active listing describes a gutted interior") goes whole, below:
+  // it used to be cut in the middle, "The active A gutted interior".
+  [/(^|[.!?]\s+)(?:the\s+)?(?:(?:active|current|mls|sale|online)\s+)?(?:listing|sources?)\s+(?:says?|states?|notes?|mentions?|indicates?|reports?)\s+that\s+(\w)/gi, (m, a, c) => a + c.toUpperCase()],
 ];
 // v119: a sentence that names a website or talks about the sources or the data goes altogether (Arie: no
 // "Homes.com ממקם את הכתובת…", "המקורות אינם מציינים…"); a "…, ללא נתוני מרחק" clause goes too
@@ -609,7 +700,7 @@ const META_SENT = new RegExp(
     "מדריכי (?:ה)?(?:עיר|שכונות)",
     "(?:ה)?תיוג|מתויג|מתוייג",
     "אינ(?:ם|ו|ן|נה) מציינ|לא (?:מ)?צויי?[ןנ]|לא ידוע|נתון שבועי|חציון חודשי|נתונים חלקיים",
-    "\\b(?:sources?|listings?) (?:say|says|state|states|differ|vary|indicate|don't|do not)\\b",
+    "\\b(?:sources?|listings?) (?:says?|states?|differs?|vary|varies|indicates?|don't|do not|doesn't|does not|describes?|mentions?|notes?|shows?|lists?|reports?|calls?|places?|puts?|gives?|identif(?:y|ies))\\b",
     "\\b(?:named by|described by|according to|per the|guides?|labell?(?:ed|ing)|labels? (?:differ|vary)|not quantif\\w*|not stated|was reported|reported as|source reports?|sourced)\\b",
   ].join("|"),
   "i",
@@ -659,18 +750,25 @@ async function writeBriefHebrew(apiKey, ctx) {
   if (!out || !out.title) throw new Error("Claude's answer had no text");
   return {
     title: briefScrub(out.title),
-    intro: briefScrub(out.intro),
-    points: (Array.isArray(out.points) ? out.points : []).map(briefScrub).filter(Boolean).slice(0, 5),
+    intro: noMarket(briefScrub(out.intro), MK_HE),
+    points: (Array.isArray(out.points) ? out.points : []).map((x) => noMarket(briefScrub(x), MK_HE)).filter(Boolean).slice(0, 5),
     basement: briefScrub(out.basement),
     parking: briefScrub(out.parking),
   };
 }
 
-function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, brief, setBrief, setPub, apiKey, userEmail, onLog, onClose, onNote, onGoResearch, onGoNumbers, saveBrief, askBrief, removeBrief, googleOn }) {
+function InvestorBrief({ address, m, arv, holdMonths, fc, mgmt, rs, rec, sqft, yearBuilt, brief, setBrief, setPub, apiKey, userEmail, onLog, onClose, onNote, onGoResearch, onGoNumbers, saveBrief, askBrief, removeBrief, googleOn }) {
   const b = brief || {};
-  const nums = briefNumbersOf(m, arv, holdMonths);
-  const auto = briefFactsOf(rs, rec, sqft, yearBuilt);
+  // v154: the original estimate, or the forecast: chosen before it goes out
+  const first = briefNumbersOf(m, arv, holdMonths);
+  const later = briefNumbersFc(fc);
+  const two = briefTwo(first, later);
+  const pick = two ? (b.nums === "fc" || b.nums === "uw" ? b.nums : "") : "uw";
+  const nums = pick === "fc" ? later : first;
+  const auto = briefFactsOf(rs, rec, sqft, yearBuilt, mgmt);
+  const ownHome = (mgmt && mgmt.compHome) || {};
   const facts = { ...auto, ...(b.facts || {}) };
+  ["beds", "baths"].forEach((k) => num(ownHome[k]) > 0 && (facts[k] = auto[k])); // typed on the house: that one
   const [street, city] = splitAddress((address || "").trim());
   const mk = rsMarket(rs && rs.hood && rs.hood.market);
   const hasMarket = !!(mk.price || mk.dom || mk.yoy);
@@ -689,12 +787,12 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   })() || BRIEF_CONTACT_DEFAULT;
   // v150: every change is made on the brief as it is at that moment, so one made while Claude writes isn't put back
   const touched = useRef(false);
-  const change = (fn) => {
+  const change = (fn, typed) => {
     touched.current = true;
-    setBrief(fn);
+    setBrief(fn, typed);
   };
   const set = (k, v) => change((cur) => ({ ...cur, [k]: v }));
-  const setFact = (k, v) => change((cur) => ({ ...cur, facts: { ...(cur.facts || {}), [k]: v } }));
+  const setFact = (k, v) => change((cur) => ({ ...cur, facts: { ...(cur.facts || {}), [k]: v } }), k === "beds" || k === "baths" ? k : "");
   // v129: off unless it is ticked for this deal (Arie, Dec 2026: no more costs on the brief than these three)
   const showSell = b.showSell === true;
   const showMarket = hasMarket && b.showMarket !== false;
@@ -810,10 +908,10 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   const diffText = diff ? listAnd(diff.filter((x) => x.was === undefined).map((x) => x.l)) : "";
   const same = isUp && (diff ? !diff.length : pub.ck ? pub.ck === ck : briefOldKey(pub, payload));
   const asOf = (on && on.found && on.data && on.data.d) || (pub && (pub.d || String(pub.at || "").slice(0, 10))) || "";
-  const missing = briefMissing(m, arv, holdMonths);
-  const flags = briefFlags(b, facts);
+  const missing = briefMissing(pick === "fc" ? nums : { ...nums, rehab: m.repair }, pick === "fc" ? nums.buy : m.purchase);
+  const flags = briefFlags(b, facts, showMarket ? [mk.price, [mk.area, rsMonth(mk.asOf)].filter(Boolean).join(", ")].filter(Boolean).join(", ") : "");
   const nFlags = Object.values(flags).reduce((t, x) => t + x.length, 0);
-  const canPublish = canSave && hasText && !missing.length && !busy && !work;
+  const canPublish = canSave && hasText && !missing.length && !!pick && !busy && !work;
   const publish = async () => {
     setWork("save");
     setPubErr("");
@@ -853,7 +951,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   }, []);
   const shortUrl = isUp ? (flipOk ? `${FLIP_SITE}?b=${pub.id}` : `${briefPage()}?b=${pub.id}`) : "";
   // without a Google sign-in, or when n8n can't save it, the long link (everything in it) still works
-  const longOk = hasText && !missing.length && !!link;
+  const longOk = hasText && !missing.length && !!pick && !!link;
   const shareLink = shortUrl || (longOk && (!canSave || pubErr) ? link : "");
   const ready = !!shareLink && !busy;
   const pdfReady = longOk && !busy;
@@ -875,7 +973,8 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   };
   // the WhatsApp message: what the deal is, in a few lines, then the short link. v150: the figures of the version the
   // link shows (the numbers here may have moved on); when that isn't known, no figures
-  const total = nums.buy + nums.rehab + nums.hold + (showSell ? nums.sell : 0);
+  const totalOf = (x) => x.buy + x.rehab + x.hold + (showSell ? x.sell : 0);
+  const total = totalOf(nums);
   const shown = !shortUrl || same ? payload : on && on.found && on.data ? on.data : null;
   const waText = [
     `*${(shown ? shown.t : b.title) || "הזדמנות השקעה"}*`,
@@ -896,13 +995,20 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     onClose();
   };
   const numRows = [
-    ["Purchase, with closing costs", nums.buy],
-    [nums.pm ? "Rehab, with project management" : "Rehab", nums.rehab],
-    ["Holding and financing", nums.hold],
-    ["Selling costs", nums.sell, "showSell"],
-    ["Total costs", total, "total"],
-    ["Expected sale price (ARV)", nums.sale],
+    ["Purchase, with closing costs", (x) => fmt(x.buy)],
+    [first.pm || (two && later.pm) ? "Rehab, with project management" : "Rehab", (x) => fmt(x.rehab)],
+    ["Holding and financing", (x) => fmt(x.hold)],
+    ["Selling costs", (x) => fmt(x.sell), "showSell"],
+    ["Total costs", (x) => fmt(totalOf(x)), "total"],
+    ["Expected sale price (ARV)", (x) => fmt(x.sale)],
+    ["How long the deal takes", (x) => (x.months ? `${x.months} month${x.months === 1 ? "" : "s"}` : "—")],
   ];
+  const sets = two
+    ? [
+        ["uw", "Original estimate", "Flip analysis", first],
+        ["fc", "Forecast now", fc.name || "today's numbers", later],
+      ]
+    : [["uw", "", "", first]];
   const spin = <span className="ib-spin" />;
   const st = busy ? (
     <React.Fragment>{spin} Claude is writing the text in Hebrew…</React.Fragment>
@@ -914,6 +1020,8 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
     apiKey ? "No text yet." : "Write the headline and the text below, then create the link."
   ) : missing.length && !isUp ? (
     <span className="ib-st bad">Can't be sent yet: {listAnd(missing)} missing</span>
+  ) : !pick && !(isUp && same) ? (
+    <span className="ib-st warn">Choose which numbers investors see, below</span>
   ) : !canSave ? (
     "Connect Google for a short link; the long link works meanwhile."
   ) : isUp ? (
@@ -930,7 +1038,22 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
   const Flag = ({ k }) =>
     (flags[k] || []).map((x, i) => (
       <span className="ib-flag" key={i}>
-        <Icon name="alert" size={13} /> <span>{x.why} {x.what && <bdi dir="rtl">“{x.what}”</bdi>}</span>
+        <Icon name="alert" size={13} />{" "}
+        <span>
+          {x.why} {x.what && <bdi dir="rtl">“{x.what}”</bdi>}{" "}
+          {x.mk && x.i != null && (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={(e) => {
+                e.preventDefault();
+                set("points", (b.points || []).filter((_, j) => j !== x.i));
+              }}
+            >
+              Take this point out
+            </button>
+          )}
+        </span>
       </span>
     ));
   return (
@@ -1022,7 +1145,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
               )}
             </div>
           )}
-          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF of the same page. The numbers are the Flip analysis's as they are now. Nothing here reaches an investor until you create or update the link.</p>
+          <p className="ib-hint">A one-page brief in Hebrew for investors: a link that opens on a phone, and a PDF of the same page. The numbers are {two ? "the original estimate's or the forecast's, as you choose below" : "the Flip analysis's as they are now"}. Nothing here reaches an investor until you create or update the link.</p>
           {!rs && (
             <div className="rs-warn">
               <Icon name="alert" size={14} /> No web research for this address yet, so there's no neighborhood overview to write from.{" "}
@@ -1097,7 +1220,7 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
                 <label className="ib-f ib-wide" key={k}>
                   <span>{l}</span>
                   <input dir="rtl" value={b[k] || ""} onChange={(e) => set(k, e.target.value)} disabled={busy} placeholder="לא מופיע בעמוד" />
-                  {!b[k] && en && <em className="ib-en">Research: {en}</em>}
+                  {!b[k] && en && <em className="ib-en">What's known: {en}</em>}
                   <Flag k={k} />
                 </label>
               ))}
@@ -1106,23 +1229,44 @@ function InvestorBrief({ address, m, arv, holdMonths, rs, rec, sqft, yearBuilt, 
           <div className="ib-sec">
             <div className="ib-sec-h">
               <b>The numbers</b>
-              <span className="ib-mut">from the Flip analysis</span>
+              {!two && <span className="ib-mut">from the Flip analysis</span>}
             </div>
-            {numRows.map(([l, v, opt]) => (
-              <div className={"ib-num" + (opt === "showSell" && !showSell ? " off" : "") + (opt === "total" ? " ib-total" : "")} key={l}>
-                {opt === "showSell" ? (
-                  <label className="ib-chk">
-                    <input type="checkbox" checked={showSell} onChange={(e) => set("showSell", e.target.checked)} /> {l}
-                  </label>
-                ) : (
-                  <span>{l}</span>
-                )}
-                <b>{fmt(v)}</b>
+            {/* v154: bought already: the estimate it was bought on next to the forecast, and one of them goes out */}
+            {two && !pick && (
+              <div className="rs-warn">
+                <Icon name="alert" size={14} /> <span>The forecast isn't the estimate this deal was bought on. Choose which numbers investors see.</span>
               </div>
-            ))}
-            <div className="ib-num">
-              <span>How long the deal takes</span>
-              <b>{nums.months ? `${nums.months} month${nums.months === 1 ? "" : "s"}` : "—"}</b>
+            )}
+            <div className={two ? "ib-nums two" : "ib-nums"} role={two ? "radiogroup" : undefined} aria-label={two ? "Which numbers investors see" : undefined}>
+              {two && (
+                <div className="ib-num ib-num-h">
+                  <span>Investors see</span>
+                  {sets.map(([k, l, from]) => (
+                    <label key={k} className={pick === k ? "on" : ""}>
+                      <span>
+                        <input type="radio" name="ib-nums" checked={pick === k} onChange={() => set("nums", k)} /> {l}
+                      </span>
+                      <em>{from}</em>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {numRows.map(([l, v, opt]) => (
+                <div className={"ib-num" + (opt === "showSell" && !showSell ? " off" : "") + (opt === "total" ? " ib-total" : "")} key={l}>
+                  {opt === "showSell" ? (
+                    <label className="ib-chk">
+                      <input type="checkbox" checked={showSell} onChange={(e) => set("showSell", e.target.checked)} /> {l}
+                    </label>
+                  ) : (
+                    <span>{l}</span>
+                  )}
+                  {sets.map(([k, , , x]) => (
+                    <b key={k} className={two && pick && pick !== k ? "no" : undefined}>
+                      {v(x)}
+                    </b>
+                  ))}
+                </div>
+              ))}
             </div>
             {showSell ? null : <div className="ib-mut ib-note">Without the selling costs, sale price less the other costs reads higher than the deal's profit.</div>}
           </div>

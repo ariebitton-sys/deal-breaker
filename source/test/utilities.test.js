@@ -66,12 +66,14 @@ async function healthText(t) {
   await t.sleep(40);
   await t.settle(10);
   assert(t.geoCalls.some((u) => /geocoding\.geo\.census\.gov\/geocoder\/geographies\/onelineaddress\?address=4623%20Carrollton%20Ave/.test(u) && /format=jsonp/.test(u)), "Census geocoder called with JSONP");
-  assert(t.geoCalls.some((u) => /FeatureServer\/26\/query\?geometry=-86.1419,39.8393/.test(u)), "electric territory queried at the property's point");
+  assert(t.geoCalls.some((u) => /Electric_Retail_Service_Territories_HIFLD\/FeatureServer\/0\/query\?geometry=-86.1419,39.8393/.test(u)), "electric territory queried at the property's point");
   assert(t.geoCalls.some((u) => /Water_System_Boundaries/.test(u)) && t.geoCalls.some((u) => /SolidWaste/.test(u)), "water and Indianapolis trash maps queried");
   assert(/AES Indiana/.test(row(t, "Electric").textContent) && /Service-area map, verify/.test(row(t, "Electric").textContent), "electric: AES Indiana from the map");
   assert(/Citizens Energy Group/.test(row(t, "Gas").textContent) && /Citizens Energy Group/.test(row(t, "Water").textContent), "gas and water: Citizens Energy Group");
   assert(/Citizens Energy Group/.test(row(t, "Sewer").textContent) && /City default/.test(row(t, "Sewer").textContent), "sewer: Citizens by Indianapolis rule");
   assert(/City of Indianapolis/.test(row(t, "Trash").textContent) && /LRS \(Lakeshore Recycling Systems\), district 7, pickup on Tuesday/.test(row(t, "Trash").textContent), "trash: hauler, district and day from the city map");
+  assert(row(t, "Trash").textContent.match(/district 7/g).length === 1, "v154: said once, not twice");
+  assert(!t.geoCalls.some((u) => /nasa\.gov|Hp6G80Pky0om7QvQ|Natural_Gas_Territories_Ohio/.test(u)), "v154: the servers that are gone aren't asked, nor Ohio's map in Indiana");
   const startLink = row(t, "Gas").querySelector("a");
   assert(startLink && startLink.href === "https://www.citizensenergygroup.com/My-Account/Start-Stop-Transfer?Type=Start", "Citizens start link");
   assert(/Added 4 tasks to Under contract and 2 to On market/.test(utilCard(t).textContent), "tasks added message");
@@ -149,11 +151,11 @@ async function healthText(t) {
       },
     },
     layers: {
-      "maps.nccs.nasa.gov/26": [
+      "electric-map": [
         { name: "CITY OF CLEVELAND - (OH)", customers: 74000 },
         { name: "CLEVELAND ELECTRIC ILLUM CO", customers: 750000 },
       ],
-      "maps.nccs.nasa.gov/29": [{ name: "EAST OHIO GAS CO", total_cust: 1200000 }],
+      "gas-map": [{ name: "EAST OHIO GAS CO", total_cust: 1200000 }],
       "services.arcgis.com/Water_System_Boundaries": [{ PWS_Name: "CLEVELAND PWS", Population_Served_Count: 1300000 }],
     },
   };
@@ -284,6 +286,30 @@ async function healthText(t) {
   assert(iel.id === "aes-indiana" && iel.via === "NREL", "electric: AES Indiana from NREL data");
   assert(!t6.geoCalls.some((u) => /PUCO/.test(u)), "no PUCO query outside Ohio");
   assert(t6.errors.length === 0, "no errors " + t6.errors.join(" | "));
+
+  console.log("11. v154: around Indianapolis, the companies under the names the federal maps still have");
+  const WHI_GEO = {
+    census: { result: { addressMatches: [{ matchedAddress: "236 SAMPLE CT, WHITELAND, IN, 46184", coordinates: { x: -86.08, y: 39.55 }, addressComponents: { city: "WHITELAND", state: "IN", zip: "46184" }, geographies: { "Incorporated Places": [{ NAME: "Whiteland town", BASENAME: "Whiteland" }], Counties: [{ NAME: "Johnson County", BASENAME: "Johnson" }] } }] } },
+    layers: {
+      "electric-map": [{ NAME: "JOHNSON COUNTY RURAL E M C", CUSTOMERS: 30232 }, { NAME: "DUKE ENERGY INDIANA, LLC", CUSTOMERS: 881328 }],
+      "gas-map": [{ NAME: "INDIANA GAS AND ELECTRIC", TOTAL_CUST: 586824, TELEPHONE: "(866) 705-2801", WEBSITE: "www.ingande.com" }],
+    },
+  };
+  const t8 = await boot({ drive: makeDrive(), settings: {}, geo: WHI_GEO });
+  const wh = await t8.win.findUtilities("236 Sample Ct, Whiteland, IN 46184");
+  const hb = (type) => wh.items.find((x) => x.type === type);
+  assert(hb("electric").id === "duke-in" && hb("electric").phone === "800-521-2232" && hb("electric").alt.length === 1, "electric: Duke Energy Indiana, with its phone; the smaller one as the alternative");
+  assert(hb("gas").id === "centerpoint-in" && hb("gas").name === "CenterPoint Energy" && hb("gas").phone === "800-227-1376", "gas: CenterPoint Energy, not the old Indiana Gas with its old phone");
+  assert(t8.win.utilityTasks(wh).buy.some((x) => /^CenterPoint Energy: start gas in the LLC's name/.test(x.label) && /centerpointenergy\.com/.test(x.url)), "and its task leads to its own site");
+
+  console.log("12. v154: a server that is down doesn't hold the lookup");
+  const slow = new Promise(() => {});
+  const t0 = Date.now();
+  const got = await t8.win.utilTogether([slow, Promise.resolve([{ name: "A" }]), Promise.reject(new Error("down"))], 120);
+  assert(got[0] === null && got[1][0].name === "A" && got[2] === null && Date.now() - t0 < 1500, "the ones that answered are used soon after the first");
+  const all = await t8.win.utilTogether([Promise.resolve(null), Promise.resolve([])], 120);
+  assert(all[0] === null && Array.isArray(all[1]), "none of them has anything: it waits for all");
+  assert(t8.errors.length === 0, "no errors " + t8.errors.join(" | "));
   console.log("\nALL UTILITIES TESTS PASSED");
   process.exit(0);
 })().catch((e) => {

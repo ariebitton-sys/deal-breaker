@@ -23,7 +23,58 @@ function cmpStats(comps, sqft, k = SL_SIZE) {
   if (!v.length) return null;
   const per = v.map((c) => num(c.price) / num(c.sqft));
   const mean = (x) => x.reduce((a, b) => a + b, 0) / x.length;
-  return { n: per.length, avg: mean(per), lo: Math.min(...per), hi: Math.max(...per), value: num(sqft) > 0 ? Math.round(mean(v.map((c) => slAt(c.price, c.sqft, sqft, k))) / 1000) * 1000 : null };
+  const at = num(sqft) > 0 ? v.map((c) => slAt(c.price, c.sqft, sqft, k)) : [];
+  const K = (x) => Math.round(x / 1000) * 1000;
+  return { n: per.length, avg: mean(per), lo: Math.min(...per), hi: Math.max(...per), value: at.length ? K(mean(at)) : null, vlo: at.length ? K(Math.min(...at)) : null, vhi: at.length ? K(Math.max(...at)) : null };
+}
+// v154: the ones far from the rest: of four or more, those that come to less than 0.6 of the middle one, or more than 1.6
+// (on the deals so far, houses that fit were between 0.75 and 1.26 of it). list: [{ worth, … }], each at this house's size
+const CMP_FAR = [0.6, 1.6];
+function cmpFar(list) {
+  const v = (list || []).filter((r) => r.worth > 0);
+  if (v.length < 4) return [];
+  const mid = slMid(v.map((r) => r.worth));
+  const out = v.filter((r) => r.worth < mid * CMP_FAR[0] || r.worth > mid * CMP_FAR[1]);
+  return out.length * 2 < v.length ? out : []; // half of them apart: there is no "rest"
+}
+// v154: one line under the estimates: is the ARV supported, and by what. st: by the comps (cmpStats), rec: by the recorded
+// sales (slRange), far: the comps far from the rest, rest: what the comps come to without them.
+function cmpVerdict({ arv, st, rec, far = [], rest = 0 }) {
+  const x = num(arv);
+  const A = st && st.value ? st : null;
+  if (!(x > 0)) return null;
+  if (!A && !rec) return { tone: "na", head: "Nothing to check the ARV against yet", text: "Add sold houses that are like this one." };
+  const off = (v) => (x - v) / v;
+  const by = (d) => (Math.abs(d) < 0.005 ? "the same as" : `${Math.max(1, Math.round(Math.abs(d) * 100))}% ${d > 0 ? "above" : "below"}`);
+  const mine = A ? (A.n === 1 ? "your only comp" : `your ${A.n} comps`) : "";
+  // 0: at or below it (5% is within what two buyers would differ by), 1: a little above, 2: well above
+  const level = (v) => (off(v) <= 0.05 ? 0 : off(v) <= 0.12 ? 1 : 2);
+  const b = rec ? (off(rec.mid) <= 0.05 ? 0 : x <= rec.hi ? 1 : 2) : null;
+  const both = (a) => {
+    const all = [a, b].filter((v) => v != null);
+    return Math.max(...all) === 0 ? 0 : Math.min(...all) === 2 ? 2 : 1;
+  };
+  const s = both(A ? level(A.value) : null);
+  // another answer without the comps that are far from the rest: then they don't give one
+  const shaky = !!A && far.length > 0 && rest > 0 && both(level(rest)) !== s;
+  const apart = A && rec ? Math.abs(A.value - rec.mid) / Math.min(A.value, rec.mid) : 0;
+  const split = apart > 0.25;
+  const few = !rec && A.n < 3;
+  const head = few
+    ? `${A.n === 1 ? "One comp is" : "Two comps are"} too few to tell if the ARV is supported`
+    : shaky
+      ? "The comps don't settle the ARV"
+      : s === 0
+        ? `The ARV is supported${split ? ", but the two estimates disagree" : ""}`
+        : s === 1
+          ? "The ARV is optimistic"
+          : "The ARV isn't supported";
+  const text = [
+    `${fmt(x)} is ${[A && `${by(off(A.value))} ${mine}`, rec && `${by(off(rec.mid))} the recorded sales${b === 1 ? ", inside their range" : b === 2 ? ", above their range" : ""}`].filter(Boolean).join(" and ")}.`,
+    split ? `The estimates are ${Math.round(apart * 100)}% apart, so look at the comps before you rely on either.` : "",
+    far.length ? `${far.length === 1 ? "One comp is" : `${far.length} comps are`} far from the rest: ${listAnd(far.map((r) => splitAddress(r.c.address)[0]))}.${rest > 0 ? ` Without ${far.length === 1 ? "it" : "them"} the comps say ${fmt(rest)}${shaky ? `, and the ARV is ${by(off(rest))} that` : ""}.` : ""}` : "",
+  ];
+  return { tone: few ? "na" : shaky ? "warn" : s === 2 ? "bad" : s === 1 || split ? "warn" : "ok", head, text: text.filter(Boolean).join(" ") };
 }
 // ---------- v133: where they are ----------
 // Each address is looked up once (cmpPlace: the Census geocoder, then the county's lot) and kept in this browser.
@@ -43,10 +94,11 @@ const cmpWhere = (addr, home) => {
   const city = splitAddress(String(home || "").trim())[1].replace(/\s*\b\d{5}(-\d{4})?\s*$/, "").trim();
   return a.includes(",") || !city ? a : `${a}, ${city}`;
 };
-const cmpTried = new Set(); // not found in this session: not asked again until the app is opened again
+const cmpTried = new Set(); // not found in this session: asked again with Try again (v154), or when the app is opened again
 function useCompPlaces(list) {
   const [got, setGot] = useState(() => cmpRead(CMP_PLACE_KEY));
   const [busy, setBusy] = useState(0);
+  const [again, setAgain] = useState(0);
   const todoKey = list.join("|");
   useEffect(() => {
     let stop = false;
@@ -81,8 +133,12 @@ function useCompPlaces(list) {
       stop = true;
       clearTimeout(timer);
     };
-  }, [todoKey]);
-  return { of: (a) => (a && got[a]) || null, busy };
+  }, [todoKey, again]);
+  const retry = () => {
+    list.forEach((a) => cmpTried.delete(a));
+    setAgain((n) => n + 1);
+  };
+  return { of: (a) => (a && got[a]) || null, busy, retry };
 }
 // the roads, tracks and industrial property around the house (cmpArea), kept in this browser for two months
 function useCompArea(place) {
@@ -140,7 +196,7 @@ function cmpSpread(items, size) {
 // rows: the comps in the table's order, each { c, n, at, mi }; the pins carry the table's numbers
 const CMP_NEAR_MI = 1;
 const CMP_V_COLOR = { strong: "#0F766E", fair: "#B45309", weak: "#64748B" };
-function CompsMap({ home, homeAt, rows, busy, missing, area, sales }) {
+function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
   const box = useRef(null);
   const mapRef = useRef(null);
   const [err, setErr] = useState("");
@@ -301,6 +357,11 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales }) {
         {far > 0 && <em>{`${cmpN(far, "house is", "houses are")} farther away: zoom out to see ${far === 1 ? "it" : "them"}`}</em>}
         {!busy && !homeAt && <em>This house wasn't found on the map</em>}
         {!busy && missing.length > 0 && <em title={missing.join("\n")}>{missing.length === 1 ? `${splitAddress(missing[0])[0]} wasn't found on the map` : `${missing.length} houses weren't found on the map`}</em>}
+        {!busy && (!homeAt || missing.length > 0) && retry && (
+          <button className="link-btn" onClick={retry}>
+            Try again
+          </button>
+        )}
       </div>
       {err ? <div className="pt-empty">{err}</div> : <div className="dmap-box" ref={box} aria-label="Map of this house and the sold houses" />}
     </section>
@@ -322,11 +383,15 @@ function CompFacts({ f, set, hint }) {
   );
 }
 
-function CompForm({ start, onSave, onCancel }) {
+function CompForm({ start, taken, onSave, onCancel }) {
   const [f, setF] = useState({ ...CMP_BLANK, ...start });
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const month = /^\d{4}-\d{2}$/.test(f.date || "");
-  const ok = f.address.trim() && num(f.price) > 0;
+  // v154: a sale without a date can't be told from an old one, so the date is needed too
+  const need = [!f.address.trim() && "the address", !(num(f.price) > 0) && "the sold price", !f.date && "the date it sold"].filter(Boolean);
+  const twin = !need.length && taken ? taken(f) : null;
+  const wrong = cmpAhead(f.date) ? `${cmpDate(f.date)} is still ahead. Check the date it sold.` : twin ? `This sale is in your comps already: ${twin.address}.` : "";
+  const ok = !need.length && !wrong;
   const save = () => {
     if (!ok) return;
     const url = f.url.trim();
@@ -353,7 +418,7 @@ function CompForm({ start, onSave, onCancel }) {
         <TextIn label="Notes" value={f.note} onChange={set("note")} placeholder="Same street, bigger lot" style={{ gridColumn: "span 2" }} />
       </div>
       <div className="cmp-form-a">
-        {!ok && <span>Add the address and the sold price.</span>}
+        {!ok && <span className={wrong ? "cmp-form-w" : undefined}>{wrong || `Add ${listAnd(need)}.`}</span>}
         <button style={btnGhost()} onClick={onCancel}>
           Cancel
         </button>
@@ -365,15 +430,63 @@ function CompForm({ start, onSave, onCancel }) {
   );
 }
 
+// ---------- v154: the house's facts, typed by hand ----------
+// One form and one place to keep them (mgmt.compHome), opened from Comps and from Property data. What is typed here wins on
+// every screen; an empty line goes back to what the email, the web or the county says. more: the web's other lines, as text.
+const HF_MORE = [["parking", "Parking"], ["property_type", "Type"], ["construction", "Construction"], ["foundation", "Foundation"], ["heating", "Heating"], ["cooling", "Cooling"], ["roof", "Roof"], ["hoa_monthly", "HOA"]];
+function HouseForm({ auto, own, more, onSave, onCancel }) {
+  const [f, setF] = useState(() => ({ style: "", levels: "", base: "", fin: "", gar: "", garKind: "", beds: 0, baths: 0, lot: 0, sub: "", ...own, txt: { ...((own && own.txt) || {}) } }));
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const setTxt = (k) => (v) => setF((x) => ({ ...x, txt: { ...x.txt, [k]: v } }));
+  const save = () => {
+    const out = {};
+    Object.keys(f).forEach((k) => {
+      if (k === "txt") return;
+      const v = typeof f[k] === "string" ? f[k].trim() : f[k];
+      if (v && v !== auto[k]) out[k] = v;
+    });
+    const txt = {};
+    Object.keys(f.txt).forEach((k) => {
+      const v = String(f.txt[k] || "").trim();
+      if (v && !(more && v === more[k])) txt[k] = v;
+    });
+    if (Object.keys(txt).length) out.txt = txt;
+    onSave(Object.keys(out).length ? out : null);
+  };
+  return (
+    <div className="cmp-form" onKeyDown={(e) => (e.key === "Escape" ? onCancel() : e.key === "Enter" && e.target.tagName === "INPUT" ? save() : null)}>
+      <div className="cmp-form-g">
+        <Field label="Beds" value={num(f.beds) || num(auto.beds)} onChange={set("beds")} />
+        <Field label="Baths" value={num(f.baths) || num(auto.baths)} onChange={set("baths")} step={0.5} />
+        <CompFacts f={f} set={set} hint={auto} />
+        <Field label="Lot, sq ft" value={num(f.lot) || num(auto.lot)} onChange={set("lot")} step={500} />
+        <TextIn label="Subdivision" value={f.sub} onChange={set("sub")} placeholder={auto.sub || "Not known"} />
+        {more && HF_MORE.map(([k, l]) => <TextIn key={k} label={l} value={f.txt[k] || ""} onChange={setTxt(k)} placeholder={more[k] || "Not known"} />)}
+      </div>
+      <div className="cmp-form-a">
+        <span>What you type here is used on every screen. {more ? "The square feet and the year built are in the Property card." : "Its size and year built are in Property data."}</span>
+        <button style={btnGhost()} onClick={onCancel}>
+          Cancel
+        </button>
+        <button style={btnPrimary()} onClick={save}>
+          Save
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------- v134: this house, as the comps are matched to it ----------
 function CompHome({ home, own, onSave, onGo, researched, last }) {
-  const [f, setF] = useState(null);
+  const [edit, setEdit] = useState(false);
   const h = home.facts;
+  // v154: where the sources say something else, it's written next to the number that is used
+  const bb = home.bb || {};
   const rows = [
     ["Style", h.style],
     ["Levels", h.levels],
-    ["Bedrooms", num(h.beds) || ""],
-    ["Bathrooms", num(h.baths) || ""],
+    ["Bedrooms", num(h.beds) || "", bb.beds && hfSaid(bb.beds)],
+    ["Bathrooms", num(h.baths) || "", bb.baths && hfSaid(bb.baths)],
     ["Basement", cmpBaseText(h)],
     ["Garage", cmpGarText(h)],
     ["Year built", num(h.year) ? `${h.yearAbout ? "about " : ""}${num(h.year)}` : ""],
@@ -387,55 +500,36 @@ function CompHome({ home, own, onSave, onGo, researched, last }) {
   const by = { Levels: "levels", Basement: "base", Garage: "gar", "Year built": "year", "Square feet": "sqft" };
   const is09 = (l) => (home.from09 || []).includes(by[l]);
   const miss = rows.filter((r) => !r[1]).length;
-  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const start = () => setF({ style: "", levels: "", base: "", fin: "", gar: "", garKind: "", beds: 0, baths: 0, lot: 0, sub: "", ...own });
-  const save = () => {
-    const out = {};
-    Object.keys(f).forEach((k) => {
-      const v = typeof f[k] === "string" ? f[k].trim() : f[k];
-      if (v && v !== home.auto[k]) out[k] = v;
-    });
-    onSave(Object.keys(out).length ? out : null);
-    setF(null);
-  };
   return (
     <section className="dcard cmp-home">
       <div className="dcard-h">
         <Icon name="home" size={18} />
         This house
-        {!f && (
-          <button className="link-btn dcard-r" onClick={start}>
+        {!edit && (
+          <button className="link-btn dcard-r" onClick={() => setEdit(true)}>
             Edit
           </button>
         )}
       </div>
-      {f ? (
-        <div className="cmp-form">
-          <div className="cmp-form-g">
-            <CompFacts f={f} set={set} hint={home.auto} />
-            <Field label="Beds" value={num(f.beds) || num(home.auto.beds)} onChange={set("beds")} />
-            <Field label="Baths" value={num(f.baths) || num(home.auto.baths)} onChange={set("baths")} step={0.5} />
-            <Field label="Lot, sq ft" value={num(f.lot) || num(home.auto.lot)} onChange={set("lot")} step={500} />
-            <TextIn label="Subdivision" value={f.sub} onChange={set("sub")} placeholder={home.auto.sub || "Not known"} />
-          </div>
-          <div className="cmp-form-a">
-            <span>Its size and year built are in Property data.</span>
-            <button style={btnGhost()} onClick={() => setF(null)}>
-              Cancel
-            </button>
-            <button style={btnPrimary()} onClick={save}>
-              Save
-            </button>
-          </div>
-        </div>
+      {edit ? (
+        <HouseForm
+          auto={home.auto}
+          own={own}
+          onSave={(v) => {
+            onSave(v);
+            setEdit(false);
+          }}
+          onCancel={() => setEdit(false)}
+        />
       ) : (
         <div className="dcard-b">
           <dl className="cmp-facts">
-            {rows.map(([l, v]) => (
+            {rows.map(([l, v, said]) => (
               <div key={l}>
                 <dt>{l}</dt>
                 <dd className={v ? "" : "none"}>
                   {v || "Not known"}
+                  {said && <small className="cmp-said">{said}</small>}
                   {v && is09(l) && <small title={["From the county's house records of June 2009. Check it if the house was changed since.", "From the county's current records.", "From the federal list of houses. Check it against the listing."][l === "Basement" && home.src === 1 ? 2 : home.src || 0]}>{SL_SRC[l === "Basement" && home.src === 1 ? 2 : home.src || 0]}</small>}
                 </dd>
               </div>
@@ -471,7 +565,9 @@ function CompAround({ place, area, busy, retry, address, look, onLook }) {
       const near = cmpNearest(at, area.roads.filter((r) => r.c === "main"));
       const hwy = cmpNearest(at, area.roads.filter((r) => r.c === "hwy"));
       const road = (r, w) => r.n || w;
-      rows.push(["Main road", on ? "warn" : "ok", on ? `It stands on ${road(on, "a main road")}` : near ? `Not on one. The nearest is ${near.n ? `${near.n}, ` : ""}${mi(near.m)} away` : "None within 0.9 mi"]);
+      // v154: outside Indiana the map has only the state roads, so not standing on one of them isn't an all clear
+      if (!on && !area.all) rows.push(["Main road", "na", `Not known: the city's streets aren't on this map.${near ? ` The nearest state road is ${near.n ? `${near.n}, ` : ""}${mi(near.m)} away` : " No state road within 0.9 mi"}`]);
+      else rows.push(["Main road", on ? "warn" : "ok", on ? `It stands on ${road(on, "a main road")}` : near ? `Not on one. The nearest is ${near.n ? `${near.n}, ` : ""}${mi(near.m)} away` : "None within 0.9 mi"]);
       rows.push(["Highway", hwy && hwy.m < 400 ? "warn" : "ok", hwy ? `${road(hwy, "A highway")}, ${mi(hwy.m)} away` : "None within 0.9 mi"]);
     } else rows.push(["Roads", "na", "The road map didn't answer"]);
     if (area.rail) {
@@ -551,7 +647,7 @@ function CompChecks({ g }) {
   );
 }
 
-function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, openAttachment, connected, uploading, onGo }) {
+function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploadDoc, openAttachment, connected, uploading, onGo }) {
   const [edit, setEdit] = useState(null); // "new" or a comp's id
   const [open, setOpen] = useState(null); // the comp whose checks are open
   const [drag, setDrag] = useState(false);
@@ -579,16 +675,22 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
   const roads = area && area.roads;
   const homeOn = homeAt && roads ? cmpOnRoad(homeAt, address, roads) : null;
   const busy = places.busy > 0 || around.busy;
-  const graded = comps.map((c) => {
+  const some = !!(area && !area.all); // only the state roads are on this map
+  const graded = comps.map((c, i) => {
     const w = where(c);
     const pl = places.of(w);
     const at = pl ? pl.at : null;
     const mi = homeAt && at ? cmpMiles(homeAt, at) : null;
-    const x = { mi, roads: !!roads, homeOn, between: homeAt && at && roads ? cmpBetween(homeAt, at, roads) : [], on: at && roads ? cmpOnRoad(at, c.address, roads) : null };
+    const x = { mi, roads: !!roads, some, homeOn, between: homeAt && at && roads ? cmpBetween(homeAt, at, roads) : [], on: at && roads ? cmpOnRoad(at, c.address, roads) : null };
     const hit = slMatch(c, sales.list);
     const f = cmpFactsOf(hit ? { sub: hit.s.sub, ...(hit.s.later ? { later: hit.s.later } : {}), ...(hit.s.before ? { before: hit.s.before } : {}), ...c } : c, pl);
     const g = cmpGrade(me.facts, f, x);
-    return { c, f, hit, at, mi, g, where: w, used: cmpUsed(c, g) };
+    // v154: the same sale further up the list: it counts once
+    const twin = comps.slice(0, i).find((o) => slTwice(o, c)) || null;
+    // v154: the county's size, when it's far from the listing's: the price per foot rests on it
+    const rec = hit && num(hit.s.sqft) ? hit.s : pl && pl.house && num(pl.house.sqft) ? pl.house : null;
+    const size2 = rec && num(c.sqft) > 0 && Math.abs(num(rec.sqft) / num(c.sqft) - 1) > 0.15 ? { v: num(rec.sqft), src: rec.src || 0 } : null;
+    return { c, f, hit, at, mi, g, where: w, twin, size2, used: cmpUsed(c, g, twin), worth: slAt(c.price, f.sqft, size, k) };
   });
   // the best matches first (by date alone until every house is checked, so rows don't jump)
   const rank = { strong: 0, fair: 1, weak: 2 };
@@ -597,17 +699,21 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
     .map((r, i) => ({ ...r, n: i + 1 }));
   const used = rows.filter((r) => r.used);
   const st = cmpStats(used.map((r) => r.f), size, k);
+  const far = cmpFar(used);
+  const near = far.length ? cmpStats(used.filter((r) => !far.includes(r)).map((r) => r.f), size, k) : null;
   const [rec, older] = useMemo(
     () => {
       if (!homeAt || !sales.list) return [[], []];
-      const a = { list: sales.list, h: me.facts, homeAt, homeOn, roads, address, comps, k };
+      const a = { list: sales.list, h: me.facts, homeAt, homeOn, roads, some, address, comps, k };
       const one = slRows(a);
       return [one, slRange(one, me.facts, sales.index, sales.county) ? [] : slRows({ ...a, months: 24 })];
     },
-    [sales.list, JSON.stringify(me.facts), homeAt && homeAt.join(), area, address, comps.map((c) => c.address).join("|"), k],
+    [sales.list, JSON.stringify(me.facts), homeAt && homeAt.join(), area, address, comps.map((c) => [c.address, c.price, c.date, c.sqft].join()).join("|"), k],
   );
-  // fewer than four in a year: two years are listed
-  const listed = rec.length < 4 && older.length > rec.length ? older : rec;
+  // to add: the ones that aren't in the comps yet; fewer than four in a year: two years are listed
+  const [fresh, freshOld] = [rec, older].map((v) => v.filter((r) => !r.mine));
+  const two = fresh.length < 4 && freshOld.length > fresh.length;
+  const listed = two ? freshOld : fresh;
   const lastSale = (sales.list || []).filter((s) => slSame(slStreet(address), slStreet(s.address))).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
   const rules = sales.index && { pairs: (slRule(sales.index, sales.county, "pairs") || {}).v, smaller_higher: (slRule(sales.index, sales.county, "smaller_higher") || {}).v };
   const gap = st && st.value && num(arv) > 0 ? (num(arv) - st.value) / st.value : null;
@@ -626,9 +732,12 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
           : sales.index
             ? "too few similar sales nearby"
             : "";
+  const verdict = comps.length || recR ? cmpVerdict({ arv, st, rec: recR, far, rest: near ? num(near.value) : 0 }) : null;
   const missing = rows.filter((r) => !r.at).map((r) => r.c.address);
   const count = (v) => rows.filter((r) => r.g.v === v).length;
-  const tick = (c, on, g) => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, use: on === (g.v !== "weak") ? undefined : on } : x)));
+  const tick = (c, on, g, twin) => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, use: on === cmpCounts(c, g, twin) ? undefined : on } : x)));
+  // a sale that is in the list already isn't added again
+  const taken = (c) => comps.find((x) => x.id !== edit && slTwice(x, c)) || null;
   const take = async (list) => {
     if (!connected || uploading) return;
     for (const f of Array.from(list || [])) await onUploadDoc(f, "Comps");
@@ -689,7 +798,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
             "By Selected Comps",
             st && st.value ? fmt(st.value) : "—",
             st && st.value
-              ? `${fmt(st.value / size)} per sq ft at its ${size.toLocaleString("en-US")} sq ft, ${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}`
+              ? `${st.n > 1 ? `${fmt(st.vlo)} to ${fmt(st.vhi)} by ` : "by "}${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}, ${fmt(st.value / size)} per sq ft`
               : st
                 ? "add its square feet"
                 : used.length
@@ -716,6 +825,14 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
             (gap != null && gap > 0.05) || (recR && num(arv) > recR.hi) ? "warn" : "",
           )}
         </div>
+      )}
+      {verdict && !busy && !sales.busy && (
+        <p className={"cmp-verdict " + verdict.tone} role="status">
+          <Icon name={verdict.tone === "ok" ? "check" : verdict.tone === "na" ? "minus" : "alert"} size={16} stroke={2.4} />
+          <span>
+            <b>{verdict.head}.</b> {verdict.text}
+          </span>
+        </p>
       )}
       {((st && st.value) || recR) && (
         <p className="cmp-rule">
@@ -787,11 +904,11 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
       )}
       {prReady(address) && (
         <div className="cmp-two">
-          <CompHome home={me} own={mgmt.compHome || {}} onSave={(v) => upd("compHome", v)} onGo={onGo} researched={!!mgmt.research} last={lastSale} />
+          <CompHome home={me} own={mgmt.compHome || {}} onSave={onHome} onGo={onGo} researched={!!mgmt.research} last={lastSale} />
           <CompAround place={homePlace} area={area} busy={busy} retry={around.retry} address={address} look={mgmt.compLook} onLook={(v) => upd("compLook", v)} />
         </div>
       )}
-      {(comps.length > 0 || listed.length > 0) && <CompsMap home={home || address} homeAt={homeAt} rows={rows} busy={places.busy} missing={missing} area={area} sales={listed} />}
+      {(comps.length > 0 || listed.length > 0) && <CompsMap home={home || address} homeAt={homeAt} rows={rows} busy={places.busy} missing={missing} area={area} sales={listed} retry={places.retry} />}
       <section className="dcard cmp-houses">
         <div className="dcard-h">
           <Icon name="home" size={18} />
@@ -800,7 +917,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
             <span className="dcard-r">{busy ? "Checking each house…" : ["strong", "fair", "weak"].filter(count).map((v) => `${count(v)} ${CMP_V[v].toLowerCase()}`).join(", ")}</span>
           )}
         </div>
-        {edit === "new" && <CompForm start={{}} onSave={saveComp} onCancel={() => setEdit(null)} />}
+        {edit === "new" && <CompForm start={{}} taken={taken} onSave={saveComp} onCancel={() => setEdit(null)} />}
         {comps.length === 0 && edit !== "new" && <div className="dcard-empty">{listed.length ? "No comps yet. Add the ones that fit from the sales nearby below, or upload the files above." : "No comps yet. Add each one with its price, date and size, or just upload the files above."}</div>}
         {comps.length > 0 && (
           <div className="dt-wrap flush">
@@ -821,11 +938,11 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ c, f, hit, n, at, mi, g, where, used: on }) =>
+                {rows.map(({ c, f, hit, n, at, mi, g, where, twin, size2, worth, used: on }) =>
                   edit === c.id ? (
                     <tr key={c.id}>
                       <td colSpan={9} className="cmp-edit">
-                        <CompForm start={c} onSave={saveComp} onCancel={() => setEdit(null)} />
+                        <CompForm start={c} taken={taken} onSave={saveComp} onCancel={() => setEdit(null)} />
                       </td>
                     </tr>
                   ) : (
@@ -837,8 +954,18 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                             {c.address}
                           </a>
                           {g.why.length > 0 && <div className="cmp-why">{g.why.slice(0, 4).join(" · ")}</div>}
-                          {(c.src || c.note || hit || slStory(f)) && (
+                          {(c.src || c.note || hit || twin || far.some((x) => x.c.id === c.id) || slStory(f)) && (
                             <div className="cmp-sub">
+                              {twin && (
+                                <span className="cmp-no" title="Both are in the list, so this one is left out of the average">
+                                  {`The same sale as ${splitAddress(twin.address)[0]}, counted once`}
+                                </span>
+                              )}
+                              {far.some((x) => x.c.id === c.id) && (
+                                <span className="cmp-no" title="Most of the comps come to about the same. Check this one: its size, its condition, or that it really is like this house">
+                                  {`Far from the rest: ${fmt(Math.round(worth / 1000) * 1000)} at this size`}
+                                </span>
+                              )}
                               {hit && hit.same && (
                                 <span className="cmp-ok" title="The state recorded this sale at this price">
                                   Recorded
@@ -871,11 +998,19 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                         </td>
                         <td className="num">
                           <b>{fmt(num(c.price))}</b>
-                          <span>{c.date ? cmpDate(c.date) : "date not known"}</span>
+                          <span className={c.date ? undefined : "cmp-no"} title={c.date ? undefined : "Without a date it isn't in the average. Add the date with Edit"}>{c.date ? cmpDate(c.date) : "date not known"}</span>
                         </td>
                         <td className="num">
                           <b>{num(f.sqft) > 0 ? `${num(f.sqft).toLocaleString("en-US")} sq ft` : "—"}</b>
                           <span>{num(c.price) > 0 && num(f.sqft) > 0 ? `${fmt(num(c.price) / num(f.sqft))} per sq ft` : ""}</span>
+                          {size2 && (
+                            <span className="cmp-no" title={`${["The county's record is of June 2009, so an addition since then isn't in it", "The county's current record", "A federal list of houses, which can count a basement"][size2.src]}. The average uses the listing's size`}>
+                              {`${["the county had", "the county has", "a federal list has"][size2.src]} ${size2.v.toLocaleString("en-US")} sq ft`}{" "}
+                              <button className="link-btn" onClick={() => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, sqft: size2.v } : x)))} aria-label={`Use ${size2.v.toLocaleString("en-US")} sq ft for ${c.address}`}>
+                                use it
+                              </button>
+                            </span>
+                          )}
                           {size > 0 && num(c.price) > 0 && num(f.sqft) > 0 && Math.abs(num(f.sqft) / size - 1) > 0.03 && <span title="Its price moved to this house's size">{`${fmt(Math.round(slAt(c.price, f.sqft, size, k) / 1000) * 1000)} at this size`}</span>}
                         </td>
                         <td className="num">
@@ -883,7 +1018,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
                           <span>{num(f.year) ? `built ${f.yearAbout ? "about " : ""}${num(f.year)}` : ""}</span>
                         </td>
                         <td className="num">
-                          <input type="checkbox" className="cmp-use" checked={on} onChange={(e) => tick(c, e.target.checked, g)} aria-label={`Count ${c.address} in the average`} />
+                          <input type="checkbox" className="cmp-use" checked={on} onChange={(e) => tick(c, e.target.checked, g, twin)} aria-label={`Count ${c.address} in the average`} />
                         </td>
                         <td className="num cmp-acts">
                           <button onClick={() => setEdit(c.id)} aria-label={`Edit ${c.address}`} title="Edit">
@@ -909,7 +1044,7 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
           </div>
         )}
       </section>
-      {homeAt && !sales.off && homePlace && (sales.busy || sales.err || sales.index) && <RecordedSales sales={sales} rows={rec} older={older} list={listed} k={k} h={me.facts} onAdd={(c) => upd("comps", [...kept, c])} />}
+      {homeAt && !sales.off && homePlace && (sales.busy || sales.err || sales.index) && <RecordedSales sales={sales} rows={rec} older={older} list={listed} two={two} k={k} h={me.facts} onAdd={(c) => !taken(c) && upd("comps", [...kept, c])} />}
       {sales.index && <WaterCheck h={me.facts} sales={sales} k={k} wetComps={rows.some((r) => slOn(r.f.water) === "yes")} />}
       {files.length > 0 && (
         <section className="dcard cmp-files">
@@ -930,8 +1065,10 @@ function CompsScreen({ address, mgmt, upd, sqft, yearBuilt, arv, onUploadDoc, op
 }
 
 // v141: by the rehab estimate, what the deal email said about the house's condition, and its photos
-function UwFound({ found, photosUrl }) {
+function UwFound({ found, photosUrl, repair }) {
   const f = found || {};
+  // v154: the numbers here stay the email's, so a rehab changed since then is said
+  const moved = (v) => num(repair) > 0 && Math.abs(num(v) - num(repair)) > 1;
   const photos = /^https?:\/\//i.test(String(photosUrl || "")) ? photosUrl : "";
   const ph = f.photos && num(f.photos.total) > 0 ? f.photos : null;
   if (!f.condition && !photos && !(num(f.rehab) > 0) && !ph) return null;
@@ -944,13 +1081,13 @@ function UwFound({ found, photosUrl }) {
       <div className="uw-found-b">
         <b>For the rehab estimate, from the deal email</b>
         {f.condition ? <p dir="auto">{f.condition}</p> : <p className="mute">The email says nothing about the condition.</p>}
-        {num(f.rehab) > 0 && <p>{`The seller's rehab estimate: ${fmt(num(f.rehab))}${f.rehabFrom === "seller" ? ", entered below" : ""}`}</p>}
+        {num(f.rehab) > 0 && <p>{`The seller's rehab estimate: ${fmt(num(f.rehab))}${f.rehabFrom === "seller" ? (moved(f.rehab) ? `. Below it's ${fmt(num(repair))} now` : ", entered below") : ""}`}</p>}
         {/* v143: the estimate from the seller's photos, which filled the lines below */}
         {ph && (
           <div className="uw-ph">
             <b>From the seller's photos</b>
             <p>
-              {`${fmt(num(ph.total))} with a 10% contingency, ${UW_LEVEL[ph.overall] || "a rehab"}, from ${num(ph.n) || "the"} photos${num(ph.of) > num(ph.n) ? ` of ${num(ph.of)}` : ""}. The lines below are its draft: change any of them.`}
+              {`${fmt(num(ph.total))} with a 10% contingency, ${UW_LEVEL[ph.overall] || "a rehab"}, from ${num(ph.n) || "the"} photos${num(ph.of) > num(ph.n) ? ` of ${num(ph.of)}` : ""}. ${moved(ph.total) ? `The lines below began as its draft and come to ${fmt(num(repair))} now.` : "The lines below are its draft: change any of them."}`}
             </p>
             {ph.summary && <p className="mute">{ph.summary}</p>}
             {(ph.finish || list(ph.notSeen).length > 0 || list(ph.risks).length > 0) && (
@@ -989,23 +1126,43 @@ const UW_FINISH = { rental: "rental grade", standard_flip: "a standard flip", up
 // ---------- what the deal email said ----------
 // mgmt.found is written once, by Kappa's n8n workflow "Kappa · Indianapolis flip deals daily email", when it adds a
 // house from the wholesalers' emails: the facts that have no field of their own in the app. Shown as it was; the
-// deal's numbers are the ones in Flip analysis.
+// deal's numbers are the ones in Flip analysis. v154: now: those numbers ({ arv, price, repair, hold }), so the card says
+// what is in the analysis today, not only what it began with.
 const FOUND_ARV = { ok: "Supported by the sales", few: "Supported, few sales", high: "A little optimistic", over: "Above the market" };
-function FoundCard({ found, onGo, photosUrl }) {
+function FoundCard({ found, now, onGo, photosUrl }) {
   const f = found || {};
+  const N = now || {};
   const photos = /^https?:\/\//i.test(String(photosUrl || "")) ? photosUrl : "";
   const n = (v) => num(v) > 0;
+  const off = (a, b) => n(a) && n(b) && Math.abs(num(a) - num(b)) > 0.05;
+  // a number the search entered: is it still the one in the analysis
+  const still = (was, is, show) => (off(was, is) ? `; changed to ${show(num(is))} since` : ", entered in the analysis");
+  const has = (was, is) => (off(was, is) ? `; the analysis has ${fmt(num(is))}` : "");
+  const months = (v) => cmpN(v, "month", "months");
+  // v154: what's left to fill in, not what was when the email came
+  const toFill = f.hold
+    ? f.rehabFrom
+      ? "The rehab and hold time were estimated for you: check them in the Flip analysis."
+      : `The hold time was estimated for you.${n(N.repair) ? "" : " The rehab is yours to fill in."}`
+    : !n(N.repair) && !n(N.hold)
+      ? "Rehab and hold time are yours to fill in."
+      : !n(N.repair)
+        ? "The rehab is yours to fill in."
+        : !n(N.hold)
+          ? "The hold time is yours to fill in."
+          : "";
+  const low = n(f.arv) && num(f.arv) < num(f.ours); // the seller's ARV was the lower one, so it's the one entered
   const rows = [
-    ["Asking price", n(f.ask) && fmt(num(f.ask))],
-    ["Seller's ARV", n(f.arv) && fmt(num(f.arv))],
+    ["Asking price", n(f.ask) && fmt(num(f.ask)) + has(f.ask, N.price)],
+    ["Seller's ARV", n(f.arv) && fmt(num(f.arv)) + (n(f.ours) ? "" : has(f.arv, N.arv))],
     ["ARV check", n(f.hi) ? `${FOUND_ARV[f.check] || "Checked"}: ${n(f.mid) ? `about ${fmt(num(f.mid))} fixed up, ` : ""}${fmt(num(f.lo))} to ${fmt(num(f.hi))}, ${num(f.sales)} sales` : "Not enough sales to check it"],
     ["Online estimate", n(f.estimate) && fmt(num(f.estimate))],
     ["Beds / baths", (n(f.beds) || n(f.baths)) && `${num(f.beds) || "—"} / ${num(f.baths) || "—"}`],
     ["Days on market in the zip", n(f.dom) && `${num(f.dom)}${n(f.domArea) ? `, area median ${num(f.domArea)}` : ""}`],
-    ["Our ARV", n(f.ours) && `${fmt(num(f.ours))}, from the recorded sales${n(f.arv) && num(f.arv) < num(f.ours) ? "; the seller's lower ARV is the one entered" : ", entered in the analysis"}`],
-    ["Rehab from the photos", f.photos && n(f.photos.total) && `${fmt(num(f.photos.total))}, ${UW_LEVEL[f.photos.overall] || "a rehab"}, entered in the analysis`],
-    ["Seller's rehab estimate", n(f.rehab) && `${fmt(num(f.rehab))}, ${f.rehabFrom === "seller" ? "entered in the analysis" : "not entered in the analysis"}`],
-    ["Hold time", f.hold && n(f.hold.months) && `${num(f.hold.months)} months: about ${num(f.hold.rehab)} for the rehab, ${num(f.hold.dom)} days on the market here and a month to close`],
+    ["Our ARV", n(f.ours) && `${fmt(num(f.ours))}, from the recorded sales${low ? (off(f.arv, N.arv) ? `; the analysis has ${fmt(num(N.arv))}` : "; the seller's lower ARV is the one entered") : still(f.ours, N.arv, fmt)}`],
+    ["Rehab from the photos", f.photos && n(f.photos.total) && `${fmt(num(f.photos.total))}, ${UW_LEVEL[f.photos.overall] || "a rehab"}${still(f.photos.total, N.repair, fmt)}`],
+    ["Seller's rehab estimate", n(f.rehab) && `${fmt(num(f.rehab))}${f.rehabFrom === "seller" ? still(f.rehab, N.repair, fmt) : ", not entered in the analysis"}`],
+    ["Hold time", f.hold && n(f.hold.months) && `${num(f.hold.months)} months: about ${num(f.hold.rehab)} for the rehab, ${num(f.hold.dom)} days on the market here and a month to close${off(f.hold.months, N.hold) ? `. Changed to ${months(num(N.hold))} since` : ""}`],
     ["Rent", n(f.rent) && `${fmt(num(f.rent))} a month`],
     ["Offers due", f.due && [fmtDate(f.due), relDays(daysBetween(todayISO(), f.due))].filter(Boolean).join(", ")],
     ["Showing", f.showing],
@@ -1022,7 +1179,7 @@ function FoundCard({ found, onGo, photosUrl }) {
       </div>
       <div className="dcard-b">
         <p className="fnd-by">
-          {f.by ? `${f.by} sent it on ${fmtDate(f.sent)}.` : `Sent on ${fmtDate(f.sent)}.`} {f.hold ? (f.rehabFrom ? "The rehab and hold time were estimated for you: check them in the Flip analysis." : "The hold time was estimated for you. The rehab is yours to fill in.") : "Rehab and hold time are yours to fill in."}
+          {f.by ? `${f.by} sent it on ${fmtDate(f.sent)}.` : `Sent on ${fmtDate(f.sent)}.`} {toFill}
         </p>
         <dl className="fnd-g">
           {rows.map(([l, v]) => (

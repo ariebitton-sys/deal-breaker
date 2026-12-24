@@ -57,6 +57,33 @@ const UTILITY_DIR = [
     noAccount: true,
     buy: "Nothing to open: city collection comes with the property.",
   },
+  // v154: around Indianapolis, outside Marion County. The federal maps still call CenterPoint by its old name.
+  {
+    id: "duke-in",
+    name: "Duke Energy Indiana",
+    types: ["electric"],
+    state: "IN",
+    match: /duke energy/i,
+    start: "https://www.duke-energy.com/customer-service",
+    stop: "https://www.duke-energy.com/customer-service",
+    startLabel: "Customer service",
+    phone: "800-521-2232",
+    buy: "Ask for service to start on the closing date.",
+    sell: "Ask for a final meter reading on the sale closing date.",
+  },
+  {
+    id: "centerpoint-in",
+    name: "CenterPoint Energy",
+    types: ["gas"],
+    state: "IN",
+    match: /centerpoint|vectren|indiana gas/i,
+    start: "https://www.centerpointenergy.com/en-us/residential/customer-service/resource-hub?sa=IN",
+    stop: "https://www.centerpointenergy.com/en-us/residential/customer-service/resource-hub?sa=IN",
+    startLabel: "Customer service",
+    phone: "800-227-1376",
+    buy: "Formerly Vectren and Indiana Gas. Ask for service to start on the closing date.",
+    sell: "Ask for a final meter reading on the sale closing date.",
+  },
   // ---- Ohio (Cleveland / Northeast Ohio) ----
   // FirstEnergy's Ohio companies share one start / stop / move form.
   {
@@ -363,15 +390,21 @@ function localRules(state, county, placeKey, placeName) {
   }
   return r;
 }
+// v154: copies of the federal utility maps (HIFLD, closed in 2025) that answer now, checked in December 2026. NASA's server,
+// which had both, is gone, and so is one of the electric copies.
 const UTIL_LAYERS = {
   electric: [
-    "https://maps.nccs.nasa.gov/mapping/rest/services/hifld_open/energy/FeatureServer/26",
+    "https://services3.arcgis.com/OYP7N6mAJJCyH6hd/arcgis/rest/services/Electric_Retail_Service_Territories_HIFLD/FeatureServer/0",
     "https://eedgis.pnnl.gov/arcgis/rest/services/Hosted/Electric_Service_Territories/FeatureServer/0",
-    "https://services1.arcgis.com/Hp6G80Pky0om7QvQ/arcgis/rest/services/Retail_Service_Territories/FeatureServer/0",
   ],
   // PUCO electric service areas (Ohio), published by ODOT
   ohElectric: ["https://tims.dot.state.oh.us/ags/rest/services/Boundaries/PUCO_Electric_Service_Areas/MapServer/0"],
-  gas: ["https://maps.nccs.nasa.gov/mapping/rest/services/hifld_open/energy/FeatureServer/29"],
+  gas: [
+    "https://services.arcgis.com/kbDdtKcFi2adamXa/arcgis/rest/services/Natural_Gas_Local_Distribution_Company_Service_Territories/FeatureServer/0",
+    "https://services9.arcgis.com/3Uashgo1dIULEkdu/arcgis/rest/services/Natural_Gas_Local_Distribution_Company_Service_Territories/FeatureServer/0",
+  ],
+  // the same map for Ohio, kept by the City of Marysville
+  ohGas: ["https://services3.arcgis.com/ccRMrVzOSHBUG6X2/arcgis/rest/services/Natural_Gas_Territories_Ohio/FeatureServer/0"],
   water: ["https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Water_System_Boundaries/FeatureServer/0"],
   indyTrash: [
     "https://gis.indy.gov/server/rest/services/OpenData/OpenData_SolidWasteCollectionAreasFS/FeatureServer/0",
@@ -390,6 +423,7 @@ const titleCase = (s) =>
   String(s || "")
     .toLowerCase()
     .replace(/\b([a-z])/g, (m) => m.toUpperCase())
+    .replace(/(\w)'S\b/g, "$1's") // "Carter's", not "Carter'S"
     .replace(/\b(Llc|Inc|Co|Ii|Iii)\b/g, (m) => (m === "Co" ? "Co" : m.toUpperCase()))
     .replace(/\bOf\b/g, "of")
     .replace(/\bAnd\b/g, "and");
@@ -476,6 +510,28 @@ async function utilPointQuery(urls, lat, lon) {
       throw new Error("no features");
     }),
   );
+}
+// v154: sources that back each other up. Once one of them has answered the others get a few seconds more, so a server that
+// is down doesn't hold up the whole lookup. null: no answer in time.
+function utilTogether(ps, ms = 2500) {
+  const out = ps.map(() => null);
+  return new Promise((done) => {
+    let left = ps.length,
+      timer = null;
+    const end = () => {
+      clearTimeout(timer);
+      done(out);
+    };
+    ps.forEach((p, i) =>
+      p
+        .then((v) => {
+          out[i] = v;
+          if (v && v.length && !timer) timer = setTimeout(end, ms);
+        })
+        .catch(() => {})
+        .then(() => --left === 0 && end()),
+    );
+  });
 }
 // NREL utility rates API (free, browser-friendly): electric utility names for a point, from 2012 data.
 const NREL_KEY = "DEMO_KEY";
@@ -615,16 +671,14 @@ async function findUtilities(address) {
   const rules = localRules(state, (geo && geo.county) || "", placeKey, placeName) || {};
   const ll = geo && isFinite(geo.lat) && isFinite(geo.lon);
   const none = Promise.resolve(null);
-  const [elState, elMap, elNrel, gas, water, trash] = ll
+  const [[elState, elMap, elNrel], gas, water, trash] = ll
     ? await Promise.all([
-        state === "OH" ? utilPointQuery(UTIL_LAYERS.ohElectric, geo.lat, geo.lon) : none,
-        utilPointQuery(UTIL_LAYERS.electric, geo.lat, geo.lon),
-        utilNrel(geo.lat, geo.lon),
-        utilPointQuery(UTIL_LAYERS.gas, geo.lat, geo.lon),
+        utilTogether([state === "OH" ? utilPointQuery(UTIL_LAYERS.ohElectric, geo.lat, geo.lon) : none, utilPointQuery(UTIL_LAYERS.electric, geo.lat, geo.lon), utilNrel(geo.lat, geo.lon)]),
+        utilPointQuery(state === "OH" ? [...UTIL_LAYERS.ohGas, ...UTIL_LAYERS.gas] : UTIL_LAYERS.gas, geo.lat, geo.lon),
         utilPointQuery(UTIL_LAYERS.water, geo.lat, geo.lon),
         rules.trash && rules.trash.indyLayer ? utilPointQuery(UTIL_LAYERS.indyTrash, geo.lat, geo.lon) : none,
       ])
-    : [null, null, null, null, null, null];
+    : [[null, null, null], null, null, null];
   const items = [];
   const fromMap = (type, rows, nameKeys, weightKeys, via) => {
     if (!rows || !rows.length) return null;
@@ -675,7 +729,7 @@ async function findUtilities(address) {
     const district = row ? attr(row, "DISTRICT") : "";
     const day = row ? attr(row, "DAY_", "DAY", "TRASH") : "";
     const facts = row ? [hauler && `collected by ${haulerLabel(hauler)}`, district && `district ${district}`, day && `pickup on ${titleCase(day)}`].filter(Boolean).join(", ") : "";
-    tr = { ...ruleItem("trash", { dir: "indy-trash" }, state), source: row ? "map" : "city", note: facts, detail: facts };
+    tr = { ...ruleItem("trash", { dir: "indy-trash" }, state), source: row ? "map" : "city", detail: facts };
     if (trash === null && ll) warn.push("The Indianapolis trash map didn't answer; use the city's lookup.");
   } else tr = resolveUtil("trash", null, rules.trash, state);
   items.push(tr || empty("trash", "Trash is usually a city service or a private hauler. Ask the city or the seller"));
@@ -1106,7 +1160,7 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
                               ) : it.name ? (
                                 <em className="util-src">{utilSourceLabel(it)}, verify</em>
                               ) : null}
-                              {it.detail ? <> {it.detail}.</> : null}
+                              {it.detail ? <> {sentence(it.detail)}</> : null}
                               {it.alt && it.alt.length > 0 && (
                                 <>
                                   {" "}
@@ -1122,7 +1176,8 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
                                   .
                                 </>
                               )}
-                              {it.note && <> {sentence(it.note)}</>}
+                              {/* v154: the trash row's facts were kept twice */}
+                              {it.note && it.note !== it.detail && <> {sentence(it.note)}</>}
                             </span>
                             <span className="util-actions">
                               <button className="link-btn" onClick={() => setEdit({ type: it.type, name: it.name || "", phone: it.phone || "" })}>

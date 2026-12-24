@@ -5547,8 +5547,13 @@ function App() {
     try {
       const r = await fetchPublicRecords(a);
       if (recAddr.current !== a) return; // another deal (or address) by now
+      // v154: the county didn't answer and the state's copy did: what the county said before is worth more
+      const had = mgmt.records;
+      if (r.instead && had && !had.none && !had.partial && String(had.for || "").toLowerCase() === a.toLowerCase())
+        return setRecStatus({ busy: false, err: `${r.instead} didn't answer. This is its record from ${fmtDate(String(had.at).slice(0, 10))}.`, for: a });
       setMgmt((mm) => ({ ...mm, records: r }));
-      if (!r.none) {
+      // v154: only a record that is surely of this house fills the deal's size and year
+      if (prSure(r, a)) {
         if (r.sqft) setSqft((v) => (num(v) ? v : r.sqft));
         if (r.year) setYearBuilt((v) => (num(v) ? v : r.year));
       }
@@ -5610,13 +5615,6 @@ function App() {
     setMgmt((mm) => ({ ...mm, brief: { ...(mm.brief || {}), pub: pub || undefined }, log: [logLine(text), ...mm.log] }));
     if (on) setHistSync((n) => n + 1);
   };
-  // the link investors have shows other figures than the Flip analysis has now (a mark on the Investor brief button)
-  const briefOld = (() => {
-    const p = mgmt.brief && mgmt.brief.pub;
-    if (!p || !p.id || !p.n || stage === "sold" || stage === "dead") return false;
-    const n = briefNumbersOf(m, arv, holdMonths);
-    return n.sale !== num(p.n.v) || n.buy !== num(p.n.b) || n.rehab !== num(p.n.r) || n.hold !== num(p.n.h) || n.months !== num(p.n.m);
-  })();
   const sameAddr = (x) => (x && x.for && x.for.toLowerCase() === address.trim().toLowerCase() ? x : null);
   const gradeCardRef = useRef(null);
   const [showStickyGrade, setShowStickyGrade] = useState(false);
@@ -5935,6 +5933,17 @@ function App() {
     const main = fcMain(ctx);
     return { ctx, plan, fc: { ...main.f, sc: main.sc, name: fcSource(mgmt, main.sc), monthCost: fcMonthCost(ctx, main) } };
   };
+  // the link investors have shows other figures than the deal has now (a mark on the Investor brief button). v154: against
+  // the numbers that were chosen for it; the forecast's have to move by 1% (or $500), since they shift a little every day
+  const briefOld = (() => {
+    const b = mgmt.brief || {},
+      p = b.pub;
+    if (!p || !p.id || !p.n || stage === "sold" || stage === "dead") return false;
+    const later = b.nums === "fc" ? briefNumbersFc(forecastNow().fc) : null;
+    const n = later || briefNumbersOf(m, arv, holdMonths);
+    const off = (x, y) => Math.abs(x - num(y)) > (later ? Math.max(500, num(y) * 0.01) : 0.5);
+    return off(n.sale, p.n.v) || off(n.buy, p.n.b) || off(n.rehab, p.n.r) || off(n.hold, p.n.h) || n.months !== num(p.n.m);
+  })();
   // the app's shortcuts (long-press its icon): Add an expense, Tasks, Contacts
   useEffect(() => {
     if (LAUNCH_GO === "expense") setQuickAdd({ start: "expense" });
@@ -6171,12 +6180,23 @@ function App() {
           m={m}
           arv={arv}
           holdMonths={holdMonths}
+          fc={forecastNow().fc}
+          mgmt={mgmt}
           rs={sameAddr(mgmt.research)}
           rec={sameAddr(mgmt.records)}
           sqft={sqft}
           yearBuilt={yearBuilt}
           brief={mgmt.brief}
-          setBrief={(fn) => setMgmt((mm) => ({ ...mm, brief: fn(mm.brief || {}) }))}
+          setBrief={(fn, typed) =>
+            setMgmt((mm) => {
+              const next = { ...mm, brief: fn(mm.brief || {}) };
+              // v154: the bedrooms or bathrooms typed in the brief replace what was typed on the house
+              if (!typed || !mm.compHome || !(typed in mm.compHome)) return next;
+              const own = { ...mm.compHome };
+              delete own[typed];
+              return { ...next, compHome: Object.keys(own).length ? own : null };
+            })
+          }
           setPub={setBriefPub}
           saveBrief={(id, data) => withAuthRetry((tok) => saveBriefOnline(tok, id, address.trim(), data))}
           askBrief={(id) => withAuthRetry((tok) => briefCall(tok, { action: "status", id }))}
@@ -6842,6 +6862,7 @@ function App() {
             address={address}
             mgmt={mgmt}
             upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
+            onHome={(v) => setMgmt((mm) => hfKeep(mm, v))}
             sqft={sqft}
             yearBuilt={yearBuilt}
             arv={arv}
@@ -6912,7 +6933,7 @@ function App() {
                     <TextIn label="Analysis date" type="date" value={analysisDate} onChange={setAnalysisDate} />
                   </div>
                 </section>
-                {mgmt.found && <UwFound found={mgmt.found} photosUrl={photosUrl} />}
+                {mgmt.found && <UwFound found={mgmt.found} photosUrl={photosUrl} repair={m.repair} />}
                 <Group
                   id="rehab"
                   title="Rehab estimate"

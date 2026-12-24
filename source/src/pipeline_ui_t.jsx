@@ -1025,7 +1025,9 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
 const GEO_KEY = "kappa_geo_v1";
 const readGeo = () => {
   try {
-    return JSON.parse(localStorage.getItem(GEO_KEY) || "{}") || {};
+    const g = JSON.parse(localStorage.getItem(GEO_KEY) || "{}") || {};
+    Object.keys(g).forEach((k) => g[k] === "none" && delete g[k]); // v154: misses kept until now
+    return g;
   } catch (e) {
     return {};
   }
@@ -1061,23 +1063,27 @@ function DealMap({ deals, onOpen }) {
   const [geo, setGeo] = useState(readGeo);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(0);
+  const [again, setAgain] = useState(0);
+  const missed = useRef(new Set()); // v154: not found this time: asked again with Try again, or when the map is opened again
   const addrOf = (d) => String((d.f && d.f.name) || "").replace(/\.json$/i, "");
   // look up the addresses the browser doesn't know yet, one at a time
   useEffect(() => {
     let stop = false;
     (async () => {
       const g = { ...readGeo() };
-      const todo = deals.map(addrOf).filter((a) => a && !g[a]);
+      const todo = deals.map(addrOf).filter((a) => a && !g[a] && !missed.current.has(a));
       setBusy(todo.length);
       for (const a of todo) {
         if (stop) return;
+        let r = null;
         try {
-          const r = await utilGeocode(a, []);
-          g[a] = r && r.lat ? [r.lat, r.lon] : "none";
-        } catch (e) {
-          g[a] = "none";
-        }
-        writeGeo(g);
+          r = await utilGeocode(a, []);
+        } catch (e) {}
+        // (a miss used to be kept in the browser for good, so one bad minute of the map service lost the houses)
+        if (r && r.lat) {
+          g[a] = [r.lat, r.lon];
+          writeGeo(g);
+        } else missed.current.add(a);
         if (!stop) {
           setGeo({ ...g });
           setBusy((n) => Math.max(0, n - 1));
@@ -1087,7 +1093,7 @@ function DealMap({ deals, onOpen }) {
     return () => {
       stop = true;
     };
-  }, [deals.map(addrOf).join("|")]);
+  }, [deals.map(addrOf).join("|"), again]);
   useEffect(() => {
     let alive = true;
     loadLeaflet()
@@ -1144,7 +1150,11 @@ function DealMap({ deals, onOpen }) {
     },
     [],
   );
-  const notFound = deals.filter((d) => geo[addrOf(d)] === "none");
+  const notFound = deals.filter((d) => !Array.isArray(geo[addrOf(d)]) && missed.current.has(addrOf(d)));
+  const retry = () => {
+    missed.current.clear();
+    setAgain((n) => n + 1);
+  };
   const stages = [...new Set(deals.map((d) => (d.s && d.s.st) || "analyzing"))];
   return (
     <section className="dcard dmap">
@@ -1156,7 +1166,16 @@ function DealMap({ deals, onOpen }) {
           </span>
         ))}
         {busy > 0 && <em>Finding {busy} address{busy === 1 ? "" : "es"}…</em>}
-        {notFound.length > 0 && <em title={notFound.map(addrOf).join("\n")}>{notFound.length} not found on the map</em>}
+        {notFound.length > 0 && (
+          <em title={notFound.map(addrOf).join("\n")}>
+            {notFound.length} not found on the map{" "}
+            {!busy && (
+              <button className="link-btn" onClick={retry}>
+                Try again
+              </button>
+            )}
+          </em>
+        )}
       </div>
       {err ? <div className="pt-empty">{err}</div> : <div className="dmap-box" ref={box} aria-label="Map of the deals" />}
     </section>
@@ -1169,8 +1188,8 @@ function DealMap({ deals, onOpen }) {
 // One lookup per address, kept with the deal; "Refresh" reads again. Counties without their own service here fall
 // back to the state's parcel layer (Ohio: OGRIP statewide parcels; Indiana: IndianaMap parcels).
 const PR_URL = {
-  cuyCle: "https://gis.cuyahogacounty.gov/server/rest/services/Open_Data_Parcels/MapServer/0",
-  cuyRest: "https://gis.cuyahogacounty.gov/server/rest/services/Open_Data_Parcels/MapServer/1",
+  // v154: the Fiscal Officer's own parcels, brought up to date every day. The county closed the older map to the public.
+  cuy: "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/0",
   lake: "https://gis.lakecountyohio.gov/arcgis/rest/services/GIS/GIS_Parcels_WGS84/FeatureServer/0",
   indy: "https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/10",
   ohio: "https://services2.arcgis.com/MlJ0G8iWUyC7jAmu/arcgis/rest/services/OhioStatewidePacels_full_view/FeatureServer/0",
@@ -1203,19 +1222,27 @@ const prUp = (v) => String(v == null ? "" : v).trim().toUpperCase();
 const prCore = (name) => prUp(name).replace(/^(\d+)(ST|ND|RD|TH)$/, "$1");
 const prSql = (v) => String(v).replace(/'/g, "''");
 const prDirs = { NORTH: "N", SOUTH: "S", EAST: "E", WEST: "W", N: "N", S: "S", E: "E", W: "W", NE: "NE", NW: "NW", SE: "SE", SW: "SW" };
-// the address in parts: house number, direction, street name (the Census geocoder's when it has them), zip
-function prParts(address, geo) {
+// v154: the house a record has to be of. The whole street name counts, and so does the unit: only the name's first word
+// was compared, so "123 Park Ave" could bring the record of "123 Parkview Dr", and apartment 4 the one of apartment 1.
+// The address is read as it was typed and as the Census geocoder writes it; core: the name's longest word, to ask by.
+function prWant(address, geo) {
   const a = String(address || "").trim();
-  const num = (a.match(/^\s*(\d+)/) || [])[1] || "";
+  const typed = slStreet(a);
+  const found = geo && geo.source === "US Census geocoder" ? slStreet(geo.matched) : {};
+  const want = [found.no && found.no === typed.no && found.name ? { ...found, unit: typed.unit, suf: found.suf || (found.name === typed.name ? typed.suf : "") } : null, typed].filter((s) => s && s.no && s.name);
+  const words = want.length ? want[0].words : [];
+  const core = words.slice().sort((x, y) => y.length - x.length)[0] || "";
   const zip = ((geo && geo.parts && geo.parts.zip) || (a.match(/\b(\d{5})(?:-\d{4})?\b(?!.*\b\d{5}\b)/) || [])[1] || "").slice(0, 5);
-  let pre = prUp(geo && geo.parts && geo.parts.pre);
-  let name = prUp(geo && geo.parts && geo.parts.name);
-  if (!name) {
-    const street = a.replace(/^\s*\d+[A-Z]?\s+/i, "").split(",")[0].trim().toUpperCase().split(/\s+/);
-    if (street.length > 1 && prDirs[street[0]]) pre = prDirs[street.shift()];
-    name = street[0] || "";
-  }
-  return { num, pre: prDirs[pre] || pre, name, core: prCore(name.split(/\s+/)[0]), zip };
+  const noUnit = (t) => String(t || "").replace(/\s+UNIT\s+\S+(?=\s|,|$)/i, "");
+  return {
+    num: typed.no,
+    unit: typed.unit,
+    core,
+    like: words[0] === core ? `${core}%` : `%${core}%`,
+    zipOk: (z) => !zip || !String(z || "").trim() || String(z).trim().slice(0, 5) === zip,
+    is: (text) => want.some((w) => slIs(text, w)),
+    street: (text) => want.some((w) => slIs(noUnit(text), { ...w, unit: "" })),
+  };
 }
 const prMoney = (v) => (num(v) > 0 ? num(v) : null);
 const prDate = (v) => {
@@ -1225,33 +1252,42 @@ const prDate = (v) => {
 };
 const prTitle = (v) => {
   const t = String(v || "").replace(/\s+/g, " ").trim();
-  return t ? titleCase(t.toLowerCase()).replace(/\b(Sd|Lsd|Csd|Evsd|Llp|Lp|Pc|Usa|Po)\b/g, (m) => m.toUpperCase()).replace(/\b([A-Z][a-z])(?=,?\s+\d{5}\b)/g, (m) => m.toUpperCase()) : "";
+  return t ? titleCase(t.toLowerCase()).replace(/\b(Sd|Lsd|Csd|Evsd|Llp|Lp|Pc|Usa|Po)\b/g, (m) => m.toUpperCase()).replace(/\b([A-Z][a-z])(?=,?\s+\d{5}(?:-?\d{4})?\b)/g, (m) => m.toUpperCase()).replace(/(\b[A-Z]{2},?\s+\d{5})(\d{4})\b/, "$1-$2") : "";
 };
 const prJoin = (...xs) => xs.map((x) => String(x == null ? "" : x).trim()).filter(Boolean).join(" ");
 function prBase(source, extra) {
   return { type: "", beds: null, baths: null, sqft: null, lot: null, year: null, parcel: "", zoning: "", subdivision: "", legal: "", lastSale: null, features: {}, assessments: [], taxes: [], sales: [], owner: null, ownerOccupied: null, source, ...extra };
 }
-// Cuyahoga County Fiscal Officer: parcel, owner, last transfer, values, living area, rooms, lot
-function prCuyahoga(x, p) {
+// Cuyahoga County Fiscal Officer: parcel, owner, last transfer, values and taxes, and the house: living area, rooms, year
+// built (the county calls it max_age), stories, garage
+const prCuyStreet = (x) => prJoin(x.parcel_addr, x.parcel_predir, x.parcel_street, x.parcel_suffix, String(x.parcel_unit || "").trim() ? `UNIT ${x.parcel_unit}` : "");
+function prCuyahoga(x) {
   const pin = String(x.parcelpin || x.parcel_id || "").replace(/\D/g, "");
-  const mail = prJoin(x.mail_addr_street, x.mail_unit) + (x.mail_city ? `, ${prJoin(x.mail_city, x.mail_state, x.mail_zip)}` : "");
-  const sale = prDate(x.transfer_date);
-  const year = num(x.tax_year) || null;
+  const mail = prJoin(x.mail_addr_street, x.mail_unit_no) + (x.mail_city ? `, ${prJoin(x.mail_city, x.mail_state, x.mail_zip)}` : "");
+  const sale = prDate(x.last_transfer_date);
+  const built = [x.max_age, x.min_age].map(num).find((y) => y > 1700) || null;
+  const cars = num(x.garage_capacity);
+  const names = [x.parcel_owner || x.grantee, x.second_owner].map(prTitle).filter(Boolean);
   return prBase("Cuyahoga County Fiscal Officer", {
-    address: prTitle(x.par_addr_all),
+    address: prTitle(prJoin(prCuyStreet(x) + ",", x.parcel_city + ",", "OH", x.parcel_zip)),
     county: "Cuyahoga",
     type: prTitle(x.tax_luc_description || x.ext_luc_description),
     sqft: num(x.total_res_liv_area) || null,
-    lot: num(x.total_square_ft) || (num(x.total_acreage) ? Math.round(num(x.total_acreage) * 43560) : null),
+    year: built,
+    lot: num(x.parcel_lot_size) || (num(x.parcel_acreage) ? Math.round(num(x.parcel_acreage) * 43560) : null),
     parcel: pin.length === 8 ? `${pin.slice(0, 3)}-${pin.slice(3, 5)}-${pin.slice(5)}` : pin,
     zoning: prTitle(x.zoning_use || x.zoning_code),
-    features: { rooms: num(x.total_res_rooms) || null, buildings: num(x.res_bldg_count) || null },
+    school: prTitle(x.school_descr),
+    features: { rooms: num(x.total_res_rooms) || null, buildings: num(x.res_bldg_count) || null, floors: num(x.max_res_heights) || null, garage: num(x.garage_count) ? [prTitle(x.garage_type), cars ? `${cars} ${cars === 1 ? "car" : "cars"}` : ""].filter(Boolean).join(", ") || "Yes" : "" },
     abatement: x.tax_abatement && !/^(N|NO|0)$/i.test(String(x.tax_abatement)) ? String(x.tax_abatement) : "",
-    assessments: num(x.gross_certified_total) ? [{ year, value: num(x.gross_certified_total), land: num(x.gross_certified_land), improvements: num(x.gross_certified_building) }] : [],
-    lastSale: sale && sale > "1900" ? { date: sale, price: prMoney(x.sales_amount), seller: prTitle(x.grantor) } : null,
-    owner: x.deeded_owner || x.grantee ? { names: [prTitle(x.deeded_owner || x.grantee)], type: "", mailing: prTitle(mail) } : null,
-    mailToProperty: mail && x.par_addr ? prUp(mail).startsWith(prUp(String(x.par_addr).trim()) + " ") : null,
-    link: "https://myplace.cuyahogacounty.gov/",
+    assessments: num(x.gross_certified_total) ? [{ year: num(x.cur_tax_year) || null, value: num(x.gross_certified_total), land: num(x.gross_certified_land), improvements: num(x.gross_certified_building) }] : [],
+    taxes: num(x.net_tax_total) > 0 ? [{ year: null, total: num(x.net_tax_total) }] : [],
+    taxDue: num(x.grand_total_balance) > 0 ? num(x.grand_total_balance) : 0,
+    foreclosure: num(x.foreclosure_flag) > 0,
+    lastSale: sale && sale > "1900" ? { date: sale, price: prMoney(x.last_sales_amount), seller: prTitle(x.grantor) } : null,
+    owner: names.length ? { names, type: "", mailing: prTitle(mail) } : null,
+    mailToProperty: mail && x.parcel_addr ? slIs(mail, { ...slStreet(prCuyStreet(x)), unit: "" }) : null,
+    link: pin ? `https://myplace.cuyahogacounty.gov/${String(x.myplaceppn || "").trim() || btoa(pin)}?city=OTk=&searchBy=UGFyY2Vs` : "https://myplace.cuyahogacounty.gov/",
     linkLabel: "Cuyahoga MyPlace",
   });
 }
@@ -1298,10 +1334,19 @@ function prMarion(x) {
     linkLabel: "",
   });
 }
+// "3456 W 56 ST  CLEVELAND 44102" → "3456 W 56 ST, CLEVELAND, OH 44102"
+function prOhAddress(text) {
+  const t = String(text || "").trim().split(/\s+/);
+  let cut = 0;
+  for (let i = 3; i <= t.length && !cut; i++) if (slStreet(t.slice(0, i).join(" ")).suf) cut = /^[NSEW]$/i.test(t[i] || "") ? i + 1 : i;
+  if (!cut || cut >= t.length) return t.join(" ");
+  const zip = /^\d{5}/.test(t[t.length - 1]) ? t.pop() : "";
+  return [t.slice(0, cut).join(" "), t.slice(cut).join(" "), prJoin("OH", zip)].filter(Boolean).join(", ");
+}
 function prOhio(x, county) {
   const luc = String(x.StateLUC || "");
   return prBase("Ohio statewide parcels (OGRIP)", {
-    address: prTitle(x.SitusAddressAll),
+    address: prTitle(prOhAddress(x.SitusAddressAll)),
     county: x.County || county,
     type: luc.replace(/^\d+:\s*/, ""),
     parcel: x.LocalParcelID || "",
@@ -1323,14 +1368,49 @@ function prIndiana(x, county) {
     partial: true,
   });
 }
-// find the parcel: by the address on the county's records, else near the geocoded point with the same house number
-async function prFind(url, where, near, check) {
-  let rows = [];
-  if (where) rows = (await prQuery(url, { where })).filter(check);
-  if (!rows.length && near) {
-    rows = (await prQuery(url, { geometry: `${near.lon},${near.lat}`, geometryType: "esriGeometryPoint", inSR: "4326", spatialRel: "esriSpatialRelIntersects", distance: "60", units: "esriSRUnit_Meter" })).filter(check);
+// where each county's records are and how to read them. text: the row's street address, with its unit; house: how much of
+// a house stands on the parcel (0 for a bare lot); where: by the address, when the county can be asked that way
+const PR_SRC = {
+  cuy: { url: PR_URL.cuy, name: "Cuyahoga County Fiscal Officer", where: (p) => `parcel_addr='${prSql(p.num)}' AND parcel_street LIKE '%${prSql(p.core)}%'`, text: prCuyStreet, zip: (x) => x.parcel_zip, house: (x) => num(x.total_res_liv_area) || num(x.res_bldg_count), to: prCuyahoga },
+  lake: {
+    url: PR_URL.lake,
+    name: "Lake County Auditor",
+    where: (p) => `A_HOUSENO='${prSql(p.num)}' AND UPPER(A_ST_NAME) LIKE '${prSql(p.like)}'`,
+    text: (x) => prJoin(x.A_HOUSENO, x.A_ST_PREFIX, x.A_ST_NAME, x.A_ST_TYPE, x.A_ST_SUFFIX, String(x.A_UNITNUM || "").trim() ? `UNIT ${x.A_UNITNUM}` : ""),
+    zip: (x) => x.A_ZIPCODE,
+    house: (x) => num(x.A_VAL_BLDG),
+    to: prLake,
+  },
+  indy: {
+    url: PR_URL.indy,
+    name: "Marion County Assessor (MapIndy)",
+    where: (p) => `STNUMBER='${prSql(p.num)}' AND STREET_NAME LIKE '${prSql(p.like)}'`,
+    text: (x) => prJoin(x.STNUMBER, x.PRE_DIR, x.FULL_STNAME || prJoin(x.STREET_NAME, x.SUFFIX), x.SUF_DIR),
+    zip: (x) => x.ZIPCODE,
+    house: (x) => num(x.ASSESSORYEAR_IMPTOTAL),
+    to: prMarion,
+  },
+  ohio: { url: PR_URL.ohio, name: "Ohio statewide parcels (OGRIP)", where: (p, county) => `County='${prSql(county)}' AND SitusAddressAll LIKE '${prSql(p.num)} %${prSql(p.core)}%'`, text: (x) => x.SitusAddressAll, zip: () => "", house: (x) => (/^(51|52|53|55)/.test(String(x.StateLUC || "")) ? 1 : 0), to: prOhio },
+  indiana: { url: PR_URL.indiana, name: "IndianaMap parcels", where: null, text: (x) => x.prop_add, zip: (x) => x.prop_zip, house: (x) => (/^5[1-5]/.test(String(x.dlgf_prop_class_code || "")) ? 1 : 0), to: prIndiana },
+};
+// find the parcel: by the address on the county's records, else around the geocoded point. → { x, lots, homes, whole } or,
+// when it isn't there, { units } (the address is there, but only by unit) and { other } (that number on another street)
+async function prFind(src, p, near, county) {
+  const ask = { geometry: `${near.lon},${near.lat}`, geometryType: "esriGeometryPoint", inSR: "4326", spatialRel: "esriSpatialRelIntersects", distance: "60", units: "esriSRUnit_Meter" };
+  let units = [],
+    other = "";
+  for (const q of [src.where && p.core ? { where: src.where(p, county) } : null, ask]) {
+    if (!q) continue;
+    const rows = (await prQuery(src.url, q)).filter((x) => p.zipOk(src.zip(x)));
+    const here = rows.filter((x) => p.is(src.text(x))).sort((a, b) => src.house(b) - src.house(a));
+    if (here.length) {
+      const homes = here.filter((x) => src.house(x) > 0).length;
+      return { x: here[0], lots: here.length, homes, whole: !!p.unit && !slStreet(src.text(here[0])).unit };
+    }
+    if (!units.length) units = [...new Set(rows.filter((x) => p.street(src.text(x))).map((x) => slStreet(src.text(x)).unit).filter(Boolean))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    if (!other && q === ask) other = prTitle((rows.map(src.text).find((t) => slStreet(prOhAddress(t)).no === p.num) || "").replace(/\s+/g, " "));
   }
-  return rows[0] || null;
+  return { units, other };
 }
 // the deal's address → its public record ({none: true} when the county has no parcel at that address)
 async function fetchPublicRecords(address) {
@@ -1338,53 +1418,37 @@ async function fetchPublicRecords(address) {
   const warn = [];
   const geo = await utilGeocode(a, warn);
   if (!geo) throw new Error("The address wasn't found on the map. Check the house number, street and zip.");
-  const p = prParts(a, geo);
+  const p = prWant(a, geo);
   if (!p.num || !p.core) throw new Error("The address needs a house number and a street.");
   const county = String(geo.county || "").replace(/\s+County$/i, "").trim();
   const near = { lat: geo.lat, lon: geo.lon };
   const at = new Date().toISOString();
-  const zipOk = (z) => !p.zip || !String(z || "").trim() || String(z).trim().slice(0, 5) === p.zip;
-  const preOk = (d) => !p.pre || !String(d || "").trim() || prDirs[prUp(d)] === p.pre;
   // v116: where the house is and which county and state, for the web research and the Investor brief's map
   const g = { lat: geo.lat, lon: geo.lon, state: geo.state || "", county };
-  const done = (rec, src) => (rec ? { ...rec, at, for: a, geo: g } : { none: true, source: src, county, at, for: a, geo: g });
   const C = prUp(county);
-  if (geo.state === "OH" && C === "CUYAHOGA") {
-    const check = (x) => prUp(x.par_addr).replace(/\s+/g, "") === p.num && prCore(x.par_street) === p.core && preOk(x.par_predir) && zipOk(x.par_zip);
-    const where = `par_addr_all LIKE '${prSql(p.num)} %${prSql(p.core)}%'`;
-    const tries = await Promise.allSettled([prFind(PR_URL.cuyCle, where, null, check), prFind(PR_URL.cuyRest, where, null, check)]);
-    let x = tries.map((t) => (t.status === "fulfilled" ? t.value : null)).find(Boolean);
-    if (!x && tries.every((t) => t.status === "rejected")) throw new Error("Cuyahoga County's records didn't answer. Try again in a minute.");
-    if (!x) x = (await Promise.all([prFind(PR_URL.cuyCle, "", near, check).catch(() => null), prFind(PR_URL.cuyRest, "", near, check).catch(() => null)])).find(Boolean);
-    return done(x && prCuyahoga(x, p), "Cuyahoga County Fiscal Officer");
+  const oh = geo.state === "OH";
+  if (!oh && geo.state !== "IN") return { none: true, unsupported: `${county ? county + " County, " : ""}${geo.state || "this state"}`, at, for: a };
+  const own = oh ? { CUYAHOGA: "cuy", LAKE: "lake" }[C] : { MARION: "indy" }[C];
+  // the county's own records first; when Cuyahoga's don't answer, the state's copy has the parcel and its use
+  const from = own === "cuy" ? ["cuy", "ohio"] : [own || (oh ? "ohio" : "indiana")];
+  for (const k of from) {
+    const src = PR_SRC[k];
+    try {
+      const f = await prFind(src, p, near, county);
+      // the state's copy not having it says nothing about the county's own records
+      if (!f.x && k !== from[0]) throw new Error("not in the state's copy");
+      if (!f.x) return { none: true, source: src.name, county, at, for: a, geo: g, ...(f.units.length ? { units: f.units.slice(0, 40) } : {}), ...(f.other ? { other: f.other } : {}) };
+      const rec = src.to(f.x, county);
+      return { ...rec, at, for: a, geo: g, ...(f.lots > 1 ? { lots: f.lots, homes: f.homes } : {}), ...(f.whole ? { whole: p.unit } : {}), ...(k !== from[0] ? { instead: PR_SRC[from[0]].name } : {}) };
+    } catch (e) {
+      if (k === from[from.length - 1]) throw new Error(`${own ? `${county} County` : oh ? "Ohio" : "Indiana"}'s ${own ? "" : "parcel "}records didn't answer. Try again in a minute.`);
+    }
   }
-  if (geo.state === "OH" && C === "LAKE") {
-    const check = (x) => String(x.A_HOUSENO || "").trim() === p.num && prCore(x.A_ST_NAME).startsWith(p.core) && preOk(x.A_ST_PREFIX) && zipOk(x.A_ZIPCODE);
-    const x = await prFind(PR_URL.lake, `A_HOUSENO='${prSql(p.num)}' AND UPPER(A_ST_NAME) LIKE '${prSql(p.core)}%'`, near, check).catch(() => {
-      throw new Error("Lake County's records didn't answer. Try again in a minute.");
-    });
-    return done(x && prLake(x), "Lake County Auditor");
-  }
-  if (geo.state === "IN" && C === "MARION") {
-    const check = (x) => String(x.STNUMBER || "").trim() === p.num && prCore(x.STREET_NAME).startsWith(p.core) && preOk(x.PRE_DIR) && zipOk(x.ZIPCODE);
-    const x = await prFind(PR_URL.indy, `STNUMBER='${prSql(p.num)}' AND STREET_NAME LIKE '${prSql(p.core)}%'`, near, check).catch(() => {
-      throw new Error("Marion County's records didn't answer. Try again in a minute.");
-    });
-    return done(x && prMarion(x), "Marion County Assessor (MapIndy)");
-  }
-  if (geo.state === "OH" || geo.state === "IN") {
-    const oh = geo.state === "OH";
-    const check = (x) => {
-      const s = prUp(oh ? x.SitusAddressAll : x.prop_add);
-      return s.startsWith(p.num + " ") && s.includes(p.core);
-    };
-    const x = await prFind(oh ? PR_URL.ohio : PR_URL.indiana, "", near, check).catch(() => {
-      throw new Error(`${oh ? "Ohio" : "Indiana"}'s parcel records didn't answer. Try again in a minute.`);
-    });
-    return done(x && (oh ? prOhio(x, county) : prIndiana(x, county)), oh ? "Ohio statewide parcels (OGRIP)" : "IndianaMap parcels");
-  }
-  return { none: true, unsupported: `${county ? county + " County, " : ""}${geo.state || "this state"}`, at, for: a };
 }
+// v154: is this record really of the deal's house? A record kept from before was matched by the first word of the street.
+// A size or a year goes into the deal only when it is, and when one house stands at the address.
+const prOther = (rec, address) => !!(rec && !rec.none && rec.address && address && !slIs(rec.address, slStreet(address)));
+const prSure = (rec, address) => !!rec && !rec.none && !prOther(rec, address) && !rec.whole && !(num(rec.homes) > 1);
 // an address complete enough to look up: a house number and a zip or a state
 const prReady = (a) => /^\s*\d+[A-Z]?\s+\S+/i.test(a || "") && (/\b\d{5}\b/.test(a) || /,\s*[A-Z]{2}\b/i.test(a));
 
@@ -1400,6 +1464,7 @@ function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
     </div>
   ) : null);
   const ft = (rec && rec.features) || {};
+  const other = prOther(rec, a);
   const sales = rec && !rec.none ? (rec.sales && rec.sales.length ? rec.sales : rec.lastSale ? [rec.lastSale] : []) : [];
   const src = rec && rec.source ? rec.source : rec && !rec.none ? "RentCast" : "";
   return (
@@ -1433,7 +1498,9 @@ function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
             <p>
               {rec.unsupported
                 ? `Free public records aren't connected for ${rec.unsupported} yet (Ohio and Indiana are).`
-                : `${rec.source || "The county"} has no parcel at this address. Check the house number, street and zip.`}
+                : rec.units && rec.units.length
+                  ? `${rec.source || "The county"} has this address only by unit: ${rec.units.join(", ")}. Add the unit to the address, like ${splitAddress(a)[0]} Unit ${rec.units[0]}.`
+                  : `${rec.source || "The county"} has no parcel at this address. Check the house number, street and zip.${rec.other ? ` Close to it there is ${rec.other}: if that's the house, correct the address.` : ""}`}
             </p>
             <button style={btnGhost()} onClick={onRun} disabled={busy}>
               {busy ? "Reading…" : "Try again"}
@@ -1441,6 +1508,19 @@ function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
           </div>
         ) : (
           <React.Fragment>
+            {/* v154: which house the record is of */}
+            {rec.address && (
+              <div className={other || rec.whole || num(rec.homes) > 1 || rec.instead ? "rs-warn pr-for" : "pr-for"}>
+                {(other || rec.whole || num(rec.homes) > 1 || rec.instead) && <Icon name="alert" size={14} />}
+                <span>
+                  The record of <b>{rec.address}</b>
+                  {other ? `, not of ${splitAddress(a)[0]}. Check that it's this house before you use it.` : ""}
+                  {rec.whole ? `. The county has no record of unit ${rec.whole} alone, so this is the whole building's.` : ""}
+                  {num(rec.homes) > 1 ? `. ${rec.lots} parcels have this address, probably its units, and this is one of them: compare the parcel number.` : num(rec.lots) > 1 ? `. ${rec.lots} parcels have this address, and this is the one ${num(rec.homes) ? "with the house" : "listed first"}.` : ""}
+                  {rec.instead ? `. ${rec.instead} didn't answer, so it's from the state's copy, which can be a few years old.` : ""}
+                </span>
+              </div>
+            )}
             <div className="pr-grid">
               <div>
                 <div className="pr-h">The house</div>
@@ -1484,7 +1564,9 @@ function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
               </div>
               <div>
                 <div className="pr-h">Value and taxes</div>
-                {(rec.taxes || []).slice(0, 3).map((x) => row(`${x.year} tax`, fmt(x.total)))}
+                {(rec.taxes || []).slice(0, 3).map((x) => row(x.year ? `${x.year} tax` : "Tax, a year", fmt(x.total)))}
+                {row("Taxes not paid yet", num(rec.taxDue) > 0 ? fmt(num(rec.taxDue)) : "")}
+                {row("Foreclosure", rec.foreclosure ? "Yes, by the county's records" : "")}
                 {(rec.assessments || []).slice(0, 3).map((x) => row(x.year ? `County value ${x.year}` : "County value", `${fmt(x.value)}${x.land ? ` (land ${fmt(x.land)})` : ""}`))}
                 {row("Tax abatement", rec.abatement)}
                 {!(rec.taxes || []).length && !(rec.assessments || []).length && <div className="pr-none">None in these records.</div>}

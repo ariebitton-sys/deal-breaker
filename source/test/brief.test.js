@@ -111,7 +111,7 @@ async function openPage(hash, server) {
   };
   const claude = [];
   const INTRO = "הבית נמצא כ-5 מייל צפונית למרכז אינדיאנפוליס.";
-  const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: INTRO + " Homes.com ממקם את הכתובת ב-Meridian Kessler, ואילו מדריכי העיר מתארים את האזור כ-SoBro. באזור מוזכרים Butler University ומעסיקים גדולים, ללא נתוני מרחק מדויקים מהבית. המרחק המדויק לא אומת.", points: ["קרוב לרחוב College Ave", "לפי נתוני Redfin, בתים נמכרים תוך 21 יום (אוק׳ 2026)", "במודעה אחרת נכתב שהפארק קרוב"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
+  const HE = { title: "בית לשיפוץ ב-Meridian-Kessler, אינדיאנפוליס", intro: INTRO + " Homes.com ממקם את הכתובת ב-Meridian Kessler, ואילו מדריכי העיר מתארים את האזור כ-SoBro. באזור מוזכרים Butler University ומעסיקים גדולים, ללא נתוני מרחק מדויקים מהבית. המרחק המדויק לא אומת.", points: ["קרוב לרחוב College Ave", "לפי נתוני Redfin, הרחוב שופץ באוק׳ 2026", "במודעה אחרת נכתב שהפארק קרוב", "בתים נמכרים תוך 21 יום (אוק׳ 2026)", "המחיר החציוני באזור הוא $265,000"], basement: "מרתף מלא, לא גמור", parking: "גראז' נפרד ל-2 רכבים" };
   const CLEAN = INTRO + " באזור מוזכרים Butler University ומעסיקים גדולים.";
   let hold = null; // while set, Claude hasn't answered yet
   const t = await boot({
@@ -196,7 +196,8 @@ async function openPage(hash, server) {
   const req = claude[0];
   const prompt = req.messages[0].content;
   assert(req.model === "claude-sonnet-5-5" && req.output_config && req.output_config.format.type === "json_schema", "one call to Claude with the brief's shape");
-  assert(/Meridian-Kessler/.test(prompt) && /College Avenue/.test(prompt) && /\$265,000/.test(prompt) && /in Hebrew/.test(prompt), "it writes from the neighborhood research");
+  assert(/Meridian-Kessler/.test(prompt) && /College Avenue/.test(prompt) && /in Hebrew/.test(prompt), "it writes from the neighborhood research");
+  assert(!/\$265,000|\+4\.1%|median/i.test(prompt.replace(/no market figures[^;]*;/, "")) && /no market figures at all/.test(prompt), "v154: without the market's figures: the page has a block of its own for them");
   assert(/do not mention profit or returns/.test(prompt) && /crime, safety or schools/.test(prompt), "no profit or returns, no fair-housing topics");
   assert(/Never say where a fact came from/.test(prompt) && /לפי המודעה/.test(prompt) && /wasn't verified or measured/.test(prompt), "the text states facts directly: no “לפי המודעה” and the like, and nothing about what wasn't verified");
   assert(t.modal().querySelector('input[dir="rtl"]').value === HE.title && /College Ave/.test(t.modal().querySelectorAll("textarea")[1].value), "the headline and points, editable, right to left");
@@ -207,7 +208,8 @@ async function openPage(hash, server) {
   await sleep(400);
   await wait();
   const p1 = payloadOf(linkOf());
-  assert(p1.p.length === 2 && p1.p[1] === "בתים נמכרים תוך 21 יום (אוק׳ 2026)", "a source lead-in Claude still wrote (“לפי נתוני Redfin, …”) is taken out, and so is the point about another listing");
+  assert(p1.p.length === 2 && p1.p[1] === "הרחוב שופץ באוק׳ 2026", "a source lead-in Claude still wrote (“לפי נתוני Redfin, …”) is taken out, and so is the point about another listing");
+  assert(!p1.p.some((x) => /21|265/.test(x)) && p1.k.pr === "$265,000", "v154: a market figure Claude still wrote is left out of the points; the page's own block has it");
   assert(p1.t === HE.title && /ליד פארקים/.test(p1.i) && p1.f.bs === "מרתף מלא, לא גמור" && p1.f.pk === "גראז' נפרד ל-2 רכבים", "edits go into the page; basement and parking in Hebrew");
 
   console.log("2b. Text changed by hand isn't replaced without asking, and the previous text can be put back");
@@ -333,7 +335,7 @@ async function openPage(hash, server) {
   assert(flags().length === 4 && flags().some((x) => /where a fact came from.*לפי המודעה/.test(x)) && flags().some((x) => /isn't known.*לא אומתו/.test(x)) && flags().some((x) => /where a fact came from.*המודעה מציינת/.test(x)) && !flags().some((x) => /תעסוקה/.test(x)), "marked: where a fact came from, and what isn't known; “מקורות תעסוקה” is fine");
   assert(flags().some((x) => /0\.5 of a bathroom doesn't look right/.test(x)), "half a bathroom is marked too");
   const p3 = payloadOf(linkOf());
-  assert(p3.f.bs === "" && p3.f.pk === "" && /Research: Yes; partially finished/.test(t.modal().textContent) && !/Redfin/.test(t.modal().textContent), "a basement nobody wrote in Hebrew stays off the page; the research's words only here, as a hint");
+  assert(p3.f.bs === "" && p3.f.pk === "" && /What's known: Yes; partially finished/.test(t.modal().textContent) && !/Redfin/.test(t.modal().textContent), "a basement nobody wrote in Hebrew stays off the page; the research's words only here, as a hint");
   assert(/Rehab\$0\$30,000/.test(card()) && /How long it takesnone4 months/.test(card()) && /since 12\/23\/2026, when counting began/.test(card()), "the link it has showed no rehab and no time: said, with today's numbers beside it");
   await later();
   assert(claude.length === 3 && saves().length === nSaves && rows.TiogaLink1.data.n.r === 0, "it isn't written again or sent by itself");

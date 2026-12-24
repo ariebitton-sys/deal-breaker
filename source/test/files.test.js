@@ -140,10 +140,24 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
       return mk;
     },
   };
+  // v154: one address isn't found the first time (kept as not found from before, and the service has a bad minute)
+  t.win.localStorage.setItem("kappa_geo_v1", JSON.stringify({ [W98]: "none" }));
+  const jsonp = t.win.__jsonpMock;
+  let down = true;
+  t.win.__jsonpMock = async (url) => {
+    if (down && /3417/.test(decodeURIComponent(url))) throw new Error("the service is down");
+    return jsonp(url);
+  };
   await click(btn(/Map$/, doc.querySelector(".pf-band")));
   await wait(16);
+  const legend = () => doc.querySelector(".dmap-legend").textContent;
+  assert(markers.length === 1 && /1 not found on the map/.test(legend()) && !(W98 in JSON.parse(t.win.localStorage.getItem("kappa_geo_v1"))), "a house the map service missed is said, and isn't kept as missing");
+  down = false;
+  await click(btn(/Try again/, doc.querySelector(".dmap-legend")));
+  await wait(16);
+  assert(!/not found/.test(legend()), "Try again finds it");
   assert(doc.querySelector(".dmap .dmap-box") && !rows().length, "Map replaces the table");
-  assert(t.geoCalls.filter((u) => /geocoding\.geo\.census\.gov/.test(u)).length === 2, "each address looked up once (Census geocoder)");
+  assert(t.geoCalls.filter((u) => /geocoding\.geo\.census\.gov/.test(u)).length === 2, "each address looked up once more only when it was missed (Census geocoder)");
   assert(markers.length === 2 && markers.every((x) => Array.isArray(x.c) && x.c[0] === 39.8393), "one pin per deal, at the geocoded spot");
   assert(new Set(markers.map((x) => x.o.fillColor)).size === 2 && /Rehab/.test(doc.querySelector(".dmap-legend").textContent) && /Sold/.test(doc.querySelector(".dmap-legend").textContent), "pins in their stage's color, with a legend");
   assert(JSON.parse(t.win.localStorage.getItem("kappa_geo_v1"))[W98][0] === 39.8393, "coordinates kept in the browser");

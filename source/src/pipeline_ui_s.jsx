@@ -178,6 +178,20 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
   const [street, city] = splitAddress(a);
   const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
   const comps = cmpCount(mgmt);
+  // v154: the bedrooms and bathrooms every screen uses, with where they come from; what's typed here wins
+  const setFact = (k) => (v) => {
+    const auto = houseFact({ ...mgmt, compHome: null }, k).v;
+    setMgmt((mm) => {
+      const own = { ...(mm.compHome || {}) };
+      if (num(v) > 0 && num(v) !== auto) own[k] = num(v);
+      else delete own[k];
+      return hfKeep(mm, Object.keys(own).length ? own : null, num(v) > 0 ? "" : k);
+    });
+  };
+  const fact = (k, l, step) => {
+    const f = houseFact(mgmt, k);
+    return <Field label={l} value={f.v} onChange={setFact(k)} step={step} hint={f.v ? [HF_FROM[f.from], hfSaid(f)].filter(Boolean).join("; ") : a ? "not known yet" : undefined} />;
+  };
   const savePhotos = () => {
     const t = (photoEdit || "").trim();
     setPhotosUrl(t ? (/^https?:\/\//i.test(t) ? t : "https://" + t) : "");
@@ -231,6 +245,8 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
             <div className="field-grid-2" style={grid2}>
               <Field label="Square feet" value={num(sqft)} onChange={setSqft} step={50} />
               <Field label="Year built" value={num(yearBuilt)} onChange={setYearBuilt} step={1} />
+              {fact("beds", "Bedrooms", 1)}
+              {fact("baths", "Bathrooms", 0.5)}
             </div>
             <div className="pd-links">
               {links.map(([l, href, icn]) => (
@@ -304,7 +320,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
           </div>
         </section>
         <PublicRecords address={address} rec={mgmt.records || null} status={recStatus} onRun={onRecords} sqft={sqft} yearBuilt={yearBuilt} />
-        <WebResearch address={address} rs={mgmt.research || null} status={rsStatus} onRun={onResearch} connected={!!googleOn} sqft={sqft} yearBuilt={yearBuilt} />
+        <WebResearch address={address} rs={mgmt.research || null} status={rsStatus} onRun={onResearch} connected={!!googleOn} sqft={sqft} yearBuilt={yearBuilt} mgmt={mgmt} onOwn={(v) => setMgmt((mm) => hfKeep(mm, v))} />
         {stage !== "dead" && (
           <div className="pd-util">
             <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />

@@ -143,8 +143,8 @@ const GEO_FIXTURE = {
     },
   },
   layers: {
-    "maps.nccs.nasa.gov/26": [{ name: "INDIANAPOLIS POWER & LIGHT CO", telephone: "317-261-8261", website: "https://www.aesindiana.com", customers: 500000 }],
-    "maps.nccs.nasa.gov/29": [{ name: "CITIZENS GAS", total_cust: 270000 }],
+    "electric-map": [{ name: "INDIANAPOLIS POWER & LIGHT CO", telephone: "317-261-8261", website: "https://www.aesindiana.com", customers: 500000 }],
+    "gas-map": [{ name: "CITIZENS GAS", total_cust: 270000 }],
     "services.arcgis.com/Water_System_Boundaries": [{ PWS_Name: "CITIZENS WATER", Population_Served_Count: 800000 }],
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
@@ -208,8 +208,9 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
       win.fetch = async (url, opts) => {
         const su = String(url);
         const geoHit =
-          /maps\.nccs\.nasa\.gov\/.*FeatureServer\/26\//.test(su) ? "maps.nccs.nasa.gov/26" :
-          /maps\.nccs\.nasa\.gov\/.*FeatureServer\/29\//.test(su) ? "maps.nccs.nasa.gov/29" :
+          /Electric_Retail_Service_Territories_HIFLD\/FeatureServer\/0\//.test(su) ? "electric-map" :
+          /Natural_Gas_Territories_Ohio\/FeatureServer\/0\//.test(su) ? "ohio-gas" :
+          /Natural_Gas_Local_Distribution_Company_Service_Territories\/FeatureServer\/0\//.test(su) ? "gas-map" :
           /Water_System_Boundaries/.test(su) ? "services.arcgis.com/Water_System_Boundaries" :
           /indy\.gov\/.*SolidWaste/.test(su) ? "gis.indy.gov/SolidWaste" :
           /tims\.dot\.state\.oh\.us\/.*PUCO_Electric/.test(su) ? "puco" :

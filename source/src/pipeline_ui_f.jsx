@@ -1662,7 +1662,7 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
         {mgmt.found && (stage === "analyzing" || stage === "dead") ? (
           <div className="ov-main">
             <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />
-            <FoundCard found={mgmt.found} onGo={onGo} photosUrl={photosUrl} />
+            <FoundCard found={mgmt.found} now={{ arv: num((dealInputs || {}).arv), price: num((dealInputs || {}).purchase), repair: num(m && m.repair), hold: num((dealInputs || {}).holdMonths) }} onGo={onGo} photosUrl={photosUrl} />
           </div>
         ) : (
           <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />

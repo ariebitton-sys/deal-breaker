@@ -140,30 +140,26 @@ async function slStructure(at, ring) {
 // state's maps are used there too, and the county's is asked again next time (part).
 const SL_WAIT = 9000;
 const slSoon = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("too slow")), SL_WAIT))]);
-async function slPlace(p, x, address) {
+async function slPlace(p, x) {
   const shape = { returnGeometry: "true", outSR: "4326", geometryPrecision: "6" };
   const ham = prUp(p.county) === "HAMILTON";
   let f = null;
   let down = false;
   if (ham) {
-    const ok = (g) => {
-      const r = g.attributes || {};
-      return (!x.pre || !String(r.LOCSTRDIR || "").trim() || prDirs[prUp(r.LOCSTRDIR)] === x.pre) && (!x.zip || !String(r.LOCZIP || "").trim() || String(r.LOCZIP).slice(0, 5) === x.zip);
-    };
-    const all = await slSoon(prFeatures(SL_HAM, { ...shape, where: `LOCHSENUMR='${prSql(x.num)}' AND UPPER(LOCSTRNAME) LIKE '${prSql(x.core)}%'`, outFields: "LOCSTRDIR,LOCZIP,SUBDIVNAME,PROPCLASS,sq_ft_res,year_built,num_floors" })).catch(() => null);
-    if (all) f = all.find(ok);
+    const ok = (g) => x.zipOk(g.attributes.LOCZIP) && x.is(g.attributes.LOCADDRESS || prJoin(x.num, g.attributes.LOCSTRDIR, g.attributes.LOCSTRNAME));
+    const all = await slSoon(prFeatures(SL_HAM, { ...shape, where: `LOCHSENUMR='${prSql(x.num)}' AND UPPER(LOCSTRNAME) LIKE '${prSql(x.like)}'`, outFields: "LOCADDRESS,LOCSTRDIR,LOCSTRNAME,LOCZIP,SUBDIVNAME,PROPCLASS,sq_ft_res,year_built,num_floors" })).catch(() => null);
+    // two parcels under one address: the one with the house
+    if (all) f = all.filter(ok).sort((a, b) => num(b.attributes.sq_ft_res) - num(a.attributes.sq_ft_res))[0];
     else down = true;
   }
   if (!ham || down) {
-    const words = prUp(address).split(/[^A-Z0-9]+/).map(prCore);
-    const pt = (await prFeatures(SL_ADDR, { ...cmpPt(p.at), distance: "900", units: "esriSRUnit_Meter", where: `geohousenum='${prSql(x.num)}'`, outFields: "geopredir,geostreetname,state_parcel_id" })).find((g) => {
+    const pt = (await prFeatures(SL_ADDR, { ...cmpPt(p.at), distance: "900", units: "esriSRUnit_Meter", where: `geohousenum='${prSql(x.num)}'`, outFields: "geofulladdress,geohousenum,geopredir,geostreetname,geostreettype,geosufdir,state_parcel_id" })).find((g) => {
       const r = g.attributes || {};
-      const name = prUp(r.geostreetname).split(/\s+/).map(prCore);
-      return r.state_parcel_id && name.every((w) => words.includes(w)) && (!x.pre || !r.geopredir || prDirs[prUp(r.geopredir)] === x.pre);
+      return r.state_parcel_id && x.is(r.geofulladdress || prJoin(x.num, r.geopredir, r.geostreetname, r.geostreettype, r.geosufdir));
     });
     if (pt) f = (await prFeatures(SL_PARCELS, { ...shape, where: `state_parcel_id='${prSql(pt.attributes.state_parcel_id)}'`, outFields: "dlgf_prop_class_code" }))[0] || null;
     // no address point for it: the lot under the geocoder's answer, when its own address says it is the one
-    if (!f) f = (await prFeatures(SL_PARCELS, { ...shape, ...cmpPt(p.at), distance: "60", units: "esriSRUnit_Meter", outFields: "prop_add,dlgf_prop_class_code" })).find((g) => prUp(g.attributes.prop_add).startsWith(x.num + " ") && prUp(g.attributes.prop_add).includes(x.core));
+    if (!f) f = (await prFeatures(SL_PARCELS, { ...shape, ...cmpPt(p.at), distance: "60", units: "esriSRUnit_Meter", outFields: "prop_add,dlgf_prop_class_code" })).find((g) => x.is(g.attributes.prop_add));
   }
   const rings = f && f.geometry && f.geometry.rings;
   const lot = cmpLot(rings);
@@ -304,28 +300,101 @@ function useSales(place) {
   return { off: !!place && !here, busy: !!key && !mine.list && !mine.err, err: !!mine.err, index: mine.index || null, county: here ? SL_COUNTIES.find((c) => prUp(c) === prUp(place.county)) : "", list: mine.list || null, retry: () => setAgain((n) => n + 1) };
 }
 
-// ---------- one house in two lists ----------
-// "1230 South Pine Street, Indianapolis" and "1230 S Pine St" are one house; "1230 N Pine St" and "1230 Pine Ct" aren't
-const SL_SUF = { STREET: "ST", AVENUE: "AVE", AV: "AVE", DRIVE: "DR", ROAD: "RD", LANE: "LN", COURT: "CT", CIRCLE: "CIR", PLACE: "PL", BOULEVARD: "BLVD", PARKWAY: "PKWY", TRAIL: "TRL", TERRACE: "TER", HIGHWAY: "HWY", SQUARE: "SQ", POINT: "PT", COVE: "CV", WAY: "WAY", RUN: "RUN", PIKE: "PIKE", CROSSING: "XING", PASS: "PASS", LOOP: "LOOP", TURN: "TURN" };
+// ---------- one house written in two ways ----------
+// "1230 South Pine Street, Indianapolis" and "1230 S Pine St" are one house; "1230 N Pine St", "1230 Pine Ct" and
+// "1230 Pine St Apt 2" aren't. v154: the directions, the street types, Saint and St are put in one form wherever they
+// stand: "12 Meadow Creek East Blvd" and "12 Meadow Creek E Blvd", "100 Kessler Blvd East Dr" and the state's
+// "100 KESSLER BLVD EDR", "100 Timberlake Blvd" and the county's "100 TIMBER LAKE BLVD".
+const SL_SUF = {
+  STREET: "ST", STR: "ST", AVENUE: "AVE", AV: "AVE", DRIVE: "DR", DRV: "DR", ROAD: "RD", LANE: "LN", COURT: "CT", CRT: "CT", CIRCLE: "CIR", CIRC: "CIR", PLACE: "PL",
+  BOULEVARD: "BLVD", BLV: "BLVD", PARKWAY: "PKWY", PKY: "PKWY", TRAIL: "TRL", TR: "TRL", TERRACE: "TER", TERR: "TER", HIGHWAY: "HWY", SQUARE: "SQ", POINT: "PT", POINTE: "PT", COVE: "CV",
+  WAY: "WAY", WY: "WAY", RUN: "RUN", PIKE: "PIKE", CROSSING: "XING", PASS: "PASS", LOOP: "LOOP", TURN: "TURN", TRACE: "TRCE", BEND: "BND", RIDGE: "RDG", RDGE: "RDG", ROW: "ROW", WALK: "WALK",
+  PLAZA: "PLZ", COMMONS: "CMNS", MANOR: "MNR", GLEN: "GLN", OVERLOOK: "OVLK", LANDING: "LNDG", CHASE: "CHSE", CRESCENT: "CRES", KNOLL: "KNL", VIEW: "VW", GREEN: "GRN", PATH: "PATH",
+};
 const SL_SUFS = new Set(Object.values(SL_SUF));
+const SL_WORD = { SAINT: "ST", MOUNT: "MT", FORT: "FT", DOCTOR: "DR", JUNIOR: "JR", FIRST: "1", SECOND: "2", THIRD: "3", FOURTH: "4", FIFTH: "5", SIXTH: "6", SEVENTH: "7", EIGHTH: "8", NINTH: "9", TENTH: "10" };
+const SL_UNIT = /^(?:APT|APARTMENT|UNIT|STE|SUITE|LOT)$/;
+// → { no, pre, post, suf, unit, words, name }; name: the street's own name without spaces, for comparing
 function slStreet(address) {
-  const t = prUp(String(address || "").split(",")[0].replace(/[.#]/g, " ")).split(/\s+/).filter(Boolean);
-  const no = /^\d+/.test(t[0] || "") ? t.shift().match(/^\d+/)[0] : "";
-  let pre = "",
-    suf = "";
-  if (t.length > 1 && prDirs[t[0]]) pre = prDirs[t.shift()];
-  if (t.length > 1 && prDirs[t[t.length - 1]]) pre = pre || prDirs[t[t.length - 1]];
-  if (t.length > 1 && prDirs[t[t.length - 1]]) t.pop();
-  if (t.length > 1) {
-    const last = SL_SUF[t[t.length - 1]] || t[t.length - 1];
-    if (SL_SUFS.has(last)) {
-      suf = last;
-      t.pop();
+  const [first, next] = String(address || "").split(",");
+  // "123 Main St, Apt 4, Cleveland"
+  const own = next && /^\s*(?:#|(?:apt|apartment|unit|suite|ste)\b)/i.test(next) ? `${first} ${next}` : first;
+  let t = prUp(own.replace(/\./g, " ").replace(/#/g, " UNIT ")).split(/\s+/).filter(Boolean);
+  let no = "",
+    unit = "";
+  const n = (t[0] || "").match(/^(\d+)(?:-\d+)?([A-Z]?)$/);
+  if (n) {
+    no = n[1];
+    unit = n[2];
+    t.shift();
+    if (/^\d\/\d$/.test(t[0] || "")) unit = t.shift();
+  }
+  const u = t.findIndex((w, i) => i > 0 && SL_UNIT.test(w) && /^(?:UNIT|\d+[A-Z]?|[A-Z]\d*)$/.test(t[i + 1] || ""));
+  if (u > 0) {
+    const rest = t.slice(u).filter((w) => !SL_UNIT.test(w));
+    unit = (rest[0] || "") + (rest.length === 2 && /^(?:[A-Z]|\d{1,3})$/.test(rest[1]) ? rest[1] : "");
+    t = t.slice(0, u);
+  }
+  const dir = (w) => prDirs[w] || "";
+  const type = (w) => SL_SUF[w] || (SL_SUFS.has(w) ? w : "");
+  const last = () => t[t.length - 1] || "";
+  // the city written on without a comma: "17 Sample Ct Indianapolis, IN 46234", "3456 W 56 ST  CLEVELAND 44102"
+  if (next === undefined || /^\s*[A-Za-z]{2}\s*(?:\d{5}(?:-\d{4})?)?\s*$/.test(next)) {
+    if (t.length > 3 && /^\d{5}(?:-\d{4})?$/.test(last())) t.pop();
+    if (t.length > 3 && /^(?:OH|IN)$/.test(last())) t.pop();
+    if (t.length > 2 && !type(last()) && !dir(last()) && !SL_UNIT.test(last()) && !/\d|^[NSEW](?:DR|LN)$/.test(last())) {
+      let i = t.length - 2;
+      while (i > 0 && !type(t[i])) i--;
+      if (i > 0 && t.slice(0, i).some((w) => !dir(w))) t = t.slice(0, i + 1);
     }
   }
-  return { no, pre, suf, name: t.map(prCore).join(" ") };
+  // Indianapolis's "EDR" is "East Dr"
+  const glued = last().match(/^([NSEW])(DR|LN)$/);
+  if (glued && t.length > 1) t.splice(-1, 1, glued[1], glued[2]);
+  let pre = "",
+    post = "",
+    suf = "";
+  // "North St" is a street called North, not a street with a direction
+  if (dir(t[0]) && t.length > 1 && !(t.length === 2 && type(t[1]))) pre = dir(t.shift());
+  if (t.length > 1 && dir(last())) post = dir(t.pop());
+  if (t.length > 1 && type(last())) suf = type(t.pop());
+  if (!post && suf && t.length > 1 && dir(last())) post = dir(t.pop());
+  const words = t.map((w) => dir(w) || SL_WORD[w] || type(w) || prCore(w));
+  return { no, pre, post, suf, unit, words, name: words.join("") };
 }
-const slSame = (a, b) => !!a.no && a.no === b.no && !!a.name && a.name === b.name && (!a.pre || !b.pre || a.pre === b.pre) && (!a.suf || !b.suf || a.suf === b.suf);
+// v154: with a direction on one side only they can be one house; two that both have one have to agree
+function slSame(a, b) {
+  if (!a.no || a.no !== b.no || !a.name || a.name !== b.name || (a.unit || "") !== (b.unit || "")) return false;
+  if (a.suf && b.suf && a.suf !== b.suf) return false;
+  const [x, y] = [a, b].map((s) => [s.pre, s.post].filter(Boolean)).sort((p, q) => p.length - q.length);
+  return x.length === 2 ? a.pre === b.pre && a.post === b.post : x.every((d) => y.includes(d));
+}
+// is this text the address of that house? The text can go on without a comma: "3456 W 56 ST  CLEVELAND 44102"
+function slIs(text, want) {
+  if (!want || !want.no || !want.name) return false;
+  const all = String(text || "");
+  if (slSame(slStreet(all), want)) return true;
+  const t = prUp(all.split(",")[0]).split(/\s+/);
+  const isType = (w) => !!SL_SUF[w] || SL_SUFS.has(w);
+  for (let i = 2; i <= t.length; i++) {
+    const s = slStreet(t.slice(0, i).join(" "));
+    // the street goes on: a unit, or a street type further on ("77 CEDAR CREEK LN" isn't 77 Cedar)
+    if (SL_UNIT.test(t[i] || "") || SL_UNIT.test(t[i - 1]) || /^#/.test(t[i] || "") || (!s.suf && (want.suf || t.slice(i).some(isType)))) continue;
+    if (slSame(s.unit ? s : { ...s, unit: want.unit }, want)) return true;
+  }
+  return false;
+}
+// v154: the same sale, twice in the list: the same house, or the same number, price, size and month under a street
+// written in a way that can't be compared
+function slTwice(a, b) {
+  const x = slStreet(a.address),
+    y = slStreet(b.address);
+  const t = (d) => (/^\d{4}-\d{2}/.test(d || "") ? Date.parse((d + "-15").slice(0, 10)) : 0);
+  const days = t(a.date) && t(b.date) ? Math.abs(t(a.date) - t(b.date)) / 86400000 : 0;
+  if (slSame(x, y)) return days <= 120;
+  const near = (p, q, by) => num(p) > 0 && num(q) > 0 && Math.abs(num(p) / num(q) - 1) <= by;
+  return !!x.no && x.no === y.no && days <= 45 && near(a.price, b.price, 0.005) && near(a.sqft, b.sqft, 0.03);
+}
 // the recorded sale behind a comp: the same house, the nearest date (the state writes the closing, listings often the month)
 function slMatch(c, list) {
   const k = slStreet(c.address);
@@ -387,23 +456,25 @@ function slWaterTest(h, list, k, today) {
 }
 
 // ---------- the recorded sales near this house, graded ----------
-// rows: [{ s, g, worth }], the best matches first. One whose price can't fit its old size (slOdd) is shown without it. The house's own sales and the comps already added aren't in the list.
-function slRows({ list, h, homeAt, homeOn, roads, address, comps, k, months = CMP_MAX_MONTHS }) {
+// rows: [{ s, g, worth, mine }], the best matches first. One whose price can't fit its old size (slOdd) is shown without it.
+// The house's own sales aren't in it. mine: it's in the comps already, so it isn't offered again; v154: it still counts in
+// the estimate by the recorded sales (each comp that was added used to move that estimate).
+function slRows({ list, h, homeAt, homeOn, roads, some, address, comps, k, months = CMP_MAX_MONTHS }) {
   const size = num(h.sqft);
   const me = slStreet(address);
-  const have = (comps || []).map((c) => slStreet(c.address));
+  const have = (comps || []).map((c) => [c, slStreet(c.address)]);
   const near = (list || []).filter((s) => Math.round(s.mi * 10) / 10 <= CMP_MAX_MI && cmpMonths(s.date) <= months + 0.1 && !slSame(me, slStreet(s.address)));
   const rate = slRate(near, k);
   return near
-    .filter((s) => !have.some((x) => slSame(x, slStreet(s.address))))
     .map((s) => {
+      const mine = have.some(([c, k]) => slSame(k, slStreet(s.address)) || slTwice(c, s));
       const odd = slOdd(s, rate, k);
       const c = odd ? { ...s, sqft: 0, year: 0, levels: "", base: "", fin: "", gar: "", garKind: "", odd: true } : { ...s };
       if (!s.sqft) c.newer = true;
-      const x = { mi: s.mi, roads: !!roads, homeOn, between: roads ? cmpBetween(homeAt, s.at, roads) : [], on: roads ? cmpOnRoad(s.at, s.address, roads) : null };
+      const x = { mi: s.mi, roads: !!roads, some, homeOn, between: roads ? cmpBetween(homeAt, s.at, roads) : [], on: roads ? cmpOnRoad(s.at, s.address, roads) : null };
       const g = cmpGrade(h, c, x);
       // without a size and a year little was checked, so it goes after the ones that were
-      return { s: c, g, worth: slAt(c.price, c.sqft, size, k), rank: g.score - (c.sqft ? 0 : 30) };
+      return { s: c, g, worth: slAt(c.price, c.sqft, size, k), rank: g.score - (c.sqft ? 0 : 30), mine };
     })
     .sort((a, b) => (a.g.v === "weak") - (b.g.v === "weak") || b.rank - a.rank || b.s.date.localeCompare(a.s.date));
 }
@@ -471,7 +542,7 @@ const SL_FROM = {
   other: "Size, levels and basement are from a federal list of houses, and the year is the middle of its block. Garages aren't in it, and the size of a house with a basement can include some of it.",
 };
 const SL_FIRST = 8;
-function RecordedSales({ sales, rows, older, list, k, h, onAdd }) {
+function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(null);
   const ix = sales.index;
@@ -480,7 +551,8 @@ function RecordedSales({ sales, rows, older, list, k, h, onAdd }) {
   const info = (ix && ix.info && ix.info[sales.county]) || {};
   const part = info.share > 0 && info.share < 0.75 ? Math.max(1, Math.round(info.share * 10)) : 0;
   const old = ix && daysBetween(ix.made, todayISO()) > SL_OLD_DAYS;
-  const two = list !== rows;
+  const fresh = rows.filter((x) => !x.mine).length;
+  const added = (one ? rows : older || []).some((x) => x.mine);
   const shown = all ? list : list.slice(0, SL_FIRST);
   return (
     <section className="dcard cmp-rec">
@@ -493,7 +565,7 @@ function RecordedSales({ sales, rows, older, list, k, h, onAdd }) {
             Try again
           </button>
         )}
-        {ix && <span className="dcard-r">{two ? `${rows.length ? `Only ${cmpN(rows.length, "sale", "sales")}` : "No sales"} in the last 12 months, so here are ${list.length} of the last 2 years` : `${cmpN(rows.length, "more sale", "more sales")} in the last 12 months`}</span>}
+        {ix && <span className="dcard-r">{two ? `${fresh ? `Only ${cmpN(fresh, "sale", "sales")}` : "No sales"} in the last 12 months, so here are ${list.length} of the last 2 years` : `${cmpN(fresh, "more sale", "more sales")} in the last 12 months`}</span>}
       </div>
       {sales.err && <div className="dcard-empty">The recorded sales didn't load.</div>}
       {ix && (
@@ -501,7 +573,7 @@ function RecordedSales({ sales, rows, older, list, k, h, onAdd }) {
           <p className="cmp-rec-r">
             {r ? (
               <React.Fragment>
-                {`The ${r.n} sales here that are like this house${one ? "" : ", from the last two years because one year has too few,"} make the estimate `}
+                {`The ${r.n} sales here that are like this house${added ? ", with the ones already in your comps" : ""}${one ? (added ? "," : "") : `${added ? " and" : ","} from the last two years because one year has too few,`} make the estimate `}
                 <b>By the recorded sales nearby</b>
                 {` above: a fixed-up house like this one would likely sell for about ${fmt(r.mid)}, and half land between ${fmt(r.lo)} and ${fmt(r.hi)}. `}
               </React.Fragment>
