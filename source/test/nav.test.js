@@ -147,6 +147,7 @@ const mk = (address, stage, extra) => ({
   await t.setVal(t.doc.querySelector(".dh-addr"), "200 Beta Ave, Cleveland, OH 44103");
   await t.sleep(4400); await t.settle(10);
   assert(!t.modal() && status() === "Not saved: another deal already has this address. Click Save deal to choose", "header note instead of a pop-up");
+  assert([...t.doc.querySelectorAll(".dh-actions .primary")].map((b) => b.textContent.trim()).join() === "Save deal", "v155: while it waits for a choice, Save deal is the one filled button");
   assert(Object.keys(drive.files).length === 3 && JSON.parse(drive.files[bid].content).mgmt.log.length === 1, "existing deal untouched");
   await t.setVal(t.doc.querySelector(".dh-addr"), "210 Beta Ave, Cleveland, OH 44103");
   await t.sleep(4400); await t.settle(10);

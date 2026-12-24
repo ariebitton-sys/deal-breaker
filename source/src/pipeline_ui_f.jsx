@@ -483,6 +483,7 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
   const msgCls = msgTone === T.red ? " bad" : msgTone === T.amber ? " warn" : !dirty && !blank && msg === auto[0] ? " ok" : "";
   // v155: everything saves itself, so Save deal shows only when it can't: something is missing, or Drive didn't take it
   const needSave = (dirty && autoBlocked && autoBlocked !== "gone") || st.status === "error";
+  const saveFirst = needSave && autoBlocked && autoBlocked !== "gone"; // it waits for a press: then Save deal is the filled one
   const { next, prev, kill, restore } = stageActs(stage);
   const briefTip = briefOld ? "The link investors have shows other numbers than this deal has now. Open to see what's different and update it" : "A one-page brief in Hebrew for investors: link and PDF";
   const live = stage !== "sold" && stage !== "dead";
@@ -502,23 +503,24 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
     </span>
   );
   const save = needSave && (
-    <button onClick={onSave} disabled={saving} title="Saves right now (Ctrl+S)" className={"band-btn" + (autoBlocked && autoBlocked !== "gone" ? " primary" : "")}>
+    <button onClick={onSave} disabled={saving} title="Saves right now (Ctrl+S)" className={"band-btn" + (saveFirst ? " primary" : "")}>
       <Icon name="save" /> {saving ? "Saving…" : "Save deal"}
     </button>
-  );
-  const meta = (
-    <div className="dh-meta">
-      <StagePill st={stage} />
-      <HealthPill h={health} />
-      {context && <span className="dh-context">{context}</span>}
-    </div>
   );
   // v155: on a phone the whole header is one line on every screen but the Overview, with everything in one menu (it took a
   // third of the screen, with the same five buttons on each tab)
   const small = phone && slim && !blank && !typing;
+  const meta = (
+    <div className="dh-meta">
+      <StagePill st={stage} />
+      <HealthPill h={health} />
+      {context && !(small && needSave) && <span className="dh-context">{context}</span>}
+    </div>
+  );
+  const goCls = "band-btn" + (saveFirst ? "" : " primary");
   if (phone)
     return (
-      <div className={"deal-head dh-band" + (small ? " dh-slim" : "")} style={stageVars(stage)}>
+      <div className={"deal-head dh-band" + (small ? " dh-slim" : "") + (needSave ? " ask" : "")} style={stageVars(stage)}>
         {!small && (
           <div className="dh-addr-row">
             {blank || typing ? (
@@ -538,7 +540,7 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
             {!small && status}
             {save}
             {!small && go && (
-              <button onClick={go[1]} className="band-btn primary dh-next">
+              <button onClick={go[1]} className={goCls + " dh-next"}>
                 {go[0]}
               </button>
             )}
@@ -559,16 +561,16 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
         <div className="dh-actions no-print">
           {status}
           {save}
-          {brief && live && (
+          {brief && live && !needSave && (
             <button onClick={onBrief} className={"band-btn ib-band" + (briefOld ? " old" : "")} title={briefTip}>
               <Icon name="briefcase" /> Investor brief
               {briefOld && <i className="ib-dot" aria-label="The link shows older numbers" />}
             </button>
           )}
           <HeadMenu label="Export" items={exp} />
-          <HeadMenu label="More" aria="More stage actions" items={[!live && brief, ...more]} />
+          <HeadMenu label="More" aria="More stage actions" items={[(!live || needSave) && brief, ...more]} />
           {go && (
-            <button onClick={go[1]} className="band-btn primary">
+            <button onClick={go[1]} className={goCls}>
               {go[0]}
             </button>
           )}

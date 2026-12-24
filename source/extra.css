@@ -3704,3 +3704,12 @@ body.prt-on>*:not(.prt){display:none!important}
 /* an iPhone zooms the page in on a box with smaller text, and leaves it that way */
 @media (max-width:640px){input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px!important}}
 .uw-basics-head h2{white-space:nowrap}
+.dh-actions .band-btn{white-space:nowrap}
+/* why a deal isn't saved can be long: it wraps, and the buttons stay in their line */
+.dh-actions>.dh-save{min-width:0;max-width:340px;line-height:1.35;white-space:normal}
+@media (max-width:640px){
+.dh-actions>.dh-save{max-width:none}
+.dh-slim.ask{padding-bottom:12px}
+.dh-slim.ask .dh-row{flex-wrap:wrap}
+.dh-slim.ask .dh-save{order:3;flex:1 0 100%;text-align:left}
+}
