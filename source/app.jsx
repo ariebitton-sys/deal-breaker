@@ -6307,8 +6307,8 @@ function App() {
       )}
       {driveMsg && (
         <div className="toast no-print" role="status">
-          <i style={{ background: driveMsg.startsWith("✓") ? "#6FD3A0" : driveMsg.startsWith("⚠") ? "#F4C430" : driveMsg.startsWith("↻") ? "#7CC4FA" : "#FF8A80" }} />
-          {driveMsg.replace(/^[✓⚠❌↻]\s*/, "")}
+          <i style={{ background: driveMsg.startsWith("✓") ? "#6FD3A0" : driveMsg.startsWith("⚠") ? "#F4C430" : /^[↻↺]/.test(driveMsg) ? "#7CC4FA" : "#FF8A80" }} />
+          {driveMsg.replace(/^[✓⚠❌↻↺]\s*/, "")}
         </div>
       )}
       <MobileNav

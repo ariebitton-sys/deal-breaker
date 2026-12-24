@@ -16,7 +16,7 @@ const src = fs.readFileSync(__dirname + "/../dist/app.jsx", "utf8");
 const code = babel.transformSync(src.slice(0, src.indexOf("function App()")), { babelrc: false, configFile: false, sourceType: "script", presets: [["@babel/preset-react", { runtime: "classic" }]] }).code;
 const C = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, createElement() {}, createContext() {}, Fragment: "F" }, window: {}, localStorage: { getItem: () => null, setItem() {} }, console, TextEncoder };
 vm.createContext(C);
-vm.runInContext(code + ";this.__g={inputsFromState,calcDeal,gradeDeal,solvePurchaseFor,mergeMgmt,fcCtxOf,fcMain,fcPlan,fcMonths,summarizeDeal,summaryToProps,attentionFor,upcomingFor,foundDates,nextShowing,dealProfit,dealPlan,dealGrade,saleMissing,finPosition,finSpend,pmFeeFor,draftClean,fmt};", C);
+vm.runInContext(code + ";this.__g={inputsFromState,calcDeal,gradeDeal,solvePurchaseFor,mergeMgmt,fcCtxOf,fcMain,fcPlan,fcMonths,summarizeDeal,summaryToProps,attentionFor,upcomingFor,foundDates,nextShowing,dealProfit,dealPlan,dealGrade,saleMissing,finPosition,finSpend,pmFeeFor,draftClean,fmt,fmtK};", C);
 const G = C.__g;
 const J = (x) => JSON.parse(JSON.stringify(x));
 const pad = (n) => String(n).padStart(2, "0");
@@ -186,6 +186,8 @@ assert(G.draftClean({ state: { ...blank, savedAt: "x", savedBy: "y" }, baseline:
   const fid = drive.add("4623 Number Ave, Indianapolis, IN 46205.json", rehab);
   const lead = plan({ address: "9 Email Ct, Whiteland, IN 46184", mgmt: { source: "Wholesaler", found: { sent: day(-3), due: day(1), showing: "Lockbox" } } });
   drive.add("9 Email Ct, Whiteland, IN 46184.json", lead);
+  const losing = plan({ address: "5 Losing St, Akron, OH 44301", arv: 105000 });
+  drive.add("5 Losing St, Akron, OH 44301.json", losing);
   drive.add("7 Unfinished Dr, Indianapolis, IN 46229.json", plan({ address: "7 Unfinished Dr, Indianapolis, IN 46229", stage: "dead", holdMonths: 0, manualRepair: 0, mgmt: { dead: { date: T, reason: "Other", fromStage: "analyzing" } } }));
   const lastYear = String(Number(T.slice(0, 4)) - 1);
   drive.add("3 Sold Rd, Parma, OH 44129.json", plan({ address: "3 Sold Rd, Parma, OH 44129", stage: "sold", actualSale: 200000, uwBaseline: base(plan()), mgmt: { closing: { date: lastYear + "-03-01", price: 75000 }, sale: { date: lastYear + "-09-01" } }, actuals: all }));
@@ -209,7 +211,10 @@ assert(G.draftClean({ state: { ...blank, savedAt: "x", savedBy: "y" }, baseline:
   assert(row(/4623 Number/).textContent.includes(wantF) && row(/4623 Number/).textContent.includes(`plan ${wantP}`), "the table: the forecast, with the plan under it");
   assert(new RegExp(`No sales yet this year, \\$[\\d,]+ in ${lastYear}`).test(tile("Realized in").textContent), "Realized: last year's sales stay beside a year with none yet");
   assert([...doc.querySelectorAll(".cu-row")].some((x) => /Offers due/.test(x.textContent) && /9 Email Ct/.test(x.textContent)) && [...doc.querySelectorAll(".att-row")].some((x) => /Offers due tomorrow/.test(x.textContent)), "an email's deadline: on Coming up, and a warning");
+  const leadP = [lead, losing].map((d) => G.calcDeal(G.inputsFromState(d)).netProfit),
+    leadStep = [...doc.querySelectorAll(".fn-step")].find((x) => x.querySelector(".fn-step-l").textContent === "Analyzing").querySelector("em").textContent;
   await t.dash(/^Properties/);
+  assert(leadP[1] < 0 && val("Projected profit") === G.fmt(leadP[0] + leadP[1]) && leadStep === `${G.fmtK(leadP[0] + leadP[1])} forecast`, `the properties in analysis add up to the same ${G.fmt(leadP[0] + leadP[1])} on the Pipeline and on Properties, one that would lose included`);
   assert(/Offers by \d\d\/\d\d, tomorrow/.test(row(/9 Email Ct/).textContent) && /close to the target or above it/.test(tile("Grade B-").textContent), "and in the Properties table");
   await t.dash(/^Dead/);
   assert(/Not completed/.test(row(/7 Unfinished/).textContent) && !/\$\d/.test(row(/7 Unfinished/).textContent), "a dead deal with no estimate: Not completed, not a profit");

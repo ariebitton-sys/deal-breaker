@@ -423,8 +423,9 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
           : dirty
             ? ["Unsaved changes", T.amber]
             : ["All changes saved", T.txtMute];
-  const msgTone = saveMsg && !saveMsg.startsWith("✓") ? (saveMsg.startsWith("⚠") ? T.amber : T.red) : auto[1];
-  const msg = saveMsg && !saveMsg.startsWith("✓") ? saveMsg.replace(/^[✓⚠❌]\s*/, "") : auto[0];
+  // v152: "Restored your last session" and "Dana updated this deal" are news, not errors
+  const msgTone = saveMsg && !/^[✓↺↻]/.test(saveMsg) ? (saveMsg.startsWith("⚠") ? T.amber : T.red) : auto[1];
+  const msg = saveMsg && !saveMsg.startsWith("✓") ? saveMsg.replace(/^[✓⚠❌↻↺]\s*/, "") : auto[0];
   // v74: on the navy band the status reads in light tints of the same meaning
   const msgCls = msgTone === T.red ? " bad" : msgTone === T.amber ? " warn" : "";
   return (
@@ -689,6 +690,7 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   const avgDays = flips.length ? Math.round(flips.reduce((a, b) => a + b, 0) / flips.length) : null;
   const cnt = (st) => S.filter((s) => s.st === st).length;
   const leads = S.filter((s) => s.st === "analyzing");
+  const leadSum = leads.reduce((t, s) => t + (dealProfit(s) || 0), 0);
   const rehabs = active.filter((s) => s.rb > 0 && (s.st === "rehab" || s.st === "market"));
   const rbSum = rehabs.reduce((t, s) => t + s.rb, 0);
   const rspSum = rehabs.reduce((t, s) => t + (s.rsp || 0), 0);
@@ -705,7 +707,8 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
       ["Properties", String(leads.length), "being analyzed"],
       ["Grade B- or better", String(leads.filter((s) => /^[AB]/.test(s.gr || "")).length), "close to the target or above it"],
       ["Offers out", String(leads.filter((s) => s.oa && /sent|counter/i.test(s.os || "")).length), "sent or countered"],
-      ["Projected profit", fmt(leads.reduce((t, s) => t + Math.max(0, dealProfit(s) || 0), 0)), "if every one closes"],
+      // v152: every one of them, the ones that would lose too: the same sum as the Pipeline's Analyzing step (it left those out)
+      ["Projected profit", fmt(leadSum), "if every one closes", leadSum < 0],
     ],
     active: [
       ["Active projects", String(active.length), ["contract", "rehab", "market"].map((k) => `${cnt(k)} ${stageMeta(k).label.toLowerCase()}`).join(", ")],

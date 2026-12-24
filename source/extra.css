@@ -3276,3 +3276,5 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 /* Capital deployed: a lender's amount in the line's own size (it took the tile's big one); on a phone the split fits the tile */
 .pf-strip .cap-loans .cap-sub b{font-size:inherit!important;letter-spacing:0!important}
 @media (max-width:640px){.pf-strip .cap-l span,.pf-strip .cap-l b{font-size:12px!important}}
+/* v152: the number on the bell sits in the middle of its circle */
+.tb-bell-n{display:flex;align-items:center;justify-content:center;height:20px;min-width:20px;padding:0 4px;line-height:1}
