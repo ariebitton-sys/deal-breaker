@@ -254,17 +254,17 @@ function PositionWindow({ uw, sellingAt, defaultPrice, actuals, mgmt, m, stage, 
               {P.cats.map((c) => (
                 <div key={c.cat} className="pos-tr">
                   <span>{c.cat}</span>
-                  <span>{c.paid ? fmt(c.paid) : "—"}</span>
-                  <span className={c.owed ? "owed" : ""}>{c.owed ? fmt(c.owed) : "—"}</span>
-                  <span>{c.est ? fmt(c.est) : "—"}</span>
+                  <span data-l="Paid" className={c.paid ? "" : "nil"}>{c.paid ? fmt(c.paid) : "—"}</span>
+                  <span data-l="Not paid yet" className={c.owed ? "owed" : "nil"}>{c.owed ? fmt(c.owed) : "—"}</span>
+                  <span data-l="Estimated" className={c.est ? "" : "nil"}>{c.est ? fmt(c.est) : "—"}</span>
                   <b>{fmt(c.paid + c.owed + c.est)}</b>
                 </div>
               ))}
               <div className="pos-tr pos-tot">
                 <span>Total</span>
-                <span>{fmt(P.paid)}</span>
-                <span>{fmt(P.owedTotal)}</span>
-                <span>{fmt(P.estTotal)}</span>
+                <span data-l="Paid">{fmt(P.paid)}</span>
+                <span data-l="Not paid yet">{fmt(P.owedTotal)}</span>
+                <span data-l="Estimated">{fmt(P.estTotal)}</span>
                 <b>{fmt(P.committed)}</b>
               </div>
             </div>

@@ -1166,6 +1166,8 @@ function loadLeaflet() {
   });
   return leafletLoading;
 }
+// v156: a pin's window opens beside the zoom buttons, not under them, also on a narrow map
+const mapPop = (box) => ({ maxWidth: Math.max(180, Math.min(300, ((box && box.clientWidth) || 416) - 116)), autoPanPaddingTopLeft: [54, 12], autoPanPaddingBottomRight: [12, 12] });
 function DealMap({ deals, onOpen }) {
   const box = useRef(null);
   const mapRef = useRef(null);
@@ -1237,7 +1239,7 @@ function DealMap({ deals, onOpen }) {
           el.appendChild(b);
           el.appendChild(sub);
           el.appendChild(go);
-          mk.bindPopup(el);
+          mk.bindPopup(el, mapPop(box.current));
           mk.bindTooltip(splitAddress(addrOf(d))[0]);
           mk.addTo(layer);
           pts.push(c);

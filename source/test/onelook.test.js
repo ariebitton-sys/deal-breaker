@@ -234,6 +234,18 @@ const deal = (extra) => ({
   assert(/Lock box/.test(d.querySelector(".xd-ledger").textContent) && /3 entries\$147,026/.test(d.querySelector(".xd-ledger .dcard-r").textContent), "added from there, with the total beside the title");
   await click(btn(/Read a document/));
   assert(d.querySelector(".xd-drop") && !d.querySelector(".ledger-add-row"), "or a document to read");
+
+  console.log("8. The narrowest phones (360 px)");
+  await click(btn(/^Position today/));
+  const pos = [...d.querySelectorAll(".pos-tbl .pos-tr:not(.pos-th)")];
+  const posOf = (re) => pos.find((r) => re.test(r.firstChild.textContent));
+  assert(posOf(/^Acquisition/).querySelector('[data-l="Paid"]').textContent === "$145,000" && posOf(/^Acquisition/).querySelector('[data-l="Not paid yet"]').className === "nil", "Position today: each amount says what it is, and an empty one can step aside");
+  assert(/Not paid yet/.test(posOf(/^Rehab/).querySelector(".owed").getAttribute("data-l")) && posOf(/^Total/).querySelectorAll("[data-l]").length === 3, "also what's owed, and the total's three parts");
+  const fs = require("fs"), path = require("path");
+  const head = fs.readFileSync(path.join(__dirname, "../head.html"), "utf8"), css = fs.readFileSync(path.join(__dirname, "../extra.css"), "utf8");
+  assert(!/kappa-root\{padding/.test(head), "no margin around the whole page on a phone: it took 24 of the 360 pixels");
+  const last = css.slice(css.lastIndexOf("a phone's screen from edge to edge"));
+  assert(/\.ba-table tr\{display:grid/.test(last) && /\.lw-pay-sum\{grid-template-columns/.test(last) && /\.pm-who select\{width:100%/.test(last), "the rehab budget, the contractor's payments and the project manager's card have a layout for it");
   assert(!t.errors.filter((e) => !/act\(/.test(e)).length, "no errors: " + t.errors.slice(0, 2).join(" / "));
   console.log("ALL v155 LOOK TESTS PASSED");
   process.exit(0);

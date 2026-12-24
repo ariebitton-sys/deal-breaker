@@ -684,7 +684,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                     )}
                     {c.email && (
                       <a href={`mailto:${c.email}`}>
-                        <Icon name="mail" size={13} /> {c.email}
+                        <Icon name="mail" size={13} /> <SoftEmail v={c.email} />
                       </a>
                     )}
                     {c.email2 && (
@@ -716,7 +716,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
             <span className="dp-ico t-amber">
               <Icon name="briefcase" size={18} stroke={2} />
             </span>
-            On projects, not in Team contacts yet
+            Not in Team contacts yet
             <span className="dcard-r">{busy ? `Reading the projects… ${busy.done} of ${busy.total}` : `${orphans.length}`}</span>
             {orphans.length > 1 && (
               <button className="dcard-link" onClick={() => addOrphans(orphans)} disabled={saving}>
@@ -1014,7 +1014,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
                 )}
                 {c.email && (
                   <a href={`mailto:${c.email}`}>
-                    <Icon name="mail" size={13} /> {c.email}
+                    <Icon name="mail" size={13} /> <SoftEmail v={c.email} />
                   </a>
                 )}
                 {c.email2 && (

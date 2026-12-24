@@ -422,6 +422,17 @@ const telNumber = (phone) => {
 };
 const telHref = (phone) => "tel:" + telNumber(phone);
 const smsHref = (phone) => "sms:" + telNumber(phone);
+// v156: an email that needs two lines breaks after its @, not inside "gmail.com"
+function SoftEmail({ v }) {
+  const at = String(v || "").indexOf("@") + 1;
+  return (
+    <span className="soft-em">
+      {at ? v.slice(0, at) : v}
+      {at ? <wbr /> : null}
+      {at ? v.slice(at) : null}
+    </span>
+  );
+}
 // big Call / Text buttons for a thumb (shown on phones; the number itself stays a link everywhere)
 function PhoneActions({ phone, who }) {
   if (!telNumber(phone)) return null;

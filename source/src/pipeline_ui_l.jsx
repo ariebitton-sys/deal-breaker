@@ -218,6 +218,8 @@ const taskDueLabel = (t, today) => {
   if (n === 1) return `${pre}due tomorrow`;
   return `${pre}due ${fmtDate(t.due)}`;
 };
+// v156: beside a date column, only what the date doesn't say by itself: late, today, tomorrow or "by closing"
+const taskDueSays = (t, today) => !!t.due && (!t.dueSet || daysBetween(today, t.due) <= 1);
 const agoLabel = (iso) => {
   if (!iso) return "";
   const n = daysBetween(iso.slice(0, 10), todayISO());

@@ -242,7 +242,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
           a.rel = "noopener noreferrer";
           body.appendChild(a);
           [`${fmt(s.price)}, sold ${cmpDate(s.date)}`, s.sqft ? `${s.sqft.toLocaleString("en-US")} sq ft, ${fmt(s.price / s.sqft)} per sq ft` : "", worth ? `${fmt(Math.round(worth / 1000) * 1000)} at this house's size` : "", g.why.slice(0, 2).join(", "), slStory(s)].filter(Boolean).forEach((t) => body.appendChild(el("span", t)));
-          L.circleMarker(s.at, { radius: g.v === "weak" ? 4 : 5.5, color: CMP_V_COLOR[g.v], weight: 1.5, fillColor: CMP_V_COLOR[g.v], fillOpacity: g.v === "weak" ? 0.15 : 0.35 }).bindPopup(body).addTo(layer);
+          L.circleMarker(s.at, { radius: g.v === "weak" ? 4 : 5.5, color: CMP_V_COLOR[g.v], weight: 1.5, fillColor: CMP_V_COLOR[g.v], fillOpacity: g.v === "weak" ? 0.15 : 0.35 }).bindPopup(body, mapPop(box.current)).addTo(layer);
         });
         const pin = (at, label, cls, title, lines, href, color) => {
           const p = [at[0], at[1]];
@@ -255,8 +255,8 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
             body.appendChild(a);
           } else body.appendChild(el("b", title));
           lines.filter(Boolean).forEach((t) => body.appendChild(el("span", t)));
-          L.circleMarker(p, { radius: 6, color: "#fff", weight: 2, fillColor: color, fillOpacity: 1 }).bindPopup(body).addTo(layer);
-          const mk = L.marker(p, { icon: L.divIcon({ className: "cmp-pin " + cls, html: label, iconSize: null }), title, alt: title, riseOnHover: true, zIndexOffset: cls === "home" ? 1000 : 0 }).bindPopup(body).addTo(layer);
+          L.circleMarker(p, { radius: 6, color: "#fff", weight: 2, fillColor: color, fillOpacity: 1 }).bindPopup(body, mapPop(box.current)).addTo(layer);
+          const mk = L.marker(p, { icon: L.divIcon({ className: "cmp-pin " + cls, html: label, iconSize: null }), title, alt: title, riseOnHover: true, zIndexOffset: cls === "home" ? 1000 : 0 }).bindPopup(body, mapPop(box.current)).addTo(layer);
           pins.push({ p, mk, color });
         };
         if (homeAt) {

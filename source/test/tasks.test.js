@@ -194,7 +194,7 @@ const D = deal(
   await click(nav(/^Tasks/));
   await click(btn(/^On market/, doc.querySelector(".pt-lists")));
   const photos = [...doc.querySelectorAll(".pt-panel .pt-row")].find((r) => /Professional photos/.test(r.textContent));
-  assert(photos && photos.textContent.includes("due " + mmdd(day(2))) && photos.querySelector(".tk-date").value === day(2), "Professional photos: due " + mmdd(day(2)) + " (the On market list on the project's Tasks)");
+  assert(photos && photos.querySelector(".tk-date").value === day(2) && !photos.textContent.includes("due " + mmdd(day(2))), "Professional photos: " + mmdd(day(2)) + " in its own field, and not a second time under the name (the On market list on the project's Tasks)");
   const later = [...doc.querySelectorAll(".pt-panel .pt-meta")].map((x) => x.textContent);
   assert(later.includes("On the task board after the sale closes") && later.includes('On the task board after "Listing agent signed" and "Professional photos"'), "the list says when a waiting task comes up");
   assert(!t.errors.length, "no errors " + t.errors.join(" | "));

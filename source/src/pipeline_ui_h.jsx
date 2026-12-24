@@ -1941,11 +1941,13 @@ function ExpensesDocs(p) {
           <div className="dcard-h">
             <Icon name="receipt" /> Ledger
             {!(phone && actuals.length) && posLink}
-            <span className="dcard-r">
-              {list.length !== actuals.length ? `${list.length} of ` : ""}
-              {actuals.length} {actuals.length === 1 ? "entry" : "entries"}
-              {actuals.length > 0 && <b className="xd-sum">{fmt(picking ? listTotal : actualsTotal)}</b>}
-            </span>
+            {actuals.length > 0 && (
+              <span className="dcard-r">
+                {list.length !== actuals.length ? `${list.length} of ` : ""}
+                {actuals.length} {actuals.length === 1 ? "entry" : "entries"}
+                <b className="xd-sum">{fmt(picking ? listTotal : actualsTotal)}</b>
+              </span>
+            )}
           </div>
           {actuals.length > 0 && (
             <div className="lg-tools">

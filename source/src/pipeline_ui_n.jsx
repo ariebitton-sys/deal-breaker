@@ -1166,13 +1166,15 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           onPointerCancel: () => setDrag(null),
           onDoubleClick: () => setPanel({ kind: "task", id: k.id }),
         };
+    // v156: a name that reaches the end of the timeline is shortened with an ellipsis, not cut in the middle of a letter
+    const at = (left) => ({ left, top: top + 8, ...(ro ? {} : { maxWidth: Math.max(0, chartW - left - 4) }) });
     if (!k.dur) {
       const x = xd(k) + (dragging && drag.mode === "move" ? snapPx : 0);
       return (
         <React.Fragment key={"b" + k.id}>
           {planLine}
           <div data-id={k.id} className={"gt-dia keep-color" + cls} style={{ left: x - 7, top: top + GT_ROW / 2 - 7 }} title={tip} {...handlers} />
-          <span className={"gt-blabel" + (k.late ? " late" : "")} style={{ left: x + 12, top: top + 8 }}>
+          <span className={"gt-blabel" + (k.late ? " late" : "")} style={at(x + 12)}>
             {k.label}
             {k.late ? <b> · late</b> : null}
           </span>
@@ -1190,7 +1192,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           {(k.done || k.status === "doing") && <i className="keep-color" style={{ width: k.done ? "100%" : "50%" }} />}
           {!ro && <span className="gt-grip" />}
         </div>
-        <span className={"gt-blabel" + (k.late ? " late" : "")} style={{ left: x + w + 6, top: top + 8 }}>
+        <span className={"gt-blabel" + (k.late ? " late" : "")} style={at(x + w + 6)}>
           {k.label}
           {k.late ? <b> · late</b> : null}
           {k.x.who ? <em> · {k.x.who}</em> : null}

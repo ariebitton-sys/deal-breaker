@@ -110,7 +110,7 @@ function Bar({ pct, color, h = 6, marker }) {
 function Modal({ kicker, title, children, onClose, width = 480, footer, stick }) {
   return (
     <div
-      className="no-print"
+      className="no-print mdl"
       onClick={onClose}
       style={{
         position: "fixed",
@@ -125,6 +125,7 @@ function Modal({ kicker, title, children, onClose, width = 480, footer, stick })
       }}
     >
       <div
+        className="mdl-b"
         onClick={(e) => e.stopPropagation()}
         style={gp({
           padding: "22px 24px",

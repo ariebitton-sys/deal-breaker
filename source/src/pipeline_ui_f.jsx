@@ -1047,7 +1047,7 @@ function DashHead({ title, sub, right, overlap }) {
       <div className="pf-band-l">
         <span className="pf-eyebrow">Kappa Real Estate Investments · Fix &amp; Flip</span>
         <h1 className="pf-title">{title}</h1>
-        <div className="pf-sub">{sub}</div>
+        <div className={"pf-sub" + (typeof sub === "string" ? " txt" : "")}>{sub}</div>
       </div>
       {right && <div className="dh-actions">{right}</div>}
     </div>
@@ -1426,10 +1426,17 @@ function DealTable({ filter, deals, today, onOpen }) {
       return g && g !== "—" ? <span className={"dc-grade " + gradeTone(g)}>{g === "REJECT" ? "Reject" : g}</span> : null;
     };
     const plan = (s) => (s.bnp != null ? s.bnp : s.np);
+    const soldLine = (d) => (
+      <span className="dl-line">
+        Sold {d.s.sd ? fmtDate(d.s.sd) : "—"} for <b>{fmt(d.s.sp)}</b>
+        {d.s.acd && d.s.sd ? `, held ${monthsBetween(d.s.acd, d.s.sd).toFixed(1)} months` : ""}
+        {d.s.ap != null && plan(d.s) != null ? <span style={{ color: d.s.ap - plan(d.s) >= 0 ? T.green : T.red }}>{`. ${d.s.ap - plan(d.s) >= 0 ? "+" : ""}${fmt(d.s.ap - plan(d.s))} against the plan`}</span> : null}
+      </span>
+    );
     const body = {
       overview: (d) => (
         <React.Fragment>
-          {d.s.st === "analyzing" ? buy(d.s) : <span className="dl-line">{timeline(d.s)}</span>}
+          {d.s.st === "analyzing" ? buy(d.s) : d.s.st === "sold" ? soldLine(d) : <span className="dl-line">{timeline(d.s)}</span>}
           {(d.att || []).length > 0 && nextUp(d)}
         </React.Fragment>
       ),
@@ -1446,13 +1453,7 @@ function DealTable({ filter, deals, today, onOpen }) {
           {nextUp(d)}
         </React.Fragment>
       ),
-      portfolio: (d) => (
-        <span className="dl-line">
-          Sold {d.s.sd ? fmtDate(d.s.sd) : "—"} for <b>{fmt(d.s.sp)}</b>
-          {d.s.acd && d.s.sd ? `, held ${monthsBetween(d.s.acd, d.s.sd).toFixed(1)} months` : ""}
-          {d.s.ap != null && plan(d.s) != null ? <span style={{ color: d.s.ap - plan(d.s) >= 0 ? T.green : T.red }}>{`. ${d.s.ap - plan(d.s) >= 0 ? "+" : ""}${fmt(d.s.ap - plan(d.s))} against the plan`}</span> : null}
-        </span>
-      ),
+      portfolio: soldLine,
       dead: (d) => (
         <span className="dl-line">
           {d.s.dr || "No reason given"}

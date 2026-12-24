@@ -401,7 +401,7 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
             {t.pm ? "Project manager" : TASK_CK_LABEL[t.ck] || ""}
             {t.ut ? " · Utilities" : ""}
           </button>
-          {t.due && <span className={"tk-due " + taskDueState(t, today)}>{taskDueLabel(t, today)}</span>}
+          {taskDueSays({ ...t, dueSet: t.dueSet || !editable(t) }, today) && <span className={"tk-due " + taskDueState(t, today)}>{taskDueLabel(t, today)}</span>}
         </span>
       </div>
       {editable(t) ? (
@@ -443,7 +443,7 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
                 </span>
                 <span className="pt-meta">
                   {i.done ? `Done ${i.doneAt ? fmtDateShort(isoOf(new Date(i.doneAt))) : ""}${i.by ? `, ${whoName(i.by, names)}` : ""}` : g && !g.ok ? `On the task board ${g.why}` : i.note || (i.ut ? "Utilities" : "")}
-                  {!i.done && due && <span className={"tk-due " + taskDueState({ due }, today)}>{taskDueLabel({ due, dueSet: true }, today)}</span>}
+                  {!i.done && taskDueSays({ due, dueSet: true }, today) && <span className={"tk-due " + taskDueState({ due }, today)}>{taskDueLabel({ due, dueSet: true }, today)}</span>}
                 </span>
               </div>
               {i.done ? <span /> : <input type="date" className="tk-date" value={due} onChange={(e) => onDue(ck, i.id, e.target.value)} aria-label={`Due date: ${i.label}`} />}
@@ -485,7 +485,7 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
                 {k.x.pk && pkList(mgmt).length > 1 && pkById(mgmt, k.x.pk) ? <span className={"ms-pk s-" + pkStatus(pkById(mgmt, k.x.pk))}>{pkById(mgmt, k.x.pk).name}</span> : null}
                 {k.start ? (k.start === k.end ? fmtDate(k.start) : `${fmtDateShort(k.start)} – ${fmtDateShort(k.end)}`) : ""}
                 {/* v153: late against the plan; the dates are where it stands now */}
-                {!k.done && k.end && <span className={"tk-due " + taskDueState({ due: k.late ? k.plan.end : k.end }, today)}>{taskDueLabel({ due: k.late ? k.plan.end : k.end, dueSet: true }, today)}</span>}
+                {!k.done && k.end && taskDueSays({ due: k.late ? k.plan.end : k.end, dueSet: true }, today) && <span className={"tk-due " + taskDueState({ due: k.late ? k.plan.end : k.end }, today)}>{taskDueLabel({ due: k.late ? k.plan.end : k.end, dueSet: true }, today)}</span>}
                 {!k.done && !k.late && k.slip !== 0 ? <span className="pt-plan">planned {fmtDateShort(k.plan.end)}</span> : null}
               </span>
             </div>

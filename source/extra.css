@@ -3517,7 +3517,10 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .pt-lists .pt-li{flex:0 0 auto;white-space:nowrap}
 .pf-sub-l{display:none}
 .nx .dcard-h,.xd-ledger .dcard-h{white-space:nowrap}
+/* a card's title keeps its line: what stands beside it goes under it when there's no room for both */
+.dcard-h{flex-wrap:wrap;row-gap:2px}
 .dcard-h .dcard-r{text-align:right;min-width:0}
+.pd-rec .dcard-h .dcard-r{text-align:left}
 /* Expenses: two buttons, then the list */
 .xd-add-tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .xd-add-b{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;border-radius:12px;border:1px solid var(--line2);background:#fff;color:var(--ink);font:inherit;font-size:calc(15px*var(--fs,1));font-weight:600;cursor:pointer}
@@ -3533,7 +3536,8 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .xd-ledger .dcard-h{padding:13px 14px 8px}
 .lg-tools{gap:8px 14px;padding:8px 14px 10px}
 .lg-tools .xd-pos{margin-left:auto}
-.lg-chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -14px;padding:0 14px 2px;flex-basis:calc(100% + 28px);scrollbar-width:none}
+.lg-chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -12px;padding:0 12px 2px;flex-basis:calc(100% + 24px);scrollbar-width:none}
+.lg-tools .lg-chips{margin:0 -14px;padding:0 14px 2px;flex-basis:calc(100% + 28px)}
 .lg-chips::-webkit-scrollbar{display:none}
 .lg-chip{flex:0 0 auto}
 .lg-title{white-space:normal}
@@ -3690,7 +3694,7 @@ body.prt-on>*:not(.prt){display:none!important}
 .dc-id .dc-city{flex:1 1 auto;min-width:0}
 .dc-id .dc-alert{flex:0 0 auto;margin:0}
 @media (max-width:640px){
-.board{grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:80%;scroll-snap-type:x proximity;margin:0 -14px;padding:0 14px 6px;scroll-padding:0 14px}
+.board{grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:80%;scroll-snap-type:x proximity;margin:0 -12px;padding:0 12px 6px;scroll-padding:0 12px}
 .board-col{min-width:0;scroll-snap-align:start}
 }
 .ov-contacts .ct-name{white-space:normal;overflow:visible;text-align:left}
@@ -3713,3 +3717,97 @@ body.prt-on>*:not(.prt){display:none!important}
 .dh-slim.ask .dh-row{flex-wrap:wrap}
 .dh-slim.ask .dh-save{order:3;flex:1 0 100%;text-align:left}
 }
+/* ---- v156: a phone's screen from edge to edge, and what has to fit 360 px of it ---- */
+@media (max-width:640px){
+.ptabs{margin:0 -10px 0 -6px}
+.xd-add-tabs{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.xd-add-b{padding:0 12px}
+/* the project manager's card: the name and the fee across the card, what was paid under them */
+.pm-pay-head{align-items:flex-start;margin-bottom:10px}
+.pm-pay-t{flex:1 1 calc(100% - 64px)}
+.pm-who select{width:100%;max-width:100%;min-height:42px}
+.pm-pay-sum{flex:1 0 100%;display:flex;align-items:baseline;gap:7px;text-align:left}
+.pm-pay-sum span{font-size:calc(14px*var(--fs,1))}
+/* a payment to the contractor: the date and the amount, then what it's for beside where it stands */
+.lw-pay-sum{grid-template-columns:22px auto minmax(0,1fr) auto 15px;grid-template-areas:"n d a a x" ". c c st st" ". k1 k1 k1 k1" ". k2 k2 k2 k2"}
+.lw-ps-c{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.lw-f.inline>span:first-child{white-space:nowrap}
+.lw-chip{white-space:normal;max-width:100%}
+/* the filters above a list reach the screen's sides, and the first one stays inside */
+.tk-bar .lg-chips{padding:1px 12px 3px;flex-basis:calc(100% + 24px)}
+/* a dashboard's explanation is for a computer */
+.pf-sub.txt{display:none}
+/* Next up: the date under the task, which then has the whole width */
+.nx-row{flex-wrap:wrap;row-gap:2px}
+.nx-row .nx-due{flex:1 0 100%;padding-left:25px}
+.nx-go~.nx-due{padding-left:28px}
+/* the project's team: Call and Text across the card, under the number and the email */
+.ov-contacts .ph-acts{order:3;flex:1 0 100%;margin:4px 0}
+/* the activity: the time and the project on one line */
+.ac-row{grid-template-columns:32px minmax(0,1fr) auto;row-gap:4px;padding:10px 14px}
+.ac-what{grid-column:2 / -1}
+.ac-time{align-self:center}
+.ac-proj-b,.ac-del{grid-column:3;grid-row:2;justify-self:end;margin:0}
+/* a contact's page: the photo, the name and Edit on one line, the rest across the card; then a line of facts and the text in full */
+.cp-head{padding:16px 14px}
+.cp-id{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 12px;align-items:center}
+.cp-id>.cp-ph,.cp-id>.cp-av{grid-column:1;grid-row:1 / 3;align-self:start}
+.cp-who{display:contents}
+.cp-who h1{grid-column:2;grid-row:1;font-size:20px;line-height:1.25}
+.cp-co{grid-column:2;grid-row:2;align-self:start}
+.cp-acts{grid-column:3;grid-row:1 / 3;align-self:start}
+.cp-line,.cp-who .ph-acts,.cp-notes{grid-column:1 / -1}
+.cp-line{gap:9px 14px;margin-top:8px}
+.cp-line a{white-space:nowrap}
+.cp-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;padding:11px 14px}
+.cp-row .cp-kind{white-space:normal}
+.cp-row .cp-amt{order:4;margin-left:auto}
+.cp-row .cp-sub,.cp-row .cp-name{order:2;flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}
+.cp-row .cp-exp{order:3;flex:1 1 100%;flex-wrap:wrap}
+.cp-row .cp-st,.cp-row.doc2 .cp-date,.cp-row.inv .cp-date,.cp-row .cp-stage{order:3}
+.cp-row .cp-open{order:5;padding:4px 0}
+.cp-row:not(:has(.cp-amt)) .cp-open{margin-left:auto}
+.cp-row .cp-open.none{display:none}
+.cp-row .ct-ib.del{order:6}
+.cp-sec[data-sec="docs"] .dcard-r{display:none}
+/* Position today by category: the total beside the name, what it's made of under them */
+.pos-tbl .pos-tr.pos-th{display:none}
+.pos-tbl .pos-tr{display:flex;flex-wrap:wrap;gap:1px 14px;padding:9px 12px}
+.pos-tbl .pos-tr>span:first-child{flex:1 1 calc(100% - 120px);text-align:left}
+.pos-tbl .pos-tr>b{order:1;margin-left:auto;min-width:106px}
+.pos-tbl .pos-tr>span[data-l]{order:2;text-align:left;font-size:calc(13.5px*var(--fs,1));font-weight:500}
+.pos-tbl .pos-tr>span[data-l]::before{content:attr(data-l) " ";color:var(--soft);font-weight:400}
+.pos-tbl .pos-tr>span.nil{display:none}
+/* the utilities, folded: a long name takes two lines */
+.pd-grid{grid-template-columns:minmax(0,1fr)}
+.util-sum-list li{white-space:normal}
+/* a window over the page: thinner sides */
+.mdl{padding:10px!important}
+.mdl-b{padding:18px 16px!important}
+/* the rehab budget by line: the name across the card, its three numbers under it */
+#sec-rehab>.dcard-h .dcard-r{flex:1 0 100%;margin:0;text-align:left}
+.ba-table,.ba-table thead,.ba-table tbody{display:block;min-width:0;width:100%}
+.ba-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr) minmax(0,1.2fr);gap:3px 8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.ba-table th,.ba-table td,.ba-table td.num,.ba-table th.num{display:block;padding:0!important;border:none;background:none!important;text-align:left;width:auto!important;white-space:normal}
+.ba-table th:first-child,.ba-table th:last-child,.ba-table td:last-child:not(:first-child){display:none}
+.ba-table td:first-child{grid-column:1 / -1}
+.ba-table tr.ba-pk{background:var(--subtle)}
+.ba-table tr.ba-pk td:first-child{grid-column:1 / 3}
+.ba-table tr.ba-pk td.ba-pk-act{display:block;grid-column:3;grid-row:1;text-align:right}
+.ba-table tr.ba-total{background:var(--subtle);border-bottom:none}
+.ba-table tr.ba-un{background:#FFFDF7}
+/* why it's saved or not is never narrower than its longest word */
+.dh-actions>.dh-save{min-width:min-content}
+}
+/* a tile's small line keeps its shape on two or three rows */
+.pf-strip em.pill,.kpi-tile .kpi-h{border-radius:12px}
+@media (max-width:400px){
+.pf-band .seg button svg{display:none}
+.cmp .dcard-h{font-size:calc(15.5px*var(--fs,1))}
+}
+/* a contact's email in full, on two lines when it's long (it was cut with nothing to show it) */
+.ct-reach .soft-em,.cp-line .soft-em{display:inline;white-space:normal;overflow-wrap:anywhere;overflow:visible}
+.ct-reach svg,.cp-line svg{flex:0 0 auto}
+.gt-blabel{overflow:hidden;text-overflow:ellipsis}
+/* a contact's documents: the date has room for its year */
+@media (min-width:901px){.cp-row.doc{grid-template-columns:150px minmax(160px,1fr) 130px minmax(240px,auto) 54px 32px}}
