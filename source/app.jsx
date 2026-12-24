@@ -169,6 +169,7 @@ const SITE_T = {
   shadow: ELEV,
   marker: "#111827",
   navy: "#111827",
+  go: "#0E7C86", // v155: the main button of every screen, as on the header and the rail (it was black, blue or teal)
 };
 let T = SITE_T;
 const FONT = "'Inter',system-ui,-apple-system,'Segoe UI',sans-serif";
@@ -431,11 +432,48 @@ const ss = {
   outline: "none",
   boxSizing: "border-box",
 };
-function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent }) {
-  const [focus, setFocus] = useState(false);
-  const [draft, setDraft] = useState(null);
+// v155: a number that's shown with its separators ("425,000") and typed without them. ↑ and ↓ step it, and "$425,000"
+// can be pasted in. plain: a year, which has none.
+function NumInput({ value, onValue, plain, step = 1, onFocus, onBlur, ...rest }) {
+  const [draft, setDraft] = useState(null); // what's being typed, as it was typed
   const clean = Number.isFinite(value) ? Math.round(value * 1e6) / 1e6 : "";
-  const shown = focus && draft !== null ? draft : clean;
+  const read = (s) => {
+    const v = parseFloat(String(s).replace(/[^0-9.-]/g, ""));
+    return Number.isFinite(v) ? v : 0;
+  };
+  return (
+    <input
+      {...rest}
+      type="text"
+      inputMode="decimal"
+      value={draft !== null ? draft : clean === "" || plain ? String(clean) : clean.toLocaleString("en-US", { maximumFractionDigits: 6 })}
+      onFocus={(e) => {
+        const el = e.target;
+        setDraft(String(clean));
+        setTimeout(() => document.activeElement === el && el.select(), 0);
+        if (onFocus) onFocus(e);
+      }}
+      onBlur={(e) => {
+        setDraft(null);
+        if (onBlur) onBlur(e);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        if (document.activeElement === e.target) setDraft(raw);
+        onValue(raw.trim() === "" ? 0 : read(raw));
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        const v = Math.round((read(e.target.value) + (e.key === "ArrowUp" ? step : -step)) * 1e6) / 1e6;
+        setDraft(String(v));
+        onValue(v);
+      }}
+    />
+  );
+}
+function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent, plain }) {
+  const [focus, setFocus] = useState(false);
   return (
     <label
       style={{
@@ -483,23 +521,13 @@ function Field({ label, value, onChange, prefix, suffix, step = 1, hint, accent 
             {prefix}
           </span>
         )}
-        <input
-          type="number"
-          value={shown}
+        <NumInput
+          value={value}
+          plain={plain}
           step={step}
-          onFocus={(e) => {
-            setFocus(true);
-            e.target.select();
-          }}
-          onBlur={() => {
-            setFocus(false);
-            setDraft(null);
-          }}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setDraft(raw);
-            onChange(raw === "" ? 0 : parseFloat(raw));
-          }}
+          onFocus={() => setFocus(true)}
+          onBlur={() => setFocus(false)}
+          onValue={onChange}
           style={{
             flex: 1,
             border: "none",
@@ -802,13 +830,11 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
                 justifySelf: "end",
               }}
             >
-              <input
-                type="number"
-                onFocus={(e) => e.target.select()}
-                value={it.val}
+              <NumInput
+                value={num(it.val)}
                 step={effType === "pct" ? 0.1 : 100}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value) || 0;
+                aria-label={`${labelOverrides[t.key] || t.label}, ${effType === "pct" ? "percent" : "dollars"}`}
+                onValue={(v) => {
                   update(
                     t.key,
                     v > 0 && !it.on
@@ -822,7 +848,7 @@ function TxnEditor({ side, items, setItems, basis, basisLabel, accent, excludeKe
                   );
                 }}
                 style={{
-                  width: 56,
+                  width: 68,
                   padding: "5px 6px",
                   border: `1px solid ${T.border}`,
                   borderRadius: 7,
@@ -1556,7 +1582,7 @@ function SettingsModal({ settings, connected, stay, stayReady, userEmail, onSign
                 { share: canShare && share },
               )
             }
-            style={bs(T.teal, "#FFFFFF")}
+            style={bs(T.go, "#FFFFFF")}
           >
             Save settings
           </button>
@@ -1798,7 +1824,7 @@ function ResourcesPanel({ address, photosUrl, setPhotosUrl }) {
             <button
               onClick={save}
               style={{
-                ...bs(T.teal, "#FFFFFF"),
+                ...bs(T.go, "#FFFFFF"),
                 fontSize: "calc(12px * var(--fs, 1))",
                 padding: "6px 11px",
               }}
@@ -2418,6 +2444,7 @@ function stayPopup(clientId, hint) {
 function App() {
   T = SITE_T;
   const [mode, setMode] = useState("underwrite");
+  const printing = usePrinting(); // v155: the printed page's head, or a page of its own
   const [address, setAddress] = useState("");
   const [sqft, setSqft] = useState(0);
   const [holdMonths, setHoldMonths] = useState(0);
@@ -4357,26 +4384,27 @@ function App() {
   // Health of the open deal, from the same summary the dashboards use (so the two always agree).
   const liveHealth = useMemo(() => (view === "deal" ? healthOf(summarizeDeal(getState()), todayISO()) : null), [dealKey, view]);
   const financingSub = `${pctNum(loanOnPurchasePct)} purchase loan${purchaseLender === "kappa" ? " from Kappa" : ""}, rehab ${rehabFunding === "draws" ? `in ${drawCount} lender draws` : `on Kappa loan at ${pctNum(intRateRehab)}`}`;
+  // v155: it sits beside the stage's pill, so it doesn't say the stage again ("Analyzing Analyzing")
   const dealContext = (() => {
     const t = todayISO();
-    if (stage === "dead") return `Dead deal${mgmt.dead && mgmt.dead.reason ? `: ${mgmt.dead.reason}` : ""}`;
-    if (stage === "sold") return mgmt.sale.date ? `Sold ${fmtDate(mgmt.sale.date)}` : "Sold";
+    if (stage === "dead") return (mgmt.dead && mgmt.dead.reason) || "";
+    if (stage === "sold") return mgmt.sale.date ? fmtDate(mgmt.sale.date) : "";
     if (stage === "market") {
       if (mgmt.buyer.date) return `Sale pending${mgmt.buyer.expectedClosing ? `, closing ${fmtDate(mgmt.buyer.expectedClosing)}` : ""}`;
       const d = daysBetween(mgmt.listing.date, t);
-      return d != null && d >= 0 ? `On market, ${d} day${d === 1 ? "" : "s"}` : "On market";
+      return d != null && d >= 0 ? `${d} day${d === 1 ? "" : "s"} listed` : "";
     }
     if (stage === "rehab") {
       const rc = rehabClock(mgmt, t);
       if (rc.waiting) return rc.gap != null ? `Closed ${rc.gap} day${rc.gap === 1 ? "" : "s"} ago, rehab not started` : "Rehab not started";
-      if (rc.day != null) return rc.plan ? `Rehab, day ${rc.day} of ${rc.plan}` : `Rehab, day ${rc.day}`;
-      return "Rehab";
+      if (rc.day != null) return rc.plan ? `Day ${rc.day} of ${rc.plan}` : `Day ${rc.day}`;
+      return "";
     }
     if (stage === "contract") {
       const c = mgmt.contract.expectedClosing;
-      return c ? `Under contract, closing ${fmtDate(c)}` : "Under contract";
+      return c ? `Closing ${fmtDate(c)}` : "No closing date yet";
     }
-    return "Analyzing";
+    return analysisDate ? `Since ${fmtDate(analysisDate)}` : "";
   })();
   const groups = ["Exterior", "Interior", "Mechanicals", "Other"];
   const updateRepair = (i, f, v) =>
@@ -5472,6 +5500,7 @@ function App() {
   popRef.current = (e) => {
     const s = e.state;
     if (!s || !s.v) return;
+    if (s.key === screenKey) return setNavIndex(s.i || 0); // back from something that covered this same screen
     const n = navRef.current;
     const restoreScroll = () => setTimeout(() => window.scrollTo(0, s.y || 0), 60);
     const settle = () => {
@@ -6717,6 +6746,17 @@ function App() {
         ) : (
         <React.Fragment>
         {gone && <GoneBanner gone={gone} dirty={dirty} onRestore={restoreGone} onKeepNew={keepGoneAsNew} onLeave={leaveGone} />}
+        {printing &&
+          mode !== "overview" &&
+          mode !== "profit" &&
+          (() => {
+            const active = FC_STAGES.includes(stage);
+            const fc = active ? forecastNow().fc : null;
+            if (mode === "underwrite")
+              return <PrintDoc doc={printAnalysisDoc({ address, stage, mgmt, date: analysisDate, yearBuilt, m, deal, mao, uw: dealInputs, repairs: repairsPriced, itemized: useRepairBuilder, fc, baseline: uwBaseline })} />;
+            if (mode === "expenses") return <PrintDoc doc={printLedgerDoc({ address, stage, actuals, m, baseline: uwBaseline, fsc: forecastScenario(mgmt, stage), fc })} />;
+            return <PrintHead address={address} title={(PROJECT_NAV.find((x) => x[0] === mode) || PROJECT_NAV[0])[1]} sub={[stageMeta(stage).label, dealContext].filter(Boolean).join(", ")} />;
+          })()}
         <ProjectHeader
           address={address}
           setAddress={setAddress}
@@ -6746,12 +6786,14 @@ function App() {
           onPrint={() => window.print()}
           onBrief={address.trim() ? () => setBriefOpen(true) : null}
           briefOld={briefOld}
-          actions={<StageActions stage={stage} mgmt={mgmt} onAction={(k) => setTransition(k)} />}
+          onStage={(k) => setTransition(k)}
+          slim={mode !== "overview"}
         />
         {mode === "overview" ? (
           <ProjectOverview
             address={address}
             stage={stage}
+            context={dealContext}
             mgmt={mgmt}
             setMgmt={setMgmt}
             m={m}
@@ -6837,6 +6879,7 @@ function App() {
             mgmt={mgmt}
             upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
             actuals={actuals}
+            setActuals={setActuals}
             onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
             openAttachment={openAttachment}
             connected={!!accessToken && !!settings.folderId}
@@ -6920,16 +6963,13 @@ function App() {
                     </span>
                     <h2>The deal</h2>
                     <span>{arv > 0 && sqft > 0 ? `${fmt(arv / sqft)} per sq ft after repair` : ""}</span>
-                    <button className="no-print grp-btn ib-open" onClick={() => setBriefOpen(true)} disabled={!address.trim()} title={address.trim() ? "A one-page brief in Hebrew for investors: link and PDF" : "Add the address first"}>
-                      <Icon name="briefcase" size={14} /> Investor brief
-                    </button>
                   </div>
                   <div className="uw-basics-grid">
                     <Field label="After repair value (ARV)" value={arv} onChange={setArv} prefix="$" step={1000} />
                     <Field label="Purchase price" value={purchase} onChange={setPurchase} prefix="$" step={1000} />
                     <Field label="Hold time" value={holdMonths} onChange={setHoldMonths} suffix="months" />
                     <Field label="Square footage" value={sqft} onChange={setSqft} suffix="sq ft" />
-                    <Field label="Year built" value={yearBuilt} onChange={setYearBuilt} step={1} hint="reference only" />
+                    <Field label="Year built" value={yearBuilt} onChange={setYearBuilt} step={1} hint="reference only" plain />
                     <TextIn label="Analysis date" type="date" value={analysisDate} onChange={setAnalysisDate} />
                   </div>
                 </section>
@@ -7078,13 +7118,11 @@ function App() {
                                     >
                                       {r.per === "pct" ? "%" : "$"}
                                     </span>
-                                    <input
-                                      type="number"
-                                      onFocus={(e) => e.target.select()}
-                                      value={r.price}
-                                      min={0}
+                                    <NumInput
+                                      value={num(r.price)}
                                       step={r.per === "pct" ? 1 : r.per ? 0.25 : 100}
-                                      onChange={(e) => updateRepair(i, "price", parseFloat(e.target.value) || 0)}
+                                      aria-label={`${r.label}, price`}
+                                      onValue={(v) => updateRepair(i, "price", v)}
                                       style={{
                                         width: 66,
                                         padding: "3px 5px",
@@ -7565,8 +7603,8 @@ function App() {
           <GanttTab key={(loadedRef.current && loadedRef.current.id) || "new"} mgmt={mgmt} setMgmt={setMgmt} actuals={actuals} addLog={addLogEntry} userEmail={userEmail} address={address} stage={stage} />
         ) : (
           <React.Fragment>
-          <MoneyStrip ctx={forecastCtx()} stage={stage} actualSale={actualSale} />
           <ExpensesDocs
+            strip={<MoneyStrip ctx={forecastCtx()} stage={stage} actualSale={actualSale} />}
             contacts={mgmt.contacts || []}
             directory={directory}
             railExtra={<FinancingPanel mgmt={mgmt} setMgmt={setMgmt} uw={posUw} m={m} stage={stage} actuals={actuals} addLog={addLogEntry} />}
@@ -7685,6 +7723,7 @@ function App() {
         </React.Fragment>
         )}
         <footer
+          className="no-print"
           style={{
             textAlign: "center",
             fontSize: "calc(12px * var(--fs, 1))",

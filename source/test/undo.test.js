@@ -115,7 +115,7 @@ const deal = (address, stage, extra) => ({
     await sleep(ms);
     await settle(10);
   };
-  const field = (re) => [...d.querySelectorAll("label")].find((l) => re.test(l.textContent) && l.querySelector('input[type="number"]')).querySelector("input");
+  const field = (re) => [...d.querySelectorAll("label")].find((l) => re.test(l.textContent) && l.querySelector('input[inputmode="decimal"]')).querySelector("input");
   // pressing a button takes the focus out of the box being typed in (jsdom doesn't do that by itself)
   const unfocus = async () => {
     [...d.querySelectorAll("input")].forEach((i) => i.dispatchEvent(new win.FocusEvent("focusout", { bubbles: true })));
@@ -151,27 +151,27 @@ const deal = (address, stage, extra) => ({
   await wait();
   await press(undoB());
   await wait();
-  assert(field(/Hold time/).value === "5" && field(/After repair value/).value === "250000", "Undo: the last step (hold time) goes back, the ARV stays");
+  assert(field(/Hold time/).value === "5" && field(/After repair value/).value === "250,000", "Undo: the last step (hold time) goes back, the ARV stays");
   assert(file().holdMonths === 5 && /Undone: Hold/.test(toast()), "saved that way, with a note saying what was undone");
   assert(!redoB().disabled && /Redo: Hold/.test(redoB().title), "Redo is ready with the hold time");
   await press(undoB());
   await wait();
-  assert(field(/After repair value/).value === "240000" && file().arv === 240000 && undoB().disabled, "Undo again: the ARV too; nothing left to undo");
+  assert(field(/After repair value/).value === "240,000" && file().arv === 240000 && undoB().disabled, "Undo again: the ARV too; nothing left to undo");
   await press(redoB());
   await wait();
-  assert(field(/After repair value/).value === "250000" && file().arv === 250000, "Redo brings the ARV back");
+  assert(field(/After repair value/).value === "250,000" && file().arv === 250000, "Redo brings the ARV back");
 
   console.log("3. Ctrl+Z, and not in a text box");
   await key("z", {}, field(/After repair value/));
   await wait(300);
-  assert(field(/After repair value/).value === "250000", "Ctrl+Z inside a number box is left to the box (undoes the typing)");
+  assert(field(/After repair value/).value === "250,000", "Ctrl+Z inside a number box is left to the box (undoes the typing)");
   await unfocus();
   await key("z");
   await wait();
-  assert(field(/After repair value/).value === "240000", "Ctrl+Z elsewhere undoes the step");
+  assert(field(/After repair value/).value === "240,000", "Ctrl+Z elsewhere undoes the step");
   await key("z", { shiftKey: true });
   await wait();
-  assert(field(/After repair value/).value === "250000", "Ctrl+Shift+Z redoes it");
+  assert(field(/After repair value/).value === "250,000", "Ctrl+Shift+Z redoes it");
 
   console.log("4. Someone else's save in between stays");
   await setVal(field(/Hold time/), "7");
@@ -185,11 +185,11 @@ const deal = (address, stage, extra) => ({
   [field(/Hold time/), field(/After repair value/)].forEach((i) => i.dispatchEvent(new win.FocusEvent("focusout", { bubbles: true })));
   win.dispatchEvent(new win.Event("focus"));
   await wait(200);
-  assert(field(/Purchase price/).value === "120000", "Ofer's price shows up");
+  assert(field(/Purchase price/).value === "120,000", "Ofer's price shows up");
   assert(/Undo: Hold/.test(undoB().title), "his save isn't a step of mine: Undo still offers my hold time");
   await press(undoB());
   await wait();
-  assert(field(/Hold time/).value === "5" && field(/Purchase price/).value === "120000" && file().purchase === 120000 && file().holdMonths === 5, "Undo: my hold time back to 5, Ofer's price stays");
+  assert(field(/Hold time/).value === "5" && field(/Purchase price/).value === "120,000" && file().purchase === 120000 && file().holdMonths === 5, "Undo: my hold time back to 5, Ofer's price stays");
 
   console.log("5. Photo log: Delete, then Undo brings them back from Drive's trash");
   await click(nav(/^Photo log$/));

@@ -124,7 +124,7 @@ const AI = (start) => ({
   const { doc: d, click, btn, modal, setVal, settle, sleep, nav } = t;
   const saved = (f) => JSON.parse(drive.files[f].content);
   const save = async () => {
-    await click(btn("Save deal"));
+    await t.saveKey();
     await sleep(40);
     await settle(8);
   };

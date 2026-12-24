@@ -178,7 +178,7 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   assert(cnt("purchase") === "2" && cnt("contracts") === "1" && cnt("invoices") === "1" && cnt("permits") === "1" && cnt("other") === "1" && cnt("insurance") === "0", "each file in its folder by its kind");
   assert([...doc.querySelectorAll(".dsc-grp-h")].map((x) => x.textContent.replace(/\d+$/, "").trim()).join("|") === "Purchase|Contracts and scope|Invoices and receipts|Permits|Other", "tiles grouped by folder, in folder order");
   const rcpt = tile("DK invoice 1.pdf");
-  assert(rcpt && /Ledger: DK draw 1/.test(rcpt.textContent) && !rcpt.querySelector(".dtile-more"), "a receipt on a ledger entry shows under Invoices, kept on its entry (no move or remove)");
+  assert(rcpt && /Ledger: DK draw 1/.test(rcpt.textContent) && rcpt.querySelector(".dtile-more").title === "Rename", "a receipt on a ledger entry shows under Invoices, kept on its entry (it can be renamed, not moved or removed)");
   assert(/PDF/.test(tile("ALTA.pdf").querySelector(".dtile-ic").textContent) && /Added 10\/01\/2026/.test(tile("ALTA.pdf").textContent), "a tile: its type, name and the date it was added");
   await click(tile("ALTA.pdf").querySelector(".dtile-main"));
   assert(opened.pop() === "https://drive.google.com/file/d/xd2/view", "a tile opens the file in Drive");
@@ -214,7 +214,7 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await click(btn(/^List$/));
   assert(doc.querySelectorAll(".doc-row").length === 1 && /Comps sheet/.test(doc.querySelector(".doc-row").textContent), "List view: the same folder as rows");
   await click(btn(/^Tiles$/));
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   let saved = JSON.parse(drive.files[fa].content).mgmt.docs;
   const kindOf = (n) => (saved.find((d) => d.name === n) || {}).kind;
@@ -225,7 +225,7 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await click(nav(/^Photo log$/));
   await wait(12);
   const days = [...doc.querySelectorAll(".phl-day-h")].map((x) => x.textContent);
-  assert(days.length === 5 && /Nov 20, 2026/.test(days[0]) && /Nov 8, 2026/.test(days[1]) && /Oct 20, 2026/.test(days[2]) && /Oct 3, 2026/.test(days[3]) && /2 photos/.test(days[3]) && /Aug 3, 2026/.test(days[4]), "by the day each photo was taken, newest first: the camera date, else the file name's, else the folder's, else the upload");
+  assert(days.length === 5 && /Fri 11\/20\/2026/.test(days[0]) && /11\/08\/2026/.test(days[1]) && /10\/20\/2026/.test(days[2]) && /10\/03\/2026/.test(days[3]) && /2 photos/.test(days[3]) && /08\/03\/2026/.test(days[4]), "by the day each photo was taken, newest first: the camera date, else the file name's, else the folder's, else the upload");
   const listed = photoLists.map((q) => (q.match(/'([^']+)' in parents/) || [])[1]);
   assert(["PHOTOS98", "F1", "F2", "F3"].every((f) => listed.includes(f)), "the photos folder and its subfolders, all the way down");
   const img = (id) => doc.querySelector(`[data-photo="${id}"] img`);
@@ -235,13 +235,36 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   await wait(6);
   assert(blobReads.includes("ph2") && /^blob:mock\//.test(img("ph2").getAttribute("src")), "a thumbnail the browser can't show falls back to the photo");
   await click(btn(/^Oldest first$/));
-  assert(/Aug 3, 2026/.test(doc.querySelector(".phl-day-h").textContent), "Oldest first");
+  assert(/08\/03\/2026/.test(doc.querySelector(".phl-day-h").textContent), "Oldest first");
   await click(doc.querySelector('[data-photo="ph1"]'));
   let show = doc.querySelector(".phl-show");
   assert(show && /2 of 6/.test(show.textContent) && /Before front\.jpg/.test(show.textContent), "a photo opens the slideshow");
   doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
   await settle(4);
   assert(/3 of 6/.test(doc.querySelector(".phl-show").textContent), "arrow keys move through the photos");
+  // v155: a swipe turns them on a phone, and Back closes the slideshow and stays on the Photo log
+  const swipe = async (from, to, dy = 0) => {
+    const ev = (type, x, y) => {
+      const e = new t.win.Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "touches", { value: x == null ? [] : [{ clientX: x, clientY: y }] });
+      doc.querySelector(".phl-show").dispatchEvent(e);
+    };
+    ev("touchstart", from, 200);
+    ev("touchmove", to, 200 + dy);
+    ev("touchend");
+    await settle(4);
+  };
+  await swipe(300, 120);
+  assert(/4 of 6/.test(doc.querySelector(".phl-show").textContent), "a swipe to the left: the next photo");
+  await swipe(120, 300);
+  await swipe(200, 220, 160);
+  assert(/3 of 6/.test(doc.querySelector(".phl-show").textContent), "to the right: the one before; up or down does nothing");
+  t.win.history.back();
+  await sleep(60);
+  await settle(6);
+  assert(!doc.querySelector(".phl-show") && doc.querySelector(".phl"), "Back closes the slideshow and stays on the Photo log");
+  await click(doc.querySelector('[data-photo="ph1"]'));
+  assert(doc.querySelector(".phl-show"), "and it opens again");
   doc.dispatchEvent(new t.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await settle(4);
   assert(!doc.querySelector(".phl-show"), "Escape closes it");

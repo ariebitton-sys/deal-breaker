@@ -96,7 +96,57 @@ function Icon({ name, size = 16, stroke = 1.8, style }) {
     </svg>
   );
 }
-const btnPrimary = () => ({ ...bs(T.navy, "#FFFFFF"), border: `1px solid ${T.navy}`, display: "inline-flex", alignItems: "center", gap: 7 });
+const btnPrimary = () => ({ ...bs(T.go, "#FFFFFF"), border: `1px solid ${T.go}`, display: "inline-flex", alignItems: "center", gap: 7 });
+// v155: while something covers the screen (the photos' slideshow), the phone's Back closes it and stays on the screen
+function useBackClose(open, close) {
+  const ref = useRef(close);
+  ref.current = close;
+  useEffect(() => {
+    if (!open) return;
+    try {
+      window.history.pushState({ ...(window.history.state || {}), ov: 1 }, "");
+    } catch (e) {
+      return;
+    }
+    let back = false;
+    const h = () => {
+      back = true;
+      ref.current();
+    };
+    window.addEventListener("popstate", h);
+    return () => {
+      window.removeEventListener("popstate", h);
+      // closed another way: its entry goes too
+      if (!back && window.history.state && window.history.state.ov) window.history.back();
+    };
+  }, [open]);
+}
+// v155: a phone's width, at the line the styles use: for the screens that are laid out differently there, not only narrower
+const PHONE_MQ = "(max-width:640px)";
+const isPhone = () => {
+  try {
+    return typeof window !== "undefined" && !!window.matchMedia && !!window.matchMedia(PHONE_MQ).matches;
+  } catch (e) {
+    return false;
+  }
+};
+function usePhone() {
+  const [on, setOn] = useState(isPhone);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const q = window.matchMedia(PHONE_MQ);
+    if (!q) return;
+    const f = () => setOn(!!q.matches);
+    f();
+    if (q.addEventListener) q.addEventListener("change", f);
+    else if (q.addListener) q.addListener(f);
+    return () => {
+      if (q.removeEventListener) q.removeEventListener("change", f);
+      else if (q.removeListener) q.removeListener(f);
+    };
+  }, []);
+  return on;
+}
 const btnGhost = (color) => ({ ...bs("#FFFFFF", color || T.txt), display: "inline-flex", alignItems: "center", gap: 7 });
 
 function stageCounts(files, summaries) {

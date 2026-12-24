@@ -114,7 +114,7 @@ const assert = (c, msg) => {
   await wait(4);
   assert(tile("v1").querySelector(".ph-novid") && !reads.includes("v1"), "a picture the browser can't show: the dark tile, still nothing downloaded");
   const days = [...doc.querySelectorAll(".phl-day-h")].map((x) => x.textContent);
-  assert(days.length === 2 && /Dec 8, 2026/.test(days[0]) && /1 photo, 1 video/.test(days[0]) && /Nov 10, 2026/.test(days[1]) && /1 photo, 1 video/.test(days[1]), "by the day taken (from the WhatsApp names): 1 photo, 1 video each");
+  assert(days.length === 2 && /Tue 12\/08\/2026/.test(days[0]) && /1 photo, 1 video/.test(days[0]) && /Tue 11\/10\/2026/.test(days[1]) && /1 photo, 1 video/.test(days[1]), "by the day taken (from the WhatsApp names): 1 photo, 1 video each");
   assert(/Add photos and videos/.test(doc.querySelector(".phl").textContent) && doc.querySelector('.phl input[type="file"]').getAttribute("accept") === "image/*,video/*", "Add photos and videos");
 
   console.log("2. All / Photos / Videos");

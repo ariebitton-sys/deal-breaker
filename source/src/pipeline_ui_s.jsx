@@ -132,7 +132,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
             <button onClick={() => setForm(null)} style={smallBtn(T.glass, T.txtDim)}>
               Cancel
             </button>
-            <button onClick={save} style={smallBtn(T.blue, "#fff")}>
+            <button onClick={save} style={smallBtn(T.go, "#fff")}>
               Save {title.toLowerCase()}
             </button>
           </div>
@@ -245,7 +245,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
             </div>
             <div className="field-grid-2" style={grid2}>
               <Field label="Square feet" value={num(sqft)} onChange={setSqft} step={50} />
-              <Field label="Year built" value={num(yearBuilt)} onChange={setYearBuilt} step={1} />
+              <Field label="Year built" value={num(yearBuilt)} onChange={setYearBuilt} step={1} plain />
               {fact("beds", "Bedrooms", 1)}
               {fact("baths", "Bathrooms", 0.5)}
             </div>
@@ -594,6 +594,85 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
 // ---------- the money panels, now on Expenses ----------
 function MoneyStrip({ ctx, stage, actualSale }) {
   return <KpiStrip ctx={ctx} actualSale={actualSale} stage={stage} />;
+}
+// v155: what this deal has to pay next, by date: the contractor's payments, bills on the ledger that aren't paid, the project
+// manager, the loan and the investors. est: the date is expected, not set. to: the screen it's paid on.
+function paymentsAhead({ stage, mgmt, actuals, m, uw, saleDate, today }) {
+  if (!["contract", "rehab", "market", "sold"].includes(stage)) return [];
+  const out = [];
+  const add = (x) => x.amt > 0.5 && out.push(x);
+  (actuals || []).filter((a) => a.unpaid).forEach((a) => add({ key: "e" + a.id, l: entryTitle(a).title, sub: "A bill that isn't paid", date: a.date || "", amt: amtOf(a), to: "expenses" }));
+  if (stage === "contract" && num(mgmt.contract.price) > 0)
+    add({ key: "buy", l: "The purchase", sub: num(mgmt.contract.emd) > 0 ? `The price less the ${fmt(num(mgmt.contract.emd))} earnest money, before closing costs` : "The price, before closing costs", date: mgmt.contract.expectedClosing || "", amt: num(mgmt.contract.price) - num(mgmt.contract.emd), to: "stage:contract" });
+  // the contractor's payments, each with its number in its own contract
+  const L = lwWithDirects(lwResolve(lwOf(mgmt), mgmt, today), actuals);
+  const nth = {};
+  const many = new Set((L.payments || []).map((p) => p.pk || "")).size > 1; // each package counts its own payments from 1
+  (L.payments || []).forEach((p) => {
+    const ch = lwChainOf(L, p);
+    nth[ch] = (nth[ch] || 0) + 1;
+    const pk = p.pk ? pkById(mgmt, p.pk) : null;
+    const st = pkStatus(pk);
+    if (p.paidOn || st === "optional" || st === "dropped") return;
+    add({ key: "l" + p.id, l: `${lwName(lwPayee(L, p))}${many && pk ? `, ${pk.name}` : ""}: payment ${nth[ch]}${p.final ? " (final)" : ""}`, sub: `${st === "open" ? `${pk.name}, not signed yet. ` : ""}${p.note || ""}`, date: p.planned || "", amt: lwNet(p), to: "liens" });
+  });
+  // the project manager's installments, in the order they were agreed
+  const fee = pmFeeFor(mgmt, stage, m);
+  if (fee > 0) {
+    const S = gtIsSet(mgmt.rehab) && !mgmt.rehab.endDate ? schedOf(mgmt, today).end : "";
+    pmPlan(mgmt, actuals || [], fee, today)
+      .rows.filter((r) => !r.paid)
+      .forEach((r) => {
+        const guess = r.due ? "" : r.inst.when === "rehabDone" ? S : r.inst.when === "sold" ? saleDate || "" : "";
+        add({ key: "p" + r.inst.id, l: `Project manager: installment ${r.i + 1}`, sub: r.status === "draft" ? "The terms aren't agreed yet" : pmWhenLabel(r.inst.when, mgmt, r.inst), date: r.due || guess, est: r.status === "draft" || (!r.due && !!guess), amt: r.amount, to: "expenses" });
+      });
+  }
+  // the loan and the investors, until the sale pays them back
+  if (stage === "rehab" || stage === "market") {
+    const fin = mgmt.financing || {};
+    const F = finLenderOf(fin, uw || {}, m, mgmt);
+    const pos = finPosition(F, finInvestorsOf(fin, uw || {}, m, mgmt), mgmt.draws, today, finSpend(actuals || []));
+    if (pos.started && pos.lenderPayoff > 0) add({ key: "loan", l: `Loan payoff${F.name ? `, ${F.name}` : ""}`, sub: F.maturity ? (F.maturity < today ? "Past due. The amount is today's, with interest" : "The amount is today's, with interest") : "At the sale. The amount is today's, with interest", date: F.maturity || saleDate || "", est: !F.maturity && !!saleDate, amt: pos.lenderPayoff, to: "expenses" });
+    pos.inv.filter((x) => x.open).forEach((x) => add({ key: "i" + x.id, l: `Investor${x.name && x.name !== "Investors" ? `, ${x.name}` : ""}`, sub: `${fmt(num(x.amount))} and the ${fmt(x.ret)} return, at the sale`, date: saleDate || "", est: !!saleDate, amt: x.due, to: "expenses" }));
+  }
+  return out.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+}
+function PaymentsAhead({ rows, today, onGo, onOpenStage }) {
+  const [all, setAll] = useState(false);
+  if (!rows.length) return null;
+  const shown = all ? rows : rows.slice(0, 4);
+  const by = addDaysISO(today, 30);
+  const soon = rows.filter((x) => x.date && x.date <= by);
+  return (
+    <OvCard icon="dollar" title="Payments ahead" tone="teal" className="ov-pays" onOpen={() => onGo("expenses")} openLabel="Expenses">
+      {soon.length > 1 && (
+        <div className="ov-pay-sum">
+          <b>{fmt(soon.reduce((t, x) => t + x.amt, 0))}</b> to pay by {fmtDate(by)}
+        </div>
+      )}
+      {shown.map((x) => {
+        const late = !!x.date && !x.est && x.date < today;
+        const near = !!x.date && !late && !x.est && daysBetween(today, x.date) <= 7;
+        return (
+          <button key={x.key} className="ov-pay" onClick={() => (x.to.startsWith("stage:") ? onOpenStage(x.to.slice(6)) : onGo(x.to))}>
+            <span className="ov-pay-l">
+              {x.l}
+              {x.sub && <small>{x.sub}</small>}
+            </span>
+            <span className="ov-pay-r">
+              <b>{fmt(x.amt)}</b>
+              <small className={late ? "late" : near ? "near" : undefined}>{x.date ? `${x.est ? "about " : late ? "was due " : ""}${fmtDate(x.date)}` : "no date yet"}</small>
+            </span>
+          </button>
+        );
+      })}
+      {rows.length > 4 && (
+        <button className="link-btn ov-pay-more" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `${rows.length - 4} more`}
+        </button>
+      )}
+    </OvCard>
+  );
 }
 function FinancingPanel({ mgmt, setMgmt, uw, m, stage, actuals, addLog }) {
   const today = todayISO();

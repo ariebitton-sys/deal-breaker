@@ -173,7 +173,7 @@ const PINE = "18 Pine St, Cleveland, OH 44102",
   await click(rows(/5 Elm/)[0]);
   await wait();
   await click(nav(/^Flip analysis$/));
-  assert(arv().value === "260000", "the newer one is open");
+  assert(arv().value === "260,000", "the newer one is open");
   await setVal(arv(), 261000);
   await saved();
   assert(file(elm2).arv === 261000 && file(elm).arv === 240000 && !/another deal/i.test(head()), "saved by itself to its own file; the other one isn't touched");

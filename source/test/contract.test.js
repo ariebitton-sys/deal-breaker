@@ -190,7 +190,7 @@ const deal = {
   assert(pay(2).querySelector('[aria-label="Planned for"]').value === "m2" && pay(2).querySelector(".lw-when-d").textContent === G.fmtDate(dateOf("m2")), "then: when Plumbing rough-in is done, the date from the Schedule");
   assert(/\(final\)/.test(pay(4).querySelector(".lw-ps-n").getAttribute("aria-label")) && pay(4).querySelector(".lw-fin") && pay(4).querySelector('[aria-label="Planned for"]').value === "m4", "the final one, when the punch list is done");
   assert(/Marco Construction LLC/.test(LW().textContent) && [...LW().querySelectorAll("select")].some((s) => s.value === "contractor"), "the contractor is in Who can file a lien");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40);
   await settle(8);
   let s = saved();

@@ -137,7 +137,7 @@ function KpiStrip({ ctx, actualSale, stage }) {
       const { sc, f } = fcMain(ctx);
       const from = fcSource(mgmt, sc);
       const why = `${fmt(f.price)} sale on ${fmtDate(f.saleDate)} − ${fmt(f.total)} total cost: ${FC_ROWS.filter(([k]) => f.rows[k]).map(([k, l]) => `${l.toLowerCase()} ${fmt(f.rows[k])}`).join(", ")}`;
-      tiles.push({ k: "Projected profit at sale", v: fmt(f.profit), h: `${signed(f.profit - plan)} vs plan${from ? `, ${from}` : `, sale ${fmtDate(f.saleDate)}`}`, tone: f.profit < 0 ? "neg" : "", htone: f.profit - plan < 0 ? "neg" : "pos", title: why });
+      tiles.push({ k: "Projected profit at sale", v: fmt(f.profit), h: `${signed(f.profit - plan)} vs plan, ${from ? fcScen(from) : `sale ${fmtDate(f.saleDate)}`}`, tone: f.profit < 0 ? "neg" : "", htone: f.profit - plan < 0 ? "neg" : "pos", title: why });
       tile("Break-even price", fmt(f.breakEven), f.price > 0 ? `${signed(f.price - f.breakEven)} cushion at ${fmt(f.price)}` : "", "", f.price < f.breakEven ? "neg" : "");
     }
     tile("Each extra day costs", fmt(intDay + holdDay), heldHint, "", over ? "warn" : "");

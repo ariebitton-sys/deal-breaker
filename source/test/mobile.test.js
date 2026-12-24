@@ -140,7 +140,7 @@ const GC = { id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue
   assert(/\$1,245 added to 10 Maple St's expenses, with the receipt/.test(sheet().textContent), "saved: says so");
   const up = Object.values(drive.files).slice(before).find((f) => /receipt/.test(f.name));
   assert(up && up.name === `10 Maple St - receipt - Home Depot drywall - ${day(0)}.jpg` && up.parents.includes("f"), "the photo is in the deals folder, named for what it is");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const e = saved(fRehab).actuals.find((a) => a.label === "Home Depot: drywall");
   assert(e && e.amount === 1245.3 && e.cat === "Rehab / Construction" && e.unpaid === true && e.date === day(0), "the deal's ledger: $1,245.30, rehab, not paid yet, today");
@@ -156,7 +156,7 @@ const GC = { id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue
   const pics = Object.values(drive.files).filter((f) => f.parents && f.parents.includes(drive.made[0].id));
   assert(pics.length === 2 && pics.some((f) => /^10 Maple St - \d{4}-\d\d-\d\d \d{4}-1\.jpg$/.test(f.name)) && pics.some((f) => f.name === "Kitchen after.jpg"), "both photos in it (the camera's name replaced, a real name kept)");
   assert(/2 photos added to 10 Maple St/.test(sheet().textContent), "says so");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   assert(saved(fRehab).photosUrl === `https://drive.google.com/drive/folders/${drive.made[0].id}`, "the project links to the folder (its Photos card opens it)");
   assert(saved(fRehab).mgmt.log.some((l) => l.text === "2 site photos added"), "logged on the project");
@@ -176,7 +176,7 @@ const GC = { id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue
   assert(/Document added to 10 Maple St/.test(sheet().textContent), "added");
   await click(btn("Done", sheet()));
   assert(!sheet(), "Done closes the sheet");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const doc1 = saved(fRehab).mgmt.docs.find((x) => x.kind === "Permit");
   assert(doc1 && doc1.name === "Building permit 2041.pdf" && drive.files[doc1.driveFileId], "on the project's documents as a Permit, under its own name");
@@ -194,7 +194,7 @@ const GC = { id: "c1", role: "Contractor", name: "Marco Fuentes", company: "Blue
   await click(btn("From the gallery", sheet()));
   await upload(picker(), [jpg("PXL_20261201.jpg")]);
   await click(btn("Done", sheet()));
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   assert(drive.made.length === 1 && saved(fAlbum).photosUrl === "https://photos.app.goo.gl/AbCdEf123" && saved(fAlbum).mgmt.docs.some((x) => x.kind === "Site photo"), "no folder made, the album link kept, the photo under Documents");
 

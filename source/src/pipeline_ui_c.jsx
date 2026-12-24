@@ -33,7 +33,7 @@ function OffersMade({ mgmt, upd, addLog, past, lead }) {
         <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${T.border}`, flexWrap: "wrap" }}>
           <span style={{ fontFamily: MONO, fontSize: "calc(12.5px * var(--fs, 1))", color: T.txtMute, width: 74 }}>{fmtDateShort(o.date)}</span>
           <span style={{ fontFamily: MONO, fontSize: "calc(14px * var(--fs, 1))", fontWeight: 700, width: 96 }}>{fmt(num(o.amount))}</span>
-          <select value={o.status} onChange={(e) => setRow(o.id, "status", e.target.value)} style={{ ...inSt(), width: 120, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))" }}>
+          <select value={o.status} onChange={(e) => setRow(o.id, "status", e.target.value)} aria-label={`Status of the ${fmt(num(o.amount))} offer`} style={{ ...inSt(), width: 120, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))" }}>
             {OFFER_STATUSES.map((s) => (
               <option key={s}>{s}</option>
             ))}
@@ -54,7 +54,7 @@ function OffersMade({ mgmt, upd, addLog, past, lead }) {
         <Field label="" value={d.amount} onChange={(v) => setD({ ...d, amount: v })} prefix="$" step={1000} />
         <SelectIn value={d.status} onChange={(v) => setD({ ...d, status: v })} options={OFFER_STATUSES} style={{ marginBottom: 12 }} />
         <TextIn value={d.note} onChange={(v) => setD({ ...d, note: v })} placeholder="Note (terms, agent…)" onKeyDown={(e) => e.key === "Enter" && add()} />
-        <button onClick={add} style={{ ...smallBtn(T.teal, "#fff"), marginBottom: 12, height: 38 }}>
+        <button onClick={add} style={{ ...smallBtn(T.go, "#fff"), marginBottom: 12, height: 38 }}>
           + Offer
         </button>
       </div>
@@ -121,7 +121,7 @@ function DrawsPanel({ draws, upd, m, drawFee, addLog }) {
         <TextIn label="Requested" type="date" value={d.requested} onChange={(v) => setD({ ...d, requested: v })} style={{ marginBottom: 12 }} />
         <Field label="Amount" value={d.amount} onChange={(v) => setD({ ...d, amount: v })} prefix="$" step={500} accent={T.violet} />
         <Field label="Draw fee" value={d.fee} onChange={(v) => setD({ ...d, fee: v })} prefix="$" step={25} />
-        <button onClick={add} style={{ ...smallBtn(T.violet, "#fff"), marginBottom: 12, height: 38 }}>
+        <button onClick={add} style={{ ...smallBtn(T.go, "#fff"), marginBottom: 12, height: 38 }}>
           + Draw
         </button>
       </div>
@@ -313,7 +313,7 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
               </button>
             ))}
             <span style={{ flex: 1 }} />
-            <button onClick={agree} style={smallBtn(T.blue, "#fff")} disabled={!list.length || Math.abs(plan.pctTotal - 100) > 0.01} title={Math.abs(plan.pctTotal - 100) > 0.01 ? "The installments must add up to 100%" : "Confirm these payment terms"}>
+            <button onClick={agree} style={smallBtn(T.go, "#fff")} disabled={!list.length || Math.abs(plan.pctTotal - 100) > 0.01} title={Math.abs(plan.pctTotal - 100) > 0.01 ? "The installments must add up to 100%" : "Confirm these payment terms"}>
               Terms agreed
             </button>
           </div>
@@ -385,7 +385,7 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
               <span className="pm-inst-act pm-pay-form">
                 <input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} aria-label="Payment date" />
                 <input type="number" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} aria-label="Amount paid" />
-                <button onClick={() => doPay(r)} style={smallBtn(T.green, "#fff")}>
+                <button onClick={() => doPay(r)} style={smallBtn(T.go, "#fff")}>
                   Log
                 </button>
                 <button onClick={() => setPay(null)} style={smallBtn(T.glass, T.txtDim)}>
@@ -394,7 +394,7 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
               </span>
             ) : (
               <span className="pm-inst-act">
-                <button onClick={() => setPay({ id: r.inst.id, date: today, amount: r.amount })} style={smallBtn(r.status === "due" ? T.green : T.glass, r.status === "due" ? "#fff" : T.txtDim)}>
+                <button onClick={() => setPay({ id: r.inst.id, date: today, amount: r.amount })} style={smallBtn(r.status === "due" ? T.go : T.glass, r.status === "due" ? "#fff" : T.txtDim)}>
                   Log payment
                 </button>
                 <button className="pm-x" onClick={() => setList(list.filter((x) => x.id !== r.inst.id))} title="Remove installment" aria-label={`Remove installment ${r.i + 1}`}>
@@ -462,7 +462,7 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
                 upd("rehab.startDate", d);
                 addLog(`Rehab started on ${fmtDate(d)}${g != null ? `, ${g} day${g === 1 ? "" : "s"} after closing` : ""}`);
               }}
-              style={smallBtn("#d97706", "#fff")}
+              style={smallBtn(T.go, "#fff")}
             >
               Mark rehab started
             </button>
@@ -579,7 +579,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
       <div className="price-add" style={{ display: "grid", gap: 8, gridTemplateColumns: "130px 1fr auto", marginTop: 8, alignItems: "end" }}>
         <TextIn type="date" value={np.date} onChange={(v) => setNp({ ...np, date: v })} />
         <Field label="" value={np.price} onChange={(v) => setNp({ ...np, price: v })} prefix="$" step={1000} hint={np.price > 0 && fcm ? `profit at this price: ${fmt(profitAt(np.price))}` : undefined} />
-        <button onClick={changePrice} style={{ ...smallBtn(STAGES[3].color, "#fff"), marginBottom: 12, height: 38 }}>
+        <button onClick={changePrice} style={{ ...smallBtn(T.go, "#fff"), marginBottom: 12, height: 38 }}>
           Change price
         </button>
       </div>
@@ -616,7 +616,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
         <Field label="" value={off.amount} onChange={(v) => setOff({ ...off, amount: v })} prefix="$" step={1000} />
         <SelectIn value={off.financing} onChange={(v) => setOff({ ...off, financing: v })} options={BUYER_FINANCING} />
         <TextIn value={off.buyer} onChange={(v) => setOff({ ...off, buyer: v })} placeholder="Buyer / agent" onKeyDown={(e) => e.key === "Enter" && addOffer()} />
-        <button onClick={addOffer} style={{ ...smallBtn(T.teal, "#fff"), marginBottom: 12, height: 38 }}>
+        <button onClick={addOffer} style={{ ...smallBtn(T.go, "#fff"), marginBottom: 12, height: 38 }}>
           + Offer
         </button>
       </div>
@@ -878,7 +878,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
             <button onClick={() => setAdding(false)} style={smallBtn(T.glass, T.txtDim)}>
               Cancel
             </button>
-            <button onClick={add} style={smallBtn(T.blue, "#fff")}>
+            <button onClick={add} style={smallBtn(T.go, "#fff")}>
               Save contact
             </button>
           </div>
@@ -895,8 +895,21 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
 // Files and links kept with the deal (Drive uploads or URLs). Lives under Expenses & Documents.
 // v96: on Documents, `docs` is one folder's (writes go to `allDocs`), each row can move to another folder, and
 // `extra` lists the files kept elsewhere (receipts on the ledger, signed lien waivers) to open from here
-function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact, folderOf, onMove, extra }) {
+function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact, folderOf, onMove, onRename, extra }) {
   const fileRef = useRef(null);
+  const [ren, setRen] = useState(null); // the file whose name is open for typing
+  const nameOf = (f) =>
+    ren === f.id ? (
+      <FinText className="doc-ren" autoFocus value={f.name} onCommit={(v) => v.trim() && onRename(f, v.trim())} onBlurCapture={() => setTimeout(() => setRen(null), 0)} aria-label={`Name for ${f.name}`} />
+    ) : (
+      <b title={f.title || f.name}>{f.name}</b>
+    );
+  const renBtn = (f) =>
+    onRename && docCanRename(f) ? (
+      <button onClick={() => setRen(f.id)} title="Rename it in the app. The file in Drive keeps its own name" aria-label={`Rename ${f.name}`} style={iconBtn()}>
+        <Icon name="edit" size={14} />
+      </button>
+    ) : null;
   const all = allDocs || docs;
   // v83: who each document is with — the deal's contacts and lien parties first, then the team's contacts
   const people = [];
@@ -942,7 +955,7 @@ function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected,
             <Icon name={f.type === "link" ? "link" : "file"} />
           </span>
           <div className="doc-txt">
-            <b>{f.name}</b>
+            {nameOf({ ...f, own: true })}
             {(f.kind || f.date) && <span>{[f.kind, f.date ? fmtDate(f.date) : ""].filter(Boolean).join(" · ")}</span>}
           </div>
           {(people.length > 0 || f.who) && (
@@ -980,6 +993,7 @@ function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected,
               ))}
             </select>
           )}
+          {renBtn({ ...f, own: true })}
           <button onClick={() => openAttachment(f)} style={smallBtn("#FFFFFF", T.blue)}>
             Open
           </button>
@@ -994,9 +1008,10 @@ function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected,
             <Icon name="file" />
           </span>
           <div className="doc-txt">
-            <b>{f.name}</b>
-            <span>{[f.from, f.date ? fmtDate(f.date) : ""].filter(Boolean).join(" · ")}</span>
+            {nameOf(f)}
+            <span>{[f.from, f.when || (f.date ? fmtDate(f.date) : "")].filter(Boolean).join(" · ")}</span>
           </div>
+          {renBtn(f)}
           <button onClick={() => openAttachment(f)} style={smallBtn("#FFFFFF", T.blue)}>
             Open
           </button>

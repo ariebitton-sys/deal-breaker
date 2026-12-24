@@ -229,7 +229,7 @@ const assert = (c, msg) => {
   assert(val("County value 2025") === "$122,900 (land $24,100)" && val("01/17/2002") === "$82,500, from Wetter James P.", "value and the last sale with the seller");
   assert(val("Year built") === "1910" && val("Stories") === "2.5" && val("Garage") === "Detached, 2 cars" && val("School district") === "Cleveland CSD", "v154: and what the old layer didn't have: the year, stories, garage, school district");
   assert(val("Tax, a year") === "$2,410" && val("Taxes not paid yet") === "$720" && !prRow("Foreclosure"), "v154: the year's tax and what is owed on it");
-  assert(t.field("Square feet").value === "1239" && t.field("Year built").value === "1910", "an empty size and year built filled in");
+  assert(t.field("Square feet").value === "1,239" && t.field("Year built").value === "1910", "an empty size and year built filled in");
   assert(pr().querySelector(".pr-foot a").getAttribute("href") === "https://myplace.cuyahogacounty.gov/MDE3MjAwOTE=?city=OTk=&searchBy=UGFyY2Vs", "a link to the parcel's own page on MyPlace");
   await sleep(1700);
   await wait(10);
@@ -251,7 +251,7 @@ const assert = (c, msg) => {
   await click(nav(/^Property data$/));
   assert(val("Owner") === "Creative Finance 4 All LLC" && val("Year built") === "1946" && val("Last sale") === "" && val("06/03/2026") === "$100,000, from Ransom Kathleen Kelley", "owner, year built and the last sale");
   assert(val("Subdivision") === "Arrowhead Beach Allotment sublot 37" && val("School district") === "Willoughby-Eastlake City SD" && val("Mail goes to the house") === "No", "subdivision, school district, an absentee owner");
-  assert(t.field("Year built").value === "1946" && t.field("Square feet").value === "1000", "an empty year built filled in, the deal's own size kept");
+  assert(t.field("Year built").value === "1946" && t.field("Square feet").value === "1,000", "an empty year built filled in, the deal's own size kept");
   assert(/Lake County Auditor/.test(pr().querySelector(".pr-foot a").textContent) && /pin=27B057N000330/.test(pr().querySelector(".pr-foot a").getAttribute("href")), "Open on Lake County Auditor: the parcel's own page");
 
   console.log("3. Marion County: near the point when the address doesn't match their records");

@@ -56,7 +56,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await wait();
   assert(/Project manager:\s*Sarah Levi/.test(who().textContent) && who().querySelector("button.ct-name"), "Sarah, linked to her page");
   const sc = () => (saved().mgmt.contacts || []).find((c) => c.name === "Sarah Levi");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   assert(sc() && JSON.stringify(sc().roles || [sc().role]) === '["Project manager"]' && sc().dirId === "pm", "on the Project team as the project manager");
   assert(saved().mgmt.pm && saved().mgmt.pm.fee === 6000, "the fee kept with the deal ($6,000)");
@@ -72,7 +72,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await click(btn(/^Log$/, panel()));
   await wait();
   const fee = () => saved().actuals.find((a) => a.tag === "pm_fee");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   assert(fee() && /^Project manager \(Sarah Levi\): installment 1 of 1/.test(fee().label) && fee().payee && fee().payee.dirId === "pm" && fee().payee.email === "sarah@kappainv.com", "the ledger entry: paid to Sarah, by name");
 
@@ -85,7 +85,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await setVal(pt(), "x:t1");
   await wait();
   assert(pt().value === "x:t1", "Chicago Title");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const tf = saved().actuals.find((a) => a.id === 11);
   assert(tf.payee && tf.payee.company === "Chicago Title" && tf.payee.dirId === "t1", "kept on the entry");
@@ -114,7 +114,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await click(btn(/^Change$/, who()));
   await setVal(sel(), "mk");
   await wait();
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const cs = saved().mgmt.contacts;
   assert(/Project manager:\s*Mike Hollis/.test(who().textContent) && !cs.some((c) => c.name === "Sarah Levi") && cs.find((c) => c.name === "Mike Hollis").roles.includes("Project manager"), "Mike now; Sarah off the deal (it was her only role here)");

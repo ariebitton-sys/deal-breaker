@@ -192,7 +192,7 @@ const STMT = {
   await settle(10);
   assert(addr().value === v25Deal.address, "deal opened in workspace");
   assert(btn("Mark under contract"), "header shows the next stage action");
-  assert(doc.querySelector(".ovs") && doc.querySelectorAll(".ov-now .pf-tile").length === 4 && text().includes("Next up") && text().includes("Key dates"), "deal opens on the Overview: the stage bar, four numbers for the stage, Next up and Key dates (v95)");
+  assert(doc.querySelector(".ovs") && doc.querySelectorAll(".ov-now .pf-tile").length === 4 && text().includes("Next up") && !text().includes("Key dates"), "deal opens on the Overview: the stage bar, four numbers for the stage and Next up (v95); no list of empty dates while it's being analyzed (v155)");
   const pnav = doc.querySelector(".sidebar .sb-pnav");
   assert(pnav && ["Overview", "Activity log", "Property data", "Flip analysis", "Expenses", "Documents", "Photo log"].every((x) => pnav.textContent.includes(x)) && !pnav.textContent.includes("Profit statement") && ["Deal analysis", "Accounting", "Files"].every((x) => pnav.textContent.includes(x)) && !/Stages and milestones/.test(text()), "v95: inside a deal the rail is its grouped menu; no Stages and milestones tab");
   assert(!/Tasks/.test(pnav.textContent) && !/Forecast/.test(pnav.textContent), "tools that don't apply while analyzing aren't on the menu (Tasks, Forecast)");
@@ -219,14 +219,14 @@ const STMT = {
   await settle(10);
   assert(doc.querySelector(".stp") && /Under contract/.test(doc.querySelector(".stp h3").textContent) && field("Inspection period ends", doc.querySelector(".stp")) && text().includes("Inspection period"), "v95: the new stage's details open over the Overview (its KPIs behind)");
   assert(headStage() === "Under contract", "header stage pill shows Under contract");
-  assert(text().includes("Under contract, closing"), "header context line shows closing");
+  assert(/Closing \d\d\/\d\d\/\d{4}/.test(doc.querySelector(".dh-context").textContent), "header context line shows closing");
   assert(text().includes("$98,000"), "contract price shown");
   await click(nav(/^Flip analysis$/));
   assert(text().includes("Original underwriting") && text().includes("frozen"), "underwrite tab shows frozen baseline banner");
   assert(text().includes("Re-freeze with current numbers"), "re-freeze available while under contract");
 
   console.log("5. Save → updates the same file with summary appProperties");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(60);
   await settle(10);
   let saved = JSON.parse(drive.files[f1].content);
@@ -249,7 +249,7 @@ const STMT = {
   const ta = doc.querySelector('textarea[placeholder^="Site visit"]');
   await setVal(ta, "Called title company — closing confirmed");
   await click(btn("Add update"));
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40);
   await settle(8);
   md = modal();
@@ -262,7 +262,7 @@ const STMT = {
   await click(btn("New deal"));
   await settle(6);
   await setVal(addr(), "55 Oak Ave, Lakewood, OH 44107");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40);
   await settle(8);
   md = modal();
@@ -304,7 +304,7 @@ const STMT = {
   console.log("9. Import the purchase closing statement (PDF → Claude → review → ledger; the estimate stays)");
   await click(nav(/^Flip analysis$/));
   assert(![...group("Buying costs").querySelectorAll("button")].some((b) => /Import PDF/.test(b.textContent)) && ![...group("Selling costs").querySelectorAll("button")].some((b) => /Import PDF/.test(b.textContent)), "no statement import on the estimated Buying / Selling costs");
-  const estBefore = [...group("Buying costs").querySelectorAll('input[type="number"]')].map((i) => i.value);
+  const estBefore = [...group("Buying costs").querySelectorAll('input[inputmode="decimal"]')].map((i) => i.value);
   const pointsBefore = field("Points / Lender Fees").value;
   await click(nav(/^Expenses/));
   await click(btn("Add Purchase HUD"));
@@ -330,7 +330,7 @@ const STMT = {
   await sleep(40);
   await settle(8);
   await click(nav(/^Flip analysis$/));
-  const vals0 = [...group("Buying costs").querySelectorAll('input[type="number"]')].map((i) => i.value);
+  const vals0 = [...group("Buying costs").querySelectorAll('input[inputmode="decimal"]')].map((i) => i.value);
   assert(JSON.stringify(vals0) === JSON.stringify(estBefore) && field("Points / Lender Fees").value === pointsBefore, "estimated Buying costs and points unchanged");
   await click(nav(/^Expenses/));
   const entry = (re) => [...doc.querySelectorAll(".lg-entry")].find((e) => re.test(e.querySelector(".lg-title").textContent));
@@ -357,7 +357,7 @@ const STMT = {
   await click(btn(/Apply \d+ line/, md));
   await settle(6);
   await click(nav(/^Flip analysis$/));
-  const vals = [...group("Buying costs").querySelectorAll('input[type="number"]')].map((i) => i.value);
+  const vals = [...group("Buying costs").querySelectorAll('input[inputmode="decimal"]')].map((i) => i.value);
   assert(JSON.stringify(vals) === JSON.stringify(estBefore) && field("Points / Lender Fees").value === pointsBefore, "re-applying still leaves Flip analysis untouched");
   await click(nav(/^Expenses/));
   assert(ledgerCount() === before, `re-apply replaced the imported entries (${before} → ${ledgerCount()})`);
@@ -402,8 +402,8 @@ const STMT = {
   await setVal(addRow.querySelector("select"), "Rehab / Construction");
   await setVal(addRow.querySelector('input[placeholder="Description"]'), "DK draw 1, roof");
   await setVal([...addRow.querySelectorAll('input')].filter((i) => i.type !== "date" && i.placeholder !== "Description").pop(), 9000);
-  await click(addRow.querySelector("button"));
-  const baSec = (t) => [...doc.querySelectorAll("section.dcard")].find((x) => x.querySelector(".dcard-h").textContent.includes(t));
+  await click(addRow.querySelector(".lg-add-btn"));
+  const baSec = (t) => [...doc.querySelectorAll("section.dcard")].find((x) => x.querySelector(".dcard-h") && x.querySelector(".dcard-h").textContent.includes(t));
   const catBar = [...doc.querySelectorAll(".xd-bar")].find((b) => /^Rehab/.test(b.textContent));
   assert(catBar && catBar.textContent.includes("$9,000"), "budget rail: rehab actual $9,000");
   await click(catBar);
@@ -467,11 +467,11 @@ const STMT = {
   await settle(6);
   assert(text().includes("Days on market") && text().includes("Break-even sale price"), "market section metrics");
   const priceRow = doc.querySelector(".price-add");
-  await setVal(priceRow.querySelector('input[type="number"]'), 199000);
+  await setVal(priceRow.querySelector('input[inputmode="decimal"]'), 199000);
   await click(btn("Change price", priceRow));
   assert(JSON.stringify(doc.querySelector(".stp").textContent).includes("$199,000"), "the price change shows in the stage's details");
   const offerRow = doc.querySelector(".offer-in-add");
-  await setVal(offerRow.querySelector('input[type="number"]'), 196000);
+  await setVal(offerRow.querySelector('input[inputmode="decimal"]'), 196000);
   await click(btn("+ Offer", offerRow));
   await click(btn(/^Accept$/));
   assert(text().includes("Sale pending"), "accepted offer → sale pending");
@@ -495,7 +495,7 @@ const STMT = {
   assert(text().includes("Investor return") && text().includes("Internal rehab-loan interest"), "financing entries logged at sale");
 
   console.log("12. Save and confirm Portfolio summary updates from appProperties");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(60);
   await settle(8);
   await t.dash(/^Sold Properties\d/);

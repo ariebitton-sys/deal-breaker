@@ -56,7 +56,7 @@ const base = {
   assert(g && /No fee/.test(g.textContent), "Project manager group, no fee by default");
   await click(g.querySelector(".grp-head"));
   g = group("Project manager");
-  await setVal(g.querySelector('input[type="number"]'), "10");
+  await setVal(g.querySelector('input[inputmode="decimal"]'), "10");
   await settle(4);
   g = group("Project manager");
   assert(/\$3,000/.test(g.querySelector(".grp-head").textContent) && /10% of the rehab estimate, paid out of pocket/.test(g.textContent), "10% of the $30,000 rehab = $3,000");
@@ -65,7 +65,7 @@ const base = {
   assert(money([...doc.querySelectorAll(".rail-stats > div")].find((d) => /Kappa cash/.test(d.textContent)).querySelector("b")) === cash0 + 3000, "paid out of pocket: Kappa cash up by $3,000, no interest");
   assert([...doc.querySelectorAll(".rail-legend > div")].some((d) => /Project manager\$3,000/.test(d.textContent)), "where the ARV goes: Project manager $3,000");
   await click(btn("Fixed amount", g));
-  await setVal(group("Project manager").querySelector('input[type="number"]'), "4500");
+  await setVal(group("Project manager").querySelector('input[inputmode="decimal"]'), "4500");
   await settle(4);
   assert(money(doc.querySelector(".rail-profit")) === np0 - 4500 && /Fixed amount, paid out of pocket/.test(group("Project manager").textContent), "fixed $4,500 fee");
   await sleep(1700); await settle(8);
@@ -110,7 +110,7 @@ const base = {
   await setVal(w.querySelector('[aria-label="Rehab start date"]'), daysAgo(2));
   await click(btn("Mark rehab started", w));
   await settle(6);
-  assert(/Started 18 days after closing/.test(t.text()) && /Rehab, day 2/.test(t.text()), "started 18 days after closing; rehab day 2");
+  assert(/Started 18 days after closing/.test(t.text()) && /Day 2( of \d+)?$/.test(t.doc.querySelector(".dh-context").textContent), "started 18 days after closing; rehab day 2");
   await sleep(1700); await settle(8);
   assert(JSON.parse(drive.files[fW].content).mgmt.rehab.startDate === daysAgo(2), "start date saved");
 

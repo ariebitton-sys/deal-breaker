@@ -86,7 +86,7 @@ const assert = (c, msg) => {
   await setVal(inp("Email"), "dana@cf4all.com");
   await click(btn(/Save owner \(seller\)/, person()));
   assert(/dana@cf4all\.com/.test(person().textContent), "edited here");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const cs = saved().mgmt.contacts;
   assert(cs.length === 3 && cs.find((c) => c.role === "Wholesaler").dirId === "w1" && cs.find((c) => c.role === "Seller's agent").name === "Amy Chen" && cs.find((c) => c.role === "Seller").email === "dana@cf4all.com", "saved with the deal: the wholesaler, the agent and the owner");

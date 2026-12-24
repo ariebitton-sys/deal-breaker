@@ -481,7 +481,11 @@ const gtReadView = () => {
 };
 const GT_ROW = 34;
 // v153: wide enough for the whole date and, on a wide screen, for the contractor's long stage names
-const gtCols = () => [["name", "Task", typeof window !== "undefined" && window.innerWidth >= 1400 ? 288 : 232], ...GT_COLS];
+// v155: on a tablet or a small window the chart had 90 pixels left, so who and Auto wait in the task's own panel
+const gtCols = () => {
+  const w = typeof window !== "undefined" ? window.innerWidth : 1200;
+  return [["name", "Task", w >= 1400 ? 288 : 232], ...(w < 1180 ? GT_COLS.filter(([k]) => k !== "who" && k !== "auto") : GT_COLS)];
+};
 const GT_COLS = [
   ["start", "Start", 126],
   ["dur", "Days", 52],
@@ -490,6 +494,8 @@ const GT_COLS = [
   ["done", "Done", 42],
   ["act", "", 76],
 ];
+// v155: on a phone only the names stay beside the chart (every column did, and they were wider than the screen)
+const GT_PHONE_COLS = [["name", "Task", 126]];
 const GT_PRINT_COLS = [
   ["name", "Task", 236],
   ["start", "Start", 70],
@@ -557,6 +563,8 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   const [, bump] = useState(0);
   const scrollRef = useRef(null);
   const ro = printing;
+  const phone = usePhone() && !ro;
+  const asList = phone && !full && view.phone !== "chart";
 
   // ---------- changes, with undo ----------
   const snap = () => ({ milestones: r.milestones, groups: r.groups || [], sched: r.sched || {}, targetEnd: r.targetEnd || "" });
@@ -620,7 +628,8 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
       return { milestones: ms };
     });
     if (g && view.collapsed[g]) setView({ collapsed: { ...view.collapsed, [g]: false } });
-    setFocusId(nt.id);
+    if (phone) setPanel({ kind: "task", id: nt.id });
+    else setFocusId(nt.id);
     setSel(nt.id);
   };
   const addGroup = () => {
@@ -794,7 +803,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   }, [focusId]);
 
   // ---------- geometry ----------
-  const cols = ro ? GT_PRINT_COLS : gtCols();
+  const cols = ro ? GT_PRINT_COLS : phone ? GT_PHONE_COLS : gtCols();
   const gridW = gtWidth(cols);
   const hideWe = !!view.hideWe && S.wd < 7;
   const targetDn = r.targetEnd && parseISO(r.targetEnd) ? gtDn(r.targetEnd) : null;
@@ -985,8 +994,8 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
         {cell(
           "name",
           <React.Fragment>
-            <span className={"gt-dot keep-color " + st} title={dotTitle[st]} style={{ marginLeft: child ? 16 : 0 }} />
-            {ro ? <span className="gt-ro gt-ro-name">{k.label}</span> : <FinText className="gt-in gt-name" value={k.label} onCommit={(v) => setTask(k.id, { label: v.trim() || k.label })} aria-label="Task name" />}
+            <span className={"gt-dot keep-color " + st} title={dotTitle[st]} style={{ marginLeft: child && !phone ? 16 : 0 }} />
+            {ro ? <span className="gt-ro gt-ro-name">{k.label}</span> : phone ? <button className="gt-ro gt-ro-name gt-open" onClick={() => setPanel({ kind: "task", id: k.id })}>{k.label}</button> : <FinText className="gt-in gt-name" value={k.label} onCommit={(v) => setTask(k.id, { label: v.trim() || k.label })} aria-label="Task name" />}
           </React.Fragment>,
         )}
         {cell(
@@ -1060,7 +1069,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           <button className="gt-caret" aria-label={collapsed[g.id] ? "Expand group" : "Collapse group"} onClick={() => setView({ collapsed: { ...collapsed, [g.id]: !collapsed[g.id] } })}>
             <Icon name={collapsed[g.id] ? "chevron" : "down"} size={13} stroke={2.2} />
           </button>
-          {ro ? <span className="gt-ro gt-ro-name">{g.label}</span> : <FinText className="gt-in gt-gname" value={g.label} onCommit={(v) => setGroupLabel(g.id, v.trim() || g.label)} aria-label="Group name" />}
+          {ro || phone ? <span className="gt-ro gt-ro-name">{g.label}</span> : <FinText className="gt-in gt-gname" value={g.label} onCommit={(v) => setGroupLabel(g.id, v.trim() || g.label)} aria-label="Group name" />}
           <em className="gt-gcount">{g.n}</em>
         </React.Fragment>,
       )}
@@ -1086,6 +1095,46 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
     </div>
   );
 
+  // v155: the schedule as a list, for a phone: each stage with its dates, how it stands and a box to tick; a tap opens it
+  const listRow = (k) => {
+    const st = statusDot(k);
+    const fin = k.done ? dayOfTs(k.x.doneAt) : "";
+    const word = k.done
+      ? `Done${fin ? ` ${fmtDateShort(fin)}` : ""}`
+      : k.late
+        ? `${plural(Math.max(1, daysBetween(k.plan.end, t0) || 1), "day")} late`
+        : k.behind
+          ? "should have started"
+          : k.status === "doing"
+            ? "in progress"
+            : daysBetween(t0, k.start) > 0
+              ? `starts ${relDays(daysBetween(t0, k.start))}`
+              : "to do";
+    return (
+      <div key={k.id} data-id={k.id} className={"gt-li" + (k.done ? " is-done" : "")}>
+        <input type="checkbox" className="gt-chk gt-done" checked={k.done} onChange={(e) => setStatus(k, e.target.checked ? "done" : "todo")} aria-label={`Done: ${k.label}`} />
+        <button className="gt-li-b" onClick={() => setPanel({ kind: "task", id: k.id })}>
+          <b>{k.label}</b>
+          <span>
+            {k.dur ? `${fmtDateShort(k.start)} to ${fmtDateShort(k.end)}` : fmtDateShort(k.start)}
+            {k.x.who ? ` · ${k.x.who}` : ""}
+          </span>
+          <em className={st}>
+            <i className={"gt-dot " + st} /> {word}
+          </em>
+        </button>
+        <Icon name="chevron" size={15} />
+      </div>
+    );
+  };
+  const listGroup = (g) => (
+    <button key={"g" + g.id} data-gid={g.id} className="gt-lg" onClick={() => setView({ collapsed: { ...collapsed, [g.id]: !collapsed[g.id] } })} aria-expanded={!collapsed[g.id]}>
+      <Icon name={collapsed[g.id] ? "chevron" : "down"} size={14} stroke={2.2} />
+      <b>{g.label}</b>
+      <span>{g.n ? `${g.nDone} of ${g.n} done` : "no tasks"}</span>
+    </button>
+  );
+
   const bar = (row, i) => {
     const top = i * GT_ROW;
     if (row.kind === "group") {
@@ -1108,7 +1157,9 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
       ) : null;
     const handlers = ro
       ? {}
-      : {
+      : phone
+        ? { onClick: () => setPanel({ kind: "task", id: k.id }) } // a finger that scrolls the chart must not move a stage
+        : {
           onPointerDown: (e) => onBarDown(e, k),
           onPointerMove: onBarMove,
           onPointerUp: (e) => onBarUp(e, k),
@@ -1149,30 +1200,59 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
   };
 
   const tool = (label, icon, onClick, opt = {}) => (
-    <button className={"gt-tb" + (opt.on ? " on" : "")} onClick={onClick} disabled={!!opt.disabled} title={opt.title || label} aria-label={label} aria-pressed={opt.on == null ? undefined : !!opt.on}>
+    <button className={"gt-tb" + (opt.on ? " on" : "") + (opt.wide ? " gt-wide" : "")} onClick={onClick} disabled={!!opt.disabled} title={opt.title || label} aria-label={label} aria-pressed={opt.on == null ? undefined : !!opt.on}>
       <Icon name={icon} size={15} />
       {!opt.iconOnly && <span>{label}</span>}
     </button>
   );
 
+  const boardBox = !ro && stage === "rehab" && (
+      <div className="gt-sum-i gt-board">
+        <span>Tasks board</span>
+        <label>
+          <input type="checkbox" checked={gtOnBoard(r)} onChange={(e) => setSched({ board: e.target.checked })} aria-label="Put the schedule's tasks on the Tasks board" />
+          <b>{gtOnBoard(r) ? "On" : "Off"}</b>
+        </label>
+        <em>
+          {!gtOnBoard(r)
+            ? gtIsSet(r)
+              ? "switched off"
+              : "once the schedule is set up"
+            : !r.startDate
+              ? "from the rehab start"
+              : (() => {
+                  const n = S.tasks.filter((k) => !k.done && (k.late || k.start <= t0)).length;
+                  return `${n} task${n === 1 ? "" : "s"} there now, each from its start`;
+                })()}
+        </em>
+      </div>
+  );
+  const weekBox = !ro && (
+      <label className="gt-week">
+        <span>Work week</span>
+        <select value={S.wd} onChange={(e) => setSched({ workdays: Number(e.target.value) })} aria-label="Work week">
+          {GT_WEEKS.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
+  );
   const body = (
     <div className={"gantt" + (full || printing ? " gt-full gt-portal" : "") + (printing ? " gt-printmode" : "")}>
-      <div className="gt-head">
+      {printing && <PrintHead address={address} title="Schedule" sub={stageMeta(stage).label} />}
+      <div className={"gt-head" + (printing ? " gt-noprint" : "")}>
         <span className="dp-ico t-blue page-ico gt-noprint">
           <Icon name="gantt" size={20} stroke={2} />
         </span>
         <div className="page-head-t">
           <h2>
-            Schedule{(full || printing) && address ? <span className="gt-h2-addr"> · {address}</span> : null}
+            Schedule{full && address ? <span className="gt-h2-addr"> · {address}</span> : null}
           </h2>
           <p className="gt-noprint">
             The rehab milestones on a timeline. A task set to Auto starts when the tasks before it finish, so changing one moves everything after it. Done here is done everywhere.
           </p>
-          {printing && (
-            <p className="gt-print-sub">
-              Rehab schedule, printed {fmtDate(t0)}
-            </p>
-          )}
         </div>
       </div>
 
@@ -1231,27 +1311,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
             <em>{S.tasks.length ? "on schedule" : ""}</em>
           )}
         </div>
-        {!ro && stage === "rehab" && (
-          <div className="gt-sum-i gt-board">
-            <span>Tasks board</span>
-            <label>
-              <input type="checkbox" checked={gtOnBoard(r)} onChange={(e) => setSched({ board: e.target.checked })} aria-label="Put the schedule's tasks on the Tasks board" />
-              <b>{gtOnBoard(r) ? "On" : "Off"}</b>
-            </label>
-            <em>
-              {!gtOnBoard(r)
-                ? gtIsSet(r)
-                  ? "switched off"
-                  : "once the schedule is set up"
-                : !r.startDate
-                  ? "from the rehab start"
-                  : (() => {
-                      const n = S.tasks.filter((k) => !k.done && (k.late || k.start <= t0)).length;
-                      return `${n} task${n === 1 ? "" : "s"} there now, each from its start`;
-                    })()}
-            </em>
-          </div>
-        )}
+        {!phone && boardBox}
         {!ro && !over && S.end && S.end !== r.targetEnd && (
           <button
             className="gt-use"
@@ -1262,24 +1322,23 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
             {r.targetEnd ? `Move the target: ${fmtDateShort(r.targetEnd)} → ${fmtDateShort(S.end)}` : `Use ${fmtDateShort(S.end)} as the target`}
           </button>
         )}
-        {!ro && (
-          <label className="gt-week">
-            <span>Work week</span>
-            <select value={S.wd} onChange={(e) => setSched({ workdays: Number(e.target.value) })} aria-label="Work week">
-              {GT_WEEKS.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {!phone && weekBox}
       </section>
 
-      <section className="dcard gt-card" style={panel ? { minHeight: 560 } : undefined}>
-        <div className="gt-tools">
-          {tool("Undo", "undo", undo, { disabled: !canUndo, title: "Undo (Ctrl+Z)" })}
-          {tool("Redo", "redo", redo, { disabled: !canRedo, title: "Redo (Ctrl+Y)" })}
+      <section className="dcard gt-card" style={panel && !phone ? { minHeight: 560 } : undefined}>
+        <div className={"gt-tools" + (asList ? " as-list" : "")}>
+          {phone && !full && !empty && (
+            <div className="seg gt-view" role="group" aria-label="Show the schedule as">
+              <button className={asList ? "on" : ""} onClick={() => setView({ phone: "list" })} aria-pressed={asList}>
+                <Icon name="list" size={15} /> List
+              </button>
+              <button className={asList ? "" : "on"} onClick={() => setView({ phone: "chart" })} aria-pressed={!asList}>
+                <Icon name="gantt" size={15} /> Timeline
+              </button>
+            </div>
+          )}
+          {tool("Undo", "undo", undo, { disabled: !canUndo, title: "Undo (Ctrl+Z)", wide: true })}
+          {tool("Redo", "redo", redo, { disabled: !canRedo, title: "Redo (Ctrl+Y)", wide: true })}
           {flash && (
             <span className="gt-flash" role="status">
               {flash} ·{" "}
@@ -1295,15 +1354,15 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
             </span>
           )}
           <span className="gt-sep" />
-          {tool("Auto schedule", "bolt", autoAll, { disabled: !anyLocked, title: anyLocked ? "Unlock every task: each starts when its predecessors finish" : "Every task is already on auto" })}
-          {tool("Critical path", "path", () => setView({ crit: !view.crit }), { on: view.crit, title: "Show the tasks that set the finish date: a day lost on any of them is a day lost on the rehab" })}
-          {tool("Hide weekends", "eyeoff", () => setView({ hideWe: !view.hideWe }), { on: hideWe, disabled: S.wd === 7, title: S.wd === 7 ? "The work week is 7 days" : "Show work days only" })}
+          {tool("Auto schedule", "bolt", autoAll, { disabled: !anyLocked, title: anyLocked ? "Unlock every task: each starts when its predecessors finish" : "Every task is already on auto", wide: true })}
+          {tool("Critical path", "path", () => setView({ crit: !view.crit }), { on: view.crit, title: "Show the tasks that set the finish date: a day lost on any of them is a day lost on the rehab", wide: true })}
+          {tool("Hide weekends", "eyeoff", () => setView({ hideWe: !view.hideWe }), { on: hideWe, disabled: S.wd === 7, title: S.wd === 7 ? "The work week is 7 days" : "Show work days only", wide: true })}
           <span className="gt-sep" />
-          {tool("Zoom to fit", "fit", fit, { title: "Fit the whole schedule in view" })}
-          {tool("Zoom out", "zout", () => zoom(-1), { iconOnly: true, disabled: dayW <= GT_ZOOMS[0] })}
-          {tool("Zoom in", "zin", () => zoom(1), { iconOnly: true, disabled: dayW >= GT_ZOOMS[GT_ZOOMS.length - 1] })}
+          {!asList && tool("Zoom to fit", "fit", fit, { title: "Fit the whole schedule in view" })}
+          {!asList && tool("Zoom out", "zout", () => zoom(-1), { iconOnly: true, disabled: dayW <= GT_ZOOMS[0] })}
+          {!asList && tool("Zoom in", "zin", () => zoom(1), { iconOnly: true, disabled: dayW >= GT_ZOOMS[GT_ZOOMS.length - 1] })}
           <span className="gt-sep" />
-          {tool(full ? "Exit full screen" : "Full screen", "expand", () => setFull(!full))}
+          {!asList && tool(full ? "Exit full screen" : "Full screen", "expand", () => setFull(!full))}
           <span className="gt-tpl-wrap">
             {tool("Templates", "template", () => setTplOpen(!tplOpen), { on: tplOpen })}
             {tplOpen && (
@@ -1346,6 +1405,15 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
                 </button>
               ))}
               <button style={btnGhost()} onClick={() => addTask(null, "")}>
+                <Icon name="plus" size={14} /> Add a task
+              </button>
+            </div>
+          </div>
+        ) : asList ? (
+          <div className="gt-list">
+            {rows.map((row) => (row.kind === "group" ? listGroup(row.g) : listRow(row.k)))}
+            <div className="gt-addrow">
+              <button className="link-btn" onClick={() => addTask(null, "")}>
                 <Icon name="plus" size={14} /> Add a task
               </button>
             </div>
@@ -1442,7 +1510,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           </div>
         )}
 
-        {!empty && moved && (
+        {!empty && moved && !asList && (
           <p className="gt-key">
             <i className="keep-color" /> Bars show where each task stands now: a task not marked done ends today at the earliest, and what follows it moves. The thin grey line is the plan.
           </p>
@@ -1465,6 +1533,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
               </AskWindow>
             );
           })()}
+        {phone && (pt || pg) && <div className="gt-pback" onClick={() => setPanel(null)} />}
         {pt && (
           <div className="gt-panel" role="dialog" aria-label="Task">
             <div className="gt-panel-h">
@@ -1612,6 +1681,12 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
           </div>
         )}
       </section>
+      {phone && !full && (boardBox || weekBox) && (
+        <section className="dcard gt-sum gt-set">
+          {boardBox}
+          {weekBox}
+        </section>
+      )}
       <datalist id="gt-who">
         {whoList.map((w) => (
           <option key={w} value={w} />

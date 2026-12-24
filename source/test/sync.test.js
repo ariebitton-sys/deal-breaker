@@ -134,7 +134,7 @@ const OFER = "partner@kappainv.com";
     await sleep(ms);
     await settle(10);
   };
-  const field = (re) => [...d.querySelectorAll("label")].find((l) => re.test(l.textContent) && l.querySelector('input[type="number"]')).querySelector("input");
+  const field = (re) => [...d.querySelectorAll("label")].find((l) => re.test(l.textContent) && l.querySelector('input[inputmode="decimal"]')).querySelector("input");
   const toast = () => [...d.querySelectorAll(".toast")].map((x) => x.textContent).join(" ");
   // Ofer saves the deal: his version of the file, with Drive saying he saved it
   const ofer = (fn) => {
@@ -175,7 +175,7 @@ const OFER = "partner@kappainv.com";
   f = file();
   assert(!t.modal() && f.holdMonths === 6 && f.purchase === 120000 && f.actuals.some((x) => x.id === 777) && f.mgmt.log.some((l) => l.id === "o1"), "no window: my hold time and Ofer's price, expense and note are all saved");
 
-  assert(field(/Purchase price/).value === "120000" && /Merged with Ofer's changes/.test(toast()), "his price shows here, with a note that his changes were merged");
+  assert(field(/Purchase price/).value === "120,000" && /Merged with Ofer's changes/.test(toast()), "his price shows here, with a note that his changes were merged");
 
   console.log("5. Both changed the ARV at once: the later save wins, logged");
   ofer((v) => {

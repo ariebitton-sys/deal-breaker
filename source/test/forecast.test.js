@@ -121,9 +121,9 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   assert(/Each \$5,000 off the sale price costs \$4,750 of profit/.test(sens.textContent), "each $5,000 off the price: $4,750 after the 5% realtor");
   await click(ptab("Expenses"));
   const tile = [...doc.querySelectorAll(".kpi-tile")].find((x) => /Projected profit at sale/.test(x.textContent));
-  assert(tile.querySelector(".kpi-v").textContent === money(p3) && /Conservative$/.test(tile.querySelector(".kpi-h").textContent), "the Projected profit at sale (Expenses numbers) shows the forecast scenario");
+  assert(tile.querySelector(".kpi-v").textContent === money(p3) && /“Conservative” scenario$/.test(tile.querySelector(".kpi-h").textContent), "the Projected profit at sale (Expenses numbers) shows the forecast scenario");
   await click(ptab("Overview"));
-  assert(ovTile("Forecast profit").querySelector("b").textContent === money(p3) && /^Conservative, plan /.test(ovTile("Forecast profit").querySelector("em").textContent), "the Overview's Forecast profit is the forecast scenario's");
+  assert(ovTile("Forecast profit").querySelector("b").textContent === money(p3) && /^“Conservative” scenario, plan /.test(ovTile("Forecast profit").querySelector("em").textContent), "the Overview's Forecast profit is the forecast scenario's");
   assert(ovTile("Budget used").querySelector("b").textContent === "15%" && /\$20,000 of \$135,000 \(forecast, plan \$100,000\)$/.test(ovTile("Budget used").textContent), "the Overview's rehab budget comes from the forecast: $135,000 (the plan's beside it), $20,000 spent = 15%");
   await sleep(1700);
   await settle(6);

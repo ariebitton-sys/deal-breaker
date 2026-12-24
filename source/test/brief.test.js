@@ -156,7 +156,8 @@ async function openPage(hash, server) {
 
   console.log("1. The button in Flip analysis opens the brief, Claude writes the text right away; the numbers come from the analysis; nothing goes online by itself");
   assert(doc.querySelector(".dh-actions .ib-band") && /Investor brief/.test(doc.querySelector(".dh-actions .ib-band").textContent), "an Investor brief button in the deal's header band");
-  await click(btn(/Investor brief/, doc.querySelector(".uw-basics-head")));
+  assert(!doc.querySelector(".uw-basics-head .ib-open"), "and only there (v155: it was on The deal too)");
+  await click(btn(/Investor brief/, doc.querySelector(".dh-actions")));
   await sleep(300);
   await wait(14);
   const md = t.modal();

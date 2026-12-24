@@ -91,7 +91,7 @@ const assert = (c, msg) => {
   await wait(12);
   assert(card().querySelectorAll("button.ct-name").length === 2 && /Contractor · Inspector/.test(card().textContent), "the same Mike (his email): one row, contractor and inspector");
   assert(JSON.stringify(dir().find((c) => c.id === "mk").roles) === JSON.stringify(["Buyer's agent", "Listing agent", "Contractor", "Inspector"]) && dir().length === 3, "and Inspector added to his roles in the team's contacts, not a second Mike");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const cs = JSON.parse(drive.files[fa].content).mgmt.contacts;
   const s = cs.find((c) => c.name === "Sarah Levi");

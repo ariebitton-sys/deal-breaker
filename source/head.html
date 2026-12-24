@@ -10,8 +10,8 @@
 .map-resources-grid{grid-template-columns:1.4fr 1fr}
 .main-two-col{grid-template-columns:1fr 1fr}
 .actuals-two-col{grid-template-columns:1.6fr 1fr}
-.field-grid-2{grid-template-columns:1fr 1fr}
-.field-grid-3{grid-template-columns:1fr 1fr 1fr}
+.field-grid-2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.field-grid-3{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
 @media (max-width:900px){
 .top-summary-grid{grid-template-columns:1fr}
 .map-resources-grid{grid-template-columns:1fr}
@@ -23,7 +23,7 @@
 .kpi-row-3{grid-template-columns:repeat(2,1fr)}
 }
 @media (max-width:480px){
-.field-grid-2,.field-grid-3{grid-template-columns:1fr}
+.field-grid-2,.field-grid-3{grid-template-columns:minmax(0,1fr)}
 .kappa-root{padding:16px 12px!important}
 }
 .kpi-tooltip{position:relative;cursor:help}

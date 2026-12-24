@@ -168,14 +168,14 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   await settle(10);
   let md = t.modal();
   assert(md && /Check the entry/.test(md.textContent) && t.anthropicCalls.length === 1, "read straight away (one Claude call)");
-  assert(t.field("Vendor", md).value === "DK Renovations" && t.field("Description", md).value === "Roof replacement, draw 2 of 3" && t.field("Amount", md).value === "9250" && t.field("Category", md).value === "Rehab / Construction" && t.field("Date", md).value === day(-2), "vendor, description, amount, category and date filled in");
+  assert(t.field("Vendor", md).value === "DK Renovations" && t.field("Description", md).value === "Roof replacement, draw 2 of 3" && t.field("Amount", md).value === "9,250" && t.field("Category", md).value === "Rehab / Construction" && t.field("Date", md).value === day(-2), "vendor, description, amount, category and date filled in");
   await setVal(t.field("Rehab budget line", md), "ms:m2");
   await click(btn("Add to ledger", md));
   await sleep(40);
   await settle(10);
   const inv = entry(/^DK Renovations: Roof replacement, draw 2 of 3$/);
   assert(inv && /\$9,250/.test(inv.textContent) && /Invoice/.test(inv.querySelector(".src-pill").textContent), "in the ledger with an Invoice pill");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40);
   await settle(8);
   const S = saved();
@@ -194,7 +194,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   assert(pill("Electric").textContent === "Active", "To do → Confirmed → Active");
   await click(nav(/^Overview$/));
   assert(/Permits pulled/.test(doc.querySelector(".nx").textContent) && /Roof in progress/.test(doc.querySelector(".ov-now").textContent), "Next up lists the open rehab task; the rehab stage in progress is on the Work complete number (v95)");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40);
   await settle(8);
   const S2 = saved();

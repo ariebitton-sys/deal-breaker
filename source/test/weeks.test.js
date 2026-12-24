@@ -142,7 +142,7 @@ const deal = {
   assert(pay(0).querySelector('[aria-label="Planned for"]').value === "wk" && pay(0).querySelector('[aria-label="Weeks after the start"]').value === "1" && pay(0).querySelector(".lw-when-d").textContent === wkDate(1), "payment 1: 1 week after the start, with its date");
   assert(pay(2).querySelector(".lw-when-d").textContent === wkDate(3) && pay(4).querySelector('[aria-label="Planned for"]').value === "mg", "payment 3: week 3; the garage draw still on the garage");
   assert(LW().querySelector(".sched-from") && /Planned start/.test(LW().querySelector(".sched-from").textContent), "the planned start is right there");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40);
   await settle(8);
   let s = saved();

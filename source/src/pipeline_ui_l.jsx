@@ -310,7 +310,11 @@ function TaskBell({ tasks, seenAt, onSeen, onOpenTask, onOpenAll }) {
       {open && (
         <div className="bell-pop" role="dialog" aria-label="Notifications">
           <div className="bell-h">
-            <b>Notifications</b>
+            <b>
+              Tasks
+              {/* v155: what the bell's number counts, beside the menu's own count of every open task */}
+              <span>{[newOnes.length ? `${newOnes.length} new` : "", overdue.length ? `${overdue.length} overdue` : "", `${tasks.length} open`].filter(Boolean).join(" · ")}</span>
+            </b>
             <button className="link-btn" onClick={() => (setOpen(false), onSeen(), onOpenAll())}>
               All tasks
             </button>
@@ -348,7 +352,7 @@ const TASK_FILTERS = [
   ["all", "All open"],
   ["new", "New this week"],
   ["overdue", "Overdue"],
-  ["week", "Due this week"],
+  ["week", "Overdue and next 7 days"],
 ];
 function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd, onOpen, onOpenPm, onOpenSchedule, onOpenLiens, onOpenContact, focus }) {
   const today = todayISO();

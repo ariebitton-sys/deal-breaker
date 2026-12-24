@@ -323,7 +323,7 @@ function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs,
         </nav>
         <div className="tb-right">
           {undo && <UndoButtons h={undo} />}
-          <div style={{ position: "relative" }}>
+          <div className="tb-sw">
             <button
               className="tb-search"
               onClick={(e) => {
@@ -353,10 +353,21 @@ function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs,
     </header>
   );
 }
+// v155: a strip that scrolls sideways, moved so the current item is in the middle of it
+function scrollInStrip(box, sel) {
+  const on = box && box.querySelector(sel);
+  if (!on || !(box.scrollWidth > box.clientWidth)) return;
+  const a = box.getBoundingClientRect(),
+    b = on.getBoundingClientRect();
+  box.scrollLeft += b.left - a.left - (a.width - b.width) / 2;
+}
 function ProjectTabs({ mode, go, counts, hide }) {
   const cur = normMode(mode);
+  // v155: the strip opens at the tab you're on (it stayed at its start, with the current tab out of sight)
+  const strip = useRef(null);
+  useEffect(() => scrollInStrip(strip.current, ".ptab.on"), [cur]);
   return (
-    <div className="ptabs" role="tablist" aria-label="Project">
+    <div className="ptabs" role="tablist" aria-label="Project" ref={strip}>
       {PROJECT_NAV.filter(([k]) => !(hide || []).includes(k)).map(([k, l]) => (
         <button key={k} role="tab" aria-selected={cur === k} className={"ptab" + (cur === k ? " on" : "")} onClick={() => go(k)}>
           {l}
@@ -408,9 +419,49 @@ function CopyAddress({ text }) {
     </button>
   );
 }
-function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, briefOld, actions }) {
-  const [menu, setMenu] = useState(false);
+// v155: a button with a menu. It closes with a press anywhere else, or Esc (it stayed open until the pointer left it)
+// items: { l, icon, on, tone, off, sep, dot }
+function HeadMenu({ label, aria, items, dots }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e) => !(box.current && box.current.contains(e.target)) && setOpen(false);
+    const esc = (e) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", out);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", out);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const list = items.filter(Boolean);
+  if (!list.length) return null;
+  const dot = list.some((x) => x.dot);
+  return (
+    <div className={"dh-menu" + (dots ? " dots" : "")} ref={box}>
+      <button onClick={() => setOpen((o) => !o)} className="band-btn" aria-expanded={open} aria-haspopup="menu" aria-label={aria}>
+        {dots ? <Icon name="more" size={18} stroke={2.6} /> : <React.Fragment>{label} <Icon name="down" size={14} /></React.Fragment>}
+        {dot && <i className="ib-dot" aria-hidden="true" />}
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          {list.map((x) => (
+            <button key={x.l} role="menuitem" className={x.sep ? "sep" : undefined} disabled={!!x.off} onClick={() => (setOpen(false), x.on())} style={x.tone ? { color: x.tone } : undefined} title={x.tip}>
+              <Icon name={x.icon} /> {x.l}
+              {x.dot && <i className="ib-dot" aria-label="The link shows older numbers" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, briefOld, onStage, slim }) {
+  const phone = usePhone();
+  const [typing, setTyping] = useState(false); // a phone shows the whole address; a tap on it opens it for typing
   const st = autoSave || {};
+  const blank = !address.trim();
   const auto =
     autoBlocked === "gone"
       ? [AUTO_BLOCKED.gone, T.red]
@@ -422,54 +473,105 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
           ? ["Saving…", T.txtMute]
           : dirty
             ? ["Unsaved changes", T.amber]
-            : ["All changes saved", T.txtMute];
+            : blank
+              ? ["Saves itself once it has an address", T.txtMute]
+              : ["All changes saved", T.txtMute];
   // v152: "Restored your last session" and "Dana updated this deal" are news, not errors
   const msgTone = saveMsg && !/^[✓↺↻]/.test(saveMsg) ? (saveMsg.startsWith("⚠") ? T.amber : T.red) : auto[1];
   const msg = saveMsg && !saveMsg.startsWith("✓") ? saveMsg.replace(/^[✓⚠❌↻↺]\s*/, "") : auto[0];
   // v74: on the navy band the status reads in light tints of the same meaning
-  const msgCls = msgTone === T.red ? " bad" : msgTone === T.amber ? " warn" : "";
+  const msgCls = msgTone === T.red ? " bad" : msgTone === T.amber ? " warn" : !dirty && !blank && msg === auto[0] ? " ok" : "";
+  // v155: everything saves itself, so Save deal shows only when it can't: something is missing, or Drive didn't take it
+  const needSave = (dirty && autoBlocked && autoBlocked !== "gone") || st.status === "error";
+  const { next, prev, kill, restore } = stageActs(stage);
+  const briefTip = briefOld ? "The link investors have shows other numbers than this deal has now. Open to see what's different and update it" : "A one-page brief in Hebrew for investors: link and PDF";
+  const live = stage !== "sold" && stage !== "dead";
+  const brief = onBrief && { l: "Investor brief", icon: "briefcase", on: onBrief, dot: briefOld, tip: briefTip };
+  const exp = [
+    { l: "Download CSV", icon: "download", on: onExportCsv },
+    { l: "Print or save as PDF", icon: "print", on: onPrint },
+  ];
+  const more = [
+    prev && { l: `Move back to ${prev.label.toLowerCase()}`, icon: "back", on: () => onStage("back"), sep: phone },
+    kill && { l: "Mark dead", icon: "x", on: () => onStage("dead"), tone: T.red },
+  ];
+  const go = restore ? ["Restore deal", () => onStage("restore")] : next ? [NEXT_ACTION_LABEL[next.key], () => onStage(next.key)] : null;
+  const status = (
+    <span className={"dh-save" + msgCls} role="status">
+      {msg}
+    </span>
+  );
+  const save = needSave && (
+    <button onClick={onSave} disabled={saving} title="Saves right now (Ctrl+S)" className={"band-btn" + (autoBlocked && autoBlocked !== "gone" ? " primary" : "")}>
+      <Icon name="save" /> {saving ? "Saving…" : "Save deal"}
+    </button>
+  );
+  const meta = (
+    <div className="dh-meta">
+      <StagePill st={stage} />
+      <HealthPill h={health} />
+      {context && <span className="dh-context">{context}</span>}
+    </div>
+  );
+  // v155: on a phone the whole header is one line on every screen but the Overview, with everything in one menu (it took a
+  // third of the screen, with the same five buttons on each tab)
+  const small = phone && slim && !blank && !typing;
+  if (phone)
+    return (
+      <div className={"deal-head dh-band" + (small ? " dh-slim" : "")} style={stageVars(stage)}>
+        {!small && (
+          <div className="dh-addr-row">
+            {blank || typing ? (
+              <input className="dh-addr" placeholder="Property address" value={address} onChange={(e) => (setTyping(true), setAddress(e.target.value))} onBlur={() => setTyping(false)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} autoFocus={typing} aria-label="Property address" />
+            ) : (
+              <button className="dh-addr" onClick={() => setTyping(true)} title="Change the address">
+                {address}
+              </button>
+            )}
+            {!blank && <CopyAddress text={address} />}
+          </div>
+        )}
+        <div className="dh-row">
+          {meta}
+          {small && msgCls !== " ok" && status}
+          <div className="dh-actions no-print">
+            {!small && status}
+            {save}
+            {!small && go && (
+              <button onClick={go[1]} className="band-btn primary dh-next">
+                {go[0]}
+              </button>
+            )}
+            <HeadMenu dots aria="More actions" items={[small && go && { l: go[0], icon: "arrow", on: go[1] }, brief, ...exp, ...more]} />
+          </div>
+        </div>
+      </div>
+    );
   return (
     <div className="deal-head dh-band" style={stageVars(stage)}>
       <span className="pf-eyebrow">Kappa Real Estate Investments · Project</span>
       <div className="dh-addr-row">
         <CopyAddress text={address} />
-        <input className="dh-addr" placeholder="Property address" value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Property address" />
+        <input className="dh-addr" placeholder="Property address" value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Property address" title={address.length > 44 ? address : undefined} />
       </div>
       <div className="dh-row">
-        <div className="dh-meta">
-          <StagePill st={stage} />
-          <HealthPill h={health} />
-          {context && <span className="dh-context">{context}</span>}
-        </div>
+        {meta}
         <div className="dh-actions no-print">
-          <span className={"dh-save" + msgCls} role="status">
-            {msg}
-          </span>
-          {onBrief && (
-            <button onClick={onBrief} className={"band-btn ib-band" + (briefOld ? " old" : "")} title={briefOld ? "The link investors have shows other numbers than this deal has now. Open to see what's different and update it" : "A one-page brief in Hebrew for investors: link and PDF"}>
+          {status}
+          {save}
+          {brief && live && (
+            <button onClick={onBrief} className={"band-btn ib-band" + (briefOld ? " old" : "")} title={briefTip}>
               <Icon name="briefcase" /> Investor brief
               {briefOld && <i className="ib-dot" aria-label="The link shows older numbers" />}
             </button>
           )}
-          <button onClick={onSave} disabled={saving || autoBlocked === "gone"} title={autoBlocked === "gone" ? "This deal was deleted. Restore it first, above" : "Changes save themselves; this saves right now (Ctrl+S)"} className={"band-btn" + (dirty && autoBlocked && autoBlocked !== "gone" ? " primary" : "")}>
-            <Icon name="save" /> {saving ? "Saving…" : "Save deal"}
-          </button>
-          <div style={{ position: "relative" }}>
-            <button onClick={() => setMenu((m) => !m)} className="band-btn" aria-expanded={menu}>
-              Export <Icon name="down" size={14} />
+          <HeadMenu label="Export" items={exp} />
+          <HeadMenu label="More" aria="More stage actions" items={[!live && brief, ...more]} />
+          {go && (
+            <button onClick={go[1]} className="band-btn primary">
+              {go[0]}
             </button>
-            {menu && (
-              <div className="menu" onMouseLeave={() => setMenu(false)}>
-                <button onClick={() => (setMenu(false), onExportCsv())}>
-                  <Icon name="download" /> Download CSV
-                </button>
-                <button onClick={() => (setMenu(false), onPrint())}>
-                  <Icon name="print" /> Print or save as PDF
-                </button>
-              </div>
-            )}
-          </div>
-          {actions}
+          )}
         </div>
       </div>
     </div>
@@ -746,7 +848,12 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
       <DashHead
         overlap
         title={meta.title}
-        sub={`${meta.sub} · ${mine.length} ${mine.length === 1 ? "deal" : "deals"} · ${new Date(today + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}`}
+        sub={
+          <React.Fragment>
+            <span className="pf-sub-l">{meta.sub} · </span>
+            {mine.length} {mine.length === 1 ? "deal" : "deals"} · {fmtDay(today, true)}
+          </React.Fragment>
+        }
         right={
           <React.Fragment>
             {busy && <span className="pf-busy">Loading deals…</span>}
@@ -763,8 +870,8 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
                 <Icon name="map" size={15} /> Map
               </button>
             </div>
-            <button onClick={onRefresh} className="band-btn">
-              <Icon name="refresh" /> Refresh
+            <button onClick={onRefresh} className="band-btn" title="Read the deals from Drive again" aria-label="Refresh">
+              <Icon name="refresh" /> <span className="bt-l">Refresh</span>
             </button>
           </React.Fragment>
         }
@@ -872,7 +979,7 @@ const TILE_LOOK = {
   "Was in": ["scan", "gray"],
   "Days on market": ["clock", "violet"],
   "List price": ["tag", "teal"],
-  "Extra month costs": ["dollar", "amber"],
+  "Another month costs": ["dollar", "amber"],
   "Actual profit": ["trophy", "green"],
   "vs original plan": ["trend", "blue"],
   "vs plan": ["trend", "blue"],
@@ -1058,6 +1165,7 @@ function BudgetBar({ spent, budget, work, h = 6 }) {
   );
 }
 function DealTable({ filter, deals, today, onOpen }) {
+  const phone = usePhone();
   const prop = (d) => (
     <div className="dt-prop">
       <b>
@@ -1303,6 +1411,84 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Projected profit", (d) => profit(d.s, true), "num"],
     ],
   }[filter];
+  // v155: on a phone each deal is a card, with the same facts as the table's row (it was a table wider than the screen, with
+  // the profit and what's next out of sight)
+  if (phone) {
+    const buy = (s) => (
+      <span className="dl-line">
+        Buy <b>{fmtK(s.pp)}</b> · ARV <b>{fmtK(s.arv)}</b> · rehab <b>{fmtK(s.rp)}</b>
+      </span>
+    );
+    const gradeChip = (s) => {
+      const g = dealGrade(s);
+      return g && g !== "—" ? <span className={"dc-grade " + gradeTone(g)}>{g === "REJECT" ? "Reject" : g}</span> : null;
+    };
+    const plan = (s) => (s.bnp != null ? s.bnp : s.np);
+    const body = {
+      overview: (d) => (
+        <React.Fragment>
+          {d.s.st === "analyzing" ? buy(d.s) : <span className="dl-line">{timeline(d.s)}</span>}
+          {(d.att || []).length > 0 && nextUp(d)}
+        </React.Fragment>
+      ),
+      leads: (d) => (
+        <React.Fragment>
+          {buy(d.s)}
+          {(d.s.oa || d.s.fdu || nextShowing(d.s, today)) && <span className="dl-line">{offers(d.s)}</span>}
+        </React.Fragment>
+      ),
+      active: (d) => (
+        <React.Fragment>
+          <span className="dl-line">{timeline(d.s)}</span>
+          {status(d)}
+          {nextUp(d)}
+        </React.Fragment>
+      ),
+      portfolio: (d) => (
+        <span className="dl-line">
+          Sold {d.s.sd ? fmtDate(d.s.sd) : "—"} for <b>{fmt(d.s.sp)}</b>
+          {d.s.acd && d.s.sd ? `, held ${monthsBetween(d.s.acd, d.s.sd).toFixed(1)} months` : ""}
+          {d.s.ap != null && plan(d.s) != null ? <span style={{ color: d.s.ap - plan(d.s) >= 0 ? T.green : T.red }}>{`. ${d.s.ap - plan(d.s) >= 0 ? "+" : ""}${fmt(d.s.ap - plan(d.s))} against the plan`}</span> : null}
+        </span>
+      ),
+      dead: (d) => (
+        <span className="dl-line">
+          {d.s.dr || "No reason given"}
+          {d.s.dd ? `, ${fmtDate(d.s.dd)}` : ""}. Was in {stageMeta(d.s.dfs || "analyzing").label.toLowerCase()}.
+        </span>
+      ),
+    }[filter];
+    return (
+      <div className="dl">
+        {deals.map((d) => (
+          <div key={d.f.id} className="dl-row" role="button" tabIndex={0} onClick={() => onOpen(d.f)} onKeyDown={(e) => e.key === "Enter" && onOpen(d.f)}>
+            <div className="dl-top">
+              <div className="dl-id">
+                <b>{d.street}</b>
+                <span>{d.city}</span>
+                {d.dup && <DupTag />}
+              </div>
+              {d.s && <div className="dl-amt">{filter === "portfolio" ? <div className="dt-two">{money(d.s.ap)}<em>{d.s.nf ? "not final" : "actual profit"}</em></div> : profit(d.s)}</div>}
+            </div>
+            {d.s ? (
+              <React.Fragment>
+                {filter !== "dead" && (
+                  <div className="dl-pills">
+                    {(filter === "overview" || filter === "active") && <StagePill st={d.s.st} />}
+                    {d.h && d.h.key !== "ok" && <HealthPill h={d.h} />}
+                    {gradeChip(d.s)}
+                  </div>
+                )}
+                {body(d)}
+              </React.Fragment>
+            ) : (
+              <span className="dl-line">Reading…</span>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="dt-wrap">
       <table className="dt">
@@ -1391,7 +1577,7 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
   const planNp = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
   const fcTile = (to) =>
     projected
-      ? ["Forecast profit", fmt(projected.profit), projected.profit > 0 ? T.green : T.red, `${projected.name ? `${projected.name}, ` : ""}plan ${fmt(planNp)}`, to]
+      ? ["Forecast profit", fmt(projected.profit), projected.profit > 0 ? T.green : T.red, `${projected.name ? `${fcScen(projected.name)}, ` : ""}plan ${fmt(planNp)}`, to]
       : ["Forecast profit", "—", T.txt, "add the ARV", to];
   if (dead)
     return [
@@ -1403,7 +1589,7 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
   if (stage === "analyzing") {
     const lo = mgmt.offers[mgmt.offers.length - 1];
     return [
-      ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, deal.tier, "underwrite"],
+      ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, !deal.incomplete ? `risk level ${deal.riskLevel} of 5` : "", "underwrite"],
       ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, "", "underwrite"],
       ["Max allowable offer", deal.incomplete || mao.target == null ? "—" : fmt(mao.target), T.teal, deal.incomplete ? "add rehab and hold time" : mao.walk != null ? `walk away above ${fmt(mao.walk)}` : "", "underwrite"],
       ["Last offer", lo ? fmt(num(lo.amount)) : "—", T.blue, lo ? `${lo.status}, ${fmtDateShort(lo.date)}` : "none sent", "stage:analyzing"],
@@ -1446,7 +1632,7 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
       ["List price", fmt(lp), T.txt, mgmt.listing.prices.length > 1 ? `original ${fmt(num(mgmt.listing.prices[0].price))}` : "", "stage:market"],
       // v151: the forecast, as at every other stage (it was the Flip analysis at the list price, a third number)
       fcTile("forecast"),
-      ["Extra month costs", projected ? fmt(projected.monthCost) : "—", T.txt, "interest plus holding", "expenses"],
+      ["Another month costs", projected ? fmt(projected.monthCost) : "—", T.txt, "interest and holding", "expenses"],
     ];
   }
   const ap = actualSale - spent;
@@ -1540,7 +1726,7 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact
     </section>
   );
 }
-function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, photosUrl, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
+function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, photosUrl, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
   const today = todayISO();
   const dates = {
     analyzing: analysisDate,
@@ -1576,7 +1762,7 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
   const dateRow = ([l, d]) => {
     const dd = d ? daysBetween(today, d) : null;
     return (
-      <div key={l} className="ov-date">
+      <div key={l + (d || "")} className="ov-date">
         <span>{l}</span>
         <em>
           {d ? fmtDate(d) : "—"}
@@ -1587,10 +1773,52 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
   };
   const upd = (path, val) => setMgmt((mm) => setIn(mm, path, val));
   const alerts = health && health.all ? health.all : [];
+  // v155: the dates and the next payments sit under Next up (half the screen was empty there). A deal still being analyzed
+  // has only the days its email gave: the rest of the list was eight empty lines.
+  const early = stage === "analyzing" || (dead && curKey === "analyzing");
+  const f = mgmt.found || {};
+  const offers = early ? [["Offers due", f.due], ...foundDates(f.showing, f.sent || f.at).map((d) => ["Showing", d])].filter((x) => x[1]).sort((a, b) => String(a[1]).localeCompare(String(b[1]))) : [];
+  const shownTx = early ? tx.filter((x) => x[1]) : tx,
+    shownCx = early ? cx.filter((x) => x[1]) : cx;
+  const datesCard = (offers.length > 0 || shownTx.length > 0 || shownCx.length > 0) && (
+    <OvCard icon="cal" title="Key dates" onOpen={() => onOpenStage(curKey === "dead" ? "analyzing" : curKey)} openLabel="Edit">
+      {offers.map(dateRow)}
+      {shownTx.length > 0 && <div className="ov-k">Transaction</div>}
+      {shownTx.map(dateRow)}
+      {shownCx.length > 0 && (
+        <div className="ov-k" style={{ marginTop: 12 }}>
+          Construction
+        </div>
+      )}
+      {shownCx.map(dateRow)}
+    </OvCard>
+  );
+  const pays = dead ? [] : paymentsAhead({ stage, mgmt, actuals, m, uw: dealInputs, saleDate: projected && projected.saleDate, today });
+  const found = mgmt.found && (stage === "analyzing" || dead);
+  const phone = usePhone();
+  const statusCard = health && (
+    <OvCard icon="alert" title="Status and risks" tone={health.key === "risk" ? "red" : health.key === "watch" ? "amber" : "green"} right={<HealthPill h={health} />}>
+      {alerts.length === 0 ? (
+        <div className="ov-ok">Nothing needs attention.</div>
+      ) : (
+        alerts.map((a, i) => (
+          <div key={i} className={"ov-alert " + a.lvl}>
+            <i />
+            <span>{a.text}</span>
+          </div>
+        ))
+      )}
+    </OvCard>
+  );
+  // on a phone the stage bar opens at the stage the deal is in (it was out of sight, to the right)
+  const bar = useRef(null);
+  useEffect(() => scrollInStrip(bar.current, ".ovs-st.cur"), [curKey]);
+  const printing = usePrinting();
   return (
     <div className="ov ov2">
+      {printing && <PrintDoc doc={printOverviewDoc({ address, stage, context, health, alerts, kpis, dates: [...offers, ...tx, ...cx], pays, tasks: dead || stage === "analyzing" ? [] : tasks, contacts: mgmt.contacts, today })} />}
       <section className="dcard ovs" aria-label="Deal stages">
-        <ol className="ovs-bar">
+        <ol className="ovs-bar" ref={bar}>
           {STAGES.map((s, i) => {
             const on = i <= curIdx;
             const cur = i === curIdx && !dead;
@@ -1659,38 +1887,21 @@ function ProjectOverview({ address, stage, mgmt, setMgmt, m, deal, mao, uwBaseli
         })}
       </div>
       <div className="ov-ops">
-        {mgmt.found && (stage === "analyzing" || stage === "dead") ? (
-          <div className="ov-main">
-            <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />
-            <FoundCard found={mgmt.found} now={{ arv: num((dealInputs || {}).arv), price: num((dealInputs || {}).purchase), repair: num(m && m.repair), hold: num((dealInputs || {}).holdMonths) }} onGo={onGo} photosUrl={photosUrl} />
-          </div>
-        ) : (
+        <div className="ov-main">
           <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />
-        )}
+          {phone && statusCard}
+          {found && <FoundCard found={mgmt.found} now={{ arv: num((dealInputs || {}).arv), price: num((dealInputs || {}).purchase), repair: num(m && m.repair), hold: num((dealInputs || {}).holdMonths) }} onGo={onGo} photosUrl={photosUrl} />}
+          {!found && (datesCard || pays.length > 0) && (
+            <div className={"ov-two" + (datesCard && pays.length ? "" : " one")}>
+              <PaymentsAhead rows={pays} today={today} onGo={onGo} onOpenStage={onOpenStage} />
+              {datesCard}
+            </div>
+          )}
+        </div>
         <div className="ov-side">
           {photosCard}
-          {health && (
-            <OvCard icon="alert" title="Status and risks" tone={health.key === "risk" ? "red" : health.key === "watch" ? "amber" : "green"} right={<HealthPill h={health} />}>
-              {alerts.length === 0 ? (
-                <div className="ov-ok">Nothing needs attention.</div>
-              ) : (
-                alerts.map((a, i) => (
-                  <div key={i} className={"ov-alert " + a.lvl}>
-                    <i />
-                    <span>{a.text}</span>
-                  </div>
-                ))
-              )}
-            </OvCard>
-          )}
-          <OvCard icon="cal" title="Key dates" onOpen={() => onOpenStage(curKey === "dead" ? "analyzing" : curKey)} openLabel="Edit">
-            <div className="ov-k">Transaction</div>
-            {tx.map(dateRow)}
-            <div className="ov-k" style={{ marginTop: 12 }}>
-              Construction
-            </div>
-            {cx.map(dateRow)}
-          </OvCard>
+          {!phone && statusCard}
+          {found && datesCard}
           <ContactsPanel contacts={mgmt.contacts || []} upd={upd} directory={directory} onDirAdd={onDirAdd} onOpenDirectory={onOpenDirectory} onOpenContact={onOpenContact} />
         </div>
       </div>

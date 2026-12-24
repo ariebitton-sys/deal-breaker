@@ -215,53 +215,12 @@ const NEXT_ACTION_LABEL = {
   market: "List on market",
   sold: "Mark as sold",
 };
-// Stage actions live in the project header on every project page: the next stage, plus
+// Stage actions live in the project header on every project page: the next stage (the one filled button), plus
 // "Move back" and "Mark dead" under More. A dead deal offers "Restore deal".
-function StageActions({ stage, mgmt, onAction }) {
-  const dead = stage === "dead";
-  const curIdx = dead ? Math.max(0, stageIdx((mgmt.dead && mgmt.dead.fromStage) || "analyzing")) : Math.max(0, stageIdx(stage));
-  const next = !dead && curIdx < STAGES.length - 1 ? STAGES[curIdx + 1] : null;
-  const prev = !dead && curIdx > 0 ? STAGES[curIdx - 1] : null;
-  if (dead)
-    return (
-      <button onClick={() => onAction("restore")} className="band-btn primary">
-        Restore deal
-      </button>
-    );
-  return (
-    <React.Fragment>
-      {next && (
-        <button onClick={() => onAction(next.key)} className="band-btn primary">
-          {NEXT_ACTION_LABEL[next.key]}
-        </button>
-      )}
-      {(prev || stage !== "sold") && <StageMenu prev={prev} canKill={stage !== "sold"} onAction={onAction} />}
-    </React.Fragment>
-  );
-}
-function StageMenu({ prev, canKill, onAction }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div style={{ position: "relative" }}>
-      <button onClick={() => setOpen((o) => !o)} className="band-btn" aria-expanded={open} aria-label="More stage actions">
-        More <Icon name="down" size={14} />
-      </button>
-      {open && (
-        <div className="menu" onMouseLeave={() => setOpen(false)}>
-          {prev && (
-            <button onClick={() => (setOpen(false), onAction("back"))}>
-              <Icon name="back" /> Move back to {prev.label.toLowerCase()}
-            </button>
-          )}
-          {canKill && (
-            <button onClick={() => (setOpen(false), onAction("dead"))} style={{ color: T.red }}>
-              <Icon name="x" /> Mark dead
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
+function stageActs(stage) {
+  if (stage === "dead") return { restore: true };
+  const i = Math.max(0, stageIdx(stage));
+  return { next: i < STAGES.length - 1 ? STAGES[i + 1] : null, prev: i > 0 ? STAGES[i - 1] : null, kill: stage !== "sold" };
 }
 
 // ---------- Stage transition modal ----------
@@ -550,7 +509,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
             disabled={!valid}
             onClick={() => onConfirm({ ...f, rehabIntAmt, purchIntAmt, kappaIntAmt })}
             style={{
-              ...bs(valid ? (kind === "dead" ? T.red : meta.color) : T.glass, valid ? "#fff" : T.txtMute),
+              ...bs(valid ? (kind === "dead" ? T.red : T.go) : T.glass, valid ? "#fff" : T.txtMute),
               border: "none",
               cursor: valid ? "pointer" : "not-allowed",
             }}
@@ -586,7 +545,7 @@ function ConflictModal({ conflict, onKeepBoth, onOpenTheirs, onClose }) {
           <button onClick={onKeepBoth} style={bs(T.glass, T.teal)}>
             Keep both
           </button>
-          <button onClick={onOpenTheirs} style={{ ...bs(T.teal, "#fff"), border: "none" }}>
+          <button onClick={onOpenTheirs} style={{ ...bs(T.go, "#fff"), border: "none" }}>
             Open the existing deal
           </button>
         </React.Fragment>

@@ -283,7 +283,7 @@ assert(G.ctMatch({ email: "dan@dkreno.com" }, { email: "dan.k@gmail.com", email2
   assert(sel("DK bid.pdf").selectedOptions[0].textContent === "Dan Kowalski, DK Renovations" && sel("ALTA.pdf").value === "", "the bid shows it's Dan's; the statement has no one");
   await setVal(sel("ALTA.pdf"), "d:ls");
   await wait();
-  await click(btn("Save deal"));
+  await t.saveKey();
   await wait();
   const docs = JSON.parse(drive.files[fa].content).mgmt.docs;
   assert(docs.find((x) => x.name === "ALTA.pdf").who.email === "lisa@ort.com", "the statement tagged with Lisa, saved with the deal");

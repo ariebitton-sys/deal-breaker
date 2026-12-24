@@ -41,7 +41,7 @@ function projectFiles(mgmt, actuals) {
   (actuals || []).forEach((a) =>
     (a.files || []).forEach((f, i) => {
       if (out.some((x) => x.driveFileId && x.driveFileId === f.driveFileId)) return;
-      out.push({ ...f, id: `act:${a.id}:${i}`, folder: "invoices", kind: "Receipt", date: a.date || "", from: `Ledger: ${a.label || a.cat}` });
+      out.push({ ...f, id: `act:${a.id}:${i}`, entry: a.id, at: i, folder: "invoices", kind: "Receipt", date: a.date || "", from: `Ledger: ${a.label || a.cat}` });
     }),
   );
   const L = mgmt.liens;
@@ -51,51 +51,69 @@ function projectFiles(mgmt, actuals) {
     (L.waivers || []).forEach((w) => {
       if (!w.file || !w.file.driveFileId || w.status === "void") return;
       if (out.some((x) => x.driveFileId === w.file.driveFileId)) return;
-      const k = LW_KINDS[w.kind] || { short: "Waiver" };
-      out.push({ type: "drive_file", driveFileId: w.file.driveFileId, name: w.file.name || `${k.short} waiver, ${lwName(party[w.party])}`, mimeType: w.file.mimeType || "application/pdf", id: "lw:" + w.id, folder: "liens", kind: `${k.short} lien waiver`, date: String(w.signedAt || w.sentAt || "").slice(0, 10), from: `Lien waivers: ${lwName(party[w.party])}${num(w.amount) > 0 ? `, ${fmt(num(w.amount))}` : ""}` });
+      const k = LW_KINDS[w.kind] || { short: "Lien" };
+      // v155: what tells one waiver from another, first: they all began with the address and were cut before the rest
+      const pay = lwPayInfo(mgmt, w.about || w.payment);
+      const signed = String(w.signedAt || "").slice(0, 10);
+      const name = [`${k.short} waiver`, num(w.amount) > 0 ? fmt(num(w.amount)) : ""].filter(Boolean).join(", ");
+      const when = [pay ? `payment ${pay.n}` : "", signed ? `signed ${fmtDate(signed)}` : ""].filter(Boolean).join(", ");
+      out.push({ type: "drive_file", driveFileId: w.file.driveFileId, name, title: w.file.name || name, mimeType: w.file.mimeType || "application/pdf", id: "lw:" + w.id, folder: "liens", kind: `${k.short} lien waiver`, date: signed || String(w.sentAt || "").slice(0, 10), when: when.charAt(0).toUpperCase() + when.slice(1), from: lwName(party[w.party]) });
     });
   }
   return out;
 }
-function DocTile({ f, onOpen, onMove, onRemove }) {
+// v155: a file's name in the app can be changed (the file in Drive keeps its own): the deal's documents and the ledger's
+// receipts. A signed waiver's says what it is.
+const docCanRename = (f) => !!f.own || f.entry != null;
+function DocTile({ f, onOpen, onMove, onRemove, onRename }) {
   const [menu, setMenu] = useState(false);
   const [icon, look, label] = docLook(f);
+  const canRename = docCanRename(f);
   return (
     <div className={"dtile l-" + look + (menu ? " dt-open" : "")} data-doc={f.id}>
-      <button className="dtile-main" onClick={() => onOpen(f)} title={`Open ${f.name}`}>
+      <button className="dtile-main" onClick={() => onOpen(f)} title={`Open ${f.title || f.name}`}>
         <span className="dtile-ic">
           <Icon name={icon} size={30} stroke={1.5} />
           <em>{label}</em>
         </span>
         <span className="dtile-name">{f.name}</span>
+        {f.when && <span className="dtile-meta">{f.when}</span>}
         <span className="dtile-meta">{f.from ? f.from : `Added ${f.date ? fmtDate(f.date) : "—"}`}</span>
       </button>
-      {f.own && (
-        <button className="dtile-more" onClick={() => setMenu(!menu)} aria-label={`More for ${f.name}`} aria-expanded={menu} title="Move or remove">
+      {canRename && (
+        <button className="dtile-more" onClick={() => setMenu(!menu)} aria-label={`More for ${f.name}`} aria-expanded={menu} title={f.own ? "Rename, move or remove" : "Rename"}>
           <Icon name="more" size={15} />
         </button>
       )}
       {menu && (
         <div className="dtile-menu">
           <label>
-            <span>Folder</span>
-            <select value={f.folder} onChange={(e) => (setMenu(false), onMove(f, e.target.value))} aria-label={`Folder for ${f.name}`}>
-              {DOC_FOLDERS.map((x) => (
-                <option key={x.k} value={x.k}>
-                  {x.l}
-                </option>
-              ))}
-            </select>
+            <span>Rename</span>
+            <FinText value={f.name} onCommit={(v) => v.trim() && (setMenu(false), onRename(f, v.trim()))} aria-label={`Name for ${f.name}`} title="Its name in the app. The file in Drive keeps its own" />
           </label>
-          <button className="link-btn dtile-rm" onClick={() => (setMenu(false), onRemove(f))}>
-            Remove from this project
-          </button>
+          {f.own && (
+            <label>
+              <span>Folder</span>
+              <select value={f.folder} onChange={(e) => (setMenu(false), onMove(f, e.target.value))} aria-label={`Folder for ${f.name}`}>
+                {DOC_FOLDERS.map((x) => (
+                  <option key={x.k} value={x.k}>
+                    {x.l}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {f.own && (
+            <button className="link-btn dtile-rm" onClick={() => (setMenu(false), onRemove(f))}>
+              Remove from this project
+            </button>
+          )}
         </div>
       )}
     </div>
   );
 }
-function DocumentsScreen({ mgmt, upd, actuals, onUploadDoc, openAttachment, connected, uploading, directory, onOpenContact, onOpenAnalysis, onDeleteAnalysis, onRead, onGo, folder, setFolder }) {
+function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAttachment, connected, uploading, directory, onOpenContact, onOpenAnalysis, onDeleteAnalysis, onRead, onGo, folder, setFolder }) {
   const sel = folder || "all";
   const [view, setView] = useState(() => {
     try {
@@ -125,6 +143,10 @@ function DocumentsScreen({ mgmt, upd, actuals, onUploadDoc, openAttachment, conn
     );
   };
   const remove = (f) => upd("docs", (mgmt.docs || []).filter((d) => d.id !== f.id));
+  const rename = (f, name) => {
+    if (f.own) upd("docs", (mgmt.docs || []).map((d) => (d.id === f.id ? { ...d, name } : d)));
+    else if (setActuals) setActuals((prev) => prev.map((a) => (a.id === f.entry ? { ...a, files: (a.files || []).map((x, i) => (i === f.at ? { ...x, name } : x)) } : a)));
+  };
   const addLink = () => {
     if (!link || !link.url.trim()) return;
     const url = /^https?:\/\//i.test(link.url.trim()) ? link.url.trim() : "https://" + link.url.trim();
@@ -134,7 +156,7 @@ function DocumentsScreen({ mgmt, upd, actuals, onUploadDoc, openAttachment, conn
   const tiles = (list) => (
     <div className="dgrid">
       {list.map((f) => (
-        <DocTile key={f.id} f={f} onOpen={openAttachment} onMove={move} onRemove={remove} />
+        <DocTile key={f.id} f={f} onOpen={openAttachment} onMove={move} onRemove={remove} onRename={rename} />
       ))}
     </div>
   );
@@ -263,6 +285,7 @@ function DocumentsScreen({ mgmt, upd, actuals, onUploadDoc, openAttachment, conn
               onOpenContact={onOpenContact}
               folderOf={(d) => docFolderOf(d.kind)}
               onMove={move}
+              onRename={rename}
               extra={shown.filter((f) => !f.own)}
             />
           ) : shown.length === 0 ? (
@@ -575,6 +598,36 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onDelete, onGo })
     } else setPick(null);
     ph.reload();
   };
+  // v155: on a phone the photos turn with a swipe, and Back closes the slideshow (it left the whole screen)
+  useBackClose(show != null, () => setShow(null));
+  const big = useRef(null);
+  const t0 = useRef(null);
+  const slide = (x) => {
+    if (big.current) big.current.style.transform = x ? `translateX(${x}px)` : "";
+  };
+  const swipe = {
+    onTouchStart: (e) => {
+      const p = e.touches[0];
+      const v = e.target.tagName === "VIDEO" ? e.target.getBoundingClientRect() : null;
+      const zoomed = window.visualViewport && window.visualViewport.scale > 1.05; // it moves the photo then
+      t0.current = e.touches.length === 1 && !zoomed && !(v && p.clientY > v.bottom - 64) ? { x: p.clientX, y: p.clientY, dx: 0, dy: 0 } : null;
+    },
+    onTouchMove: (e) => {
+      const s = t0.current;
+      if (!s) return;
+      if (e.touches.length > 1) return (t0.current = null), slide(0);
+      s.dx = e.touches[0].clientX - s.x;
+      s.dy = e.touches[0].clientY - s.y;
+      slide(Math.abs(s.dx) > Math.abs(s.dy) ? s.dx : 0);
+    },
+    onTouchEnd: () => {
+      const s = t0.current;
+      t0.current = null;
+      slide(0);
+      if (!s || Math.abs(s.dx) < 45 || Math.abs(s.dx) < 1.5 * Math.abs(s.dy)) return;
+      setShow((i) => Math.max(0, Math.min(all.length - 1, i + (s.dx < 0 ? 1 : -1))));
+    },
+  };
   useEffect(() => {
     if (show == null) return;
     const k = (e) => {
@@ -596,7 +649,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onDelete, onGo })
     setProg(null);
     ph.reload();
   };
-  const dayLabel = (d) => (d === "Undated" ? d : new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }));
+  const dayLabel = (d) => (d === "Undated" ? d : fmtDay(d));
   const cur = show != null ? all[show] : null;
   return (
     <div className="phl">
@@ -768,7 +821,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onDelete, onGo })
         </React.Fragment>
       )}
       {cur && (
-        <div className="phl-show no-print" role="dialog" aria-label="Slideshow" onClick={() => setShow(null)}>
+        <div className="phl-show no-print" role="dialog" aria-label="Slideshow" onClick={() => setShow(null)} {...swipe}>
           <div className="phl-show-top" onClick={(e) => e.stopPropagation()}>
             <span>
               {show + 1} of {all.length} · {cur.at ? dayLabel(cur.at.slice(0, 10)) : ""}
@@ -784,7 +837,7 @@ function PhotoLog({ photosUrl, docs, api, connected, onUpload, onDelete, onGo })
           <button className="phl-nav prev" disabled={show === 0} onClick={(e) => (e.stopPropagation(), setShow(show - 1))} aria-label="Previous photo">
             <Icon name="back" size={22} />
           </button>
-          <div className="phl-big" onClick={(e) => e.stopPropagation()}>
+          <div className="phl-big" ref={big} onClick={(e) => e.stopPropagation()}>
             {isVideo(cur) ? <DriveVideo key={cur.id} p={cur} api={api} /> : <DrivePhoto key={cur.id} p={cur} api={api} size={1600} className="phl-img" />}
           </div>
           <button className="phl-nav next" disabled={show === all.length - 1} onClick={(e) => (e.stopPropagation(), setShow(show + 1))} aria-label="Next photo">
@@ -841,7 +894,18 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
   const rowsEnd = sold || !fc ? rowsAct : fc.rows;
   const totEnd = sold || !fc ? totAct : fc.total;
   const profit = sold ? income - totAct : fc ? fc.profit : null;
-  const signed = (v) => (v > 0.5 ? "+" : v < -0.5 ? "−" : "") + fmt(Math.abs(v));
+  // v155: against the plan, in words: "+$25,000" was good on the sale price and bad on the rehab
+  const off = (v) =>
+    v == null ? (
+      ""
+    ) : Math.abs(v) < 0.5 ? (
+      "as planned"
+    ) : (
+      <React.Fragment>
+        {fmt(Math.abs(v))} <i>{v > 0 ? "over" : "under"}</i>
+      </React.Fragment>
+    );
+  const offPlan = (v) => (Math.abs(v) < 0.5 ? "as planned" : `${fmt(Math.abs(v))} ${v > 0 ? "over" : "under"} the plan`);
   const close = mgmt.closing && mgmt.closing.date;
   const end = sold ? mgmt.sale.date : fc ? fc.saleDate : "";
   const held = close && end ? finDays(close, end) : null;
@@ -857,8 +921,50 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
     const ms = (mgmt.rehab.milestones || []).find((x) => x.id === id);
     return ms ? ms.label : "";
   };
+  const printing = usePrinting();
+  const printDoc = () => {
+    const mid = !sold && fc;
+    const against = (v) => (Math.abs(v) < 0.5 ? "as planned" : `${fmt(Math.abs(v))} ${v > 0 ? "over" : "under"}`);
+    const line = (l, p, led, end, v) => [l, prtMoney(p), led == null ? "" : prtMoney(led), ...(mid ? [prtMoney(end)] : []), v == null ? "" : against(v)];
+    return {
+      address,
+      title: "Profit statement",
+      sub: status,
+      facts: [
+        ["Net profit", profit == null ? "—" : prtMoney(profit), profit == null ? "" : offPlan(profit - plan.profit)],
+        ["Return on cost", roi == null ? "—" : pct(roi), planRoi == null ? "" : `plan ${pct(planRoi)}`],
+        [sold ? "Sold for" : "Sale price", fmt(income), `plan ${fmt(plan.price)}`],
+        ["Total cost", fmt(totEnd), `plan ${fmt(plan.total)}`],
+      ],
+      lines: [
+        `${close ? `Bought ${fmtDate(close)}` : "Not bought yet"}${sold ? `, sold ${fmtDate(mgmt.sale.date)}` : fc ? `, sale expected ${fmtDate(fc.saleDate)}` : ""}${held != null ? `, ${held} days held` : ""}.`,
+        ...(miss.length ? [`Still missing from this profit: ${miss.map((x) => x.text.replace(/\.$/, "")).join("; ")}.`] : []),
+      ],
+      rows: [
+        {
+          h: "Income and costs",
+          cols: ["", uwBaseline ? "Original plan" : "Plan", sold ? "Actual" : "Spent so far", ...(mid ? ["To the sale"] : []), "Against the plan"],
+          al: mid ? "lnnnn" : "lnnn",
+          rows: [
+            line("Sale price", plan.price, sold ? income : null, income, income - plan.price),
+            ...PS_ROWS.reduce(
+              (out, [k, l, test]) => [
+                ...out,
+                line(l, plan.rows[k], rowsAct[k], rowsEnd[k], rowsEnd[k] - plan.rows[k]),
+                ...(open[k] ? entriesOf(test).map((a) => Object.assign([`${a.date ? `${fmtDate(a.date)} ` : ""}${a.label || a.cat}${a.unpaid ? " (not paid yet)" : ""}`, "", prtMoney(amtOf(a)), ...(mid ? [""] : []), ""], { k: "in" })) : []),
+              ],
+              [],
+            ),
+            Object.assign(line("Total cost", plan.total, totAct, totEnd, totEnd - plan.total), { k: "sub" }),
+          ],
+          total: line("Net profit", plan.profit, sold ? income - totAct : null, fc && fc.profit, profit == null ? null : profit - plan.profit),
+        },
+      ],
+    };
+  };
   return (
     <div className="ps">
+      {printing && <PrintDoc doc={printDoc()} />}
       <ProjHead
         icon="dollar"
         tone="green"
@@ -899,7 +1005,7 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
           <div>
             <span>Net profit</span>
             <b className={profit != null && profit < 0 ? "neg" : ""}>{profit == null ? "—" : fmt(profit)}</b>
-            <em>{profit == null ? "" : `${signed(profit - plan.profit)} vs plan`}</em>
+            <em>{profit == null ? "" : offPlan(profit - plan.profit)}</em>
           </div>
           <div>
             <span>Return on cost</span>
@@ -936,7 +1042,10 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
                     <span className="ps-hs">Projected</span>
                   </th>
                 )}
-                <th>Vs plan</th>
+                <th>
+                  <span className="ps-hl">Against the plan</span>
+                  <span className="ps-hs">Vs plan</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -945,7 +1054,7 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
                 <td>{fmt(plan.price)}</td>
                 <td className="ps-led">{sold ? fmt(income) : "—"}</td>
                 {!sold && fc && <td>{fmt(income)}</td>}
-                <td className={income - plan.price >= 0 ? "pos" : "neg"}>{signed(income - plan.price)}</td>
+                <td className={income - plan.price >= 0 ? "pos" : "neg"}>{off(income - plan.price)}</td>
               </tr>
               {PS_ROWS.map(([k, l, test]) => {
                 const v = rowsEnd[k] - plan.rows[k];
@@ -965,7 +1074,7 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
                       <td>{fmt(plan.rows[k])}</td>
                       <td className="ps-led">{fmt(rowsAct[k])}</td>
                       {!sold && fc && <td>{fmt(rowsEnd[k])}</td>}
-                      <td className={Math.abs(v) < 1 ? "" : v <= 0 ? "pos" : "neg"}>{signed(v)}</td>
+                      <td className={Math.abs(v) < 1 ? "" : v <= 0 ? "pos" : "neg"}>{off(v)}</td>
                     </tr>
                     {open[k] &&
                       list.map((a) => (
@@ -992,14 +1101,14 @@ function ProfitStatement({ address, stage, mgmt, actuals, actualSale, m, uwBasel
                 <td>{fmt(plan.total)}</td>
                 <td className="ps-led">{fmt(totAct)}</td>
                 {!sold && fc && <td>{fmt(totEnd)}</td>}
-                <td className={totEnd - plan.total <= 0 ? "pos" : "neg"}>{signed(totEnd - plan.total)}</td>
+                <td className={totEnd - plan.total <= 0 ? "pos" : "neg"}>{off(totEnd - plan.total)}</td>
               </tr>
               <tr className="ps-net">
                 <td>Net profit</td>
                 <td>{fmt(plan.profit)}</td>
                 <td className="ps-led">{sold ? fmt(income - totAct) : "—"}</td>
                 {!sold && fc && <td>{fmt(fc.profit)}</td>}
-                <td className={profit == null ? "" : profit - plan.profit >= 0 ? "pos" : "neg"}>{profit == null ? "" : signed(profit - plan.profit)}</td>
+                <td className={profit == null ? "" : profit - plan.profit >= 0 ? "pos" : "neg"}>{profit == null ? "" : off(profit - plan.profit)}</td>
               </tr>
             </tbody>
           </table>
@@ -1412,6 +1521,14 @@ async function prFind(src, p, near, county) {
   }
   return { units, other };
 }
+// v155: a land-use code in words. Indiana (the state's code list 1) and Ohio (rule 5703-25-10) use the same hundreds
+const PR_USE = [[/^50/, "Vacant lot"], [/^51/, "Single family"], [/^52/, "Two family"], [/^53/, "Three family"], [/^54|^56/, "Mobile or manufactured home"], [/^55/, "Condo"]];
+const prUse = (type) => {
+  const s = String(type || "").trim();
+  const code = (s.match(/^(?:class\s+)?(\d{3})$/i) || s.match(/^Res\b.*-\s*(\d{3})$/i) || [])[1] || "";
+  const hit = PR_USE.find(([re]) => code && re.test(code));
+  return hit ? `${hit[1]} (code ${code})` : s;
+};
 // the deal's address → its public record ({none: true} when the county has no parcel at that address)
 async function fetchPublicRecords(address) {
   const a = String(address || "").trim();
@@ -1524,7 +1641,7 @@ function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
             <div className="pr-grid">
               <div>
                 <div className="pr-h">The house</div>
-                {row("Type", rec.type)}
+                {row("Type", prUse(rec.type))}
                 {row("Beds / baths", rec.beds != null || rec.baths != null ? `${rec.beds != null ? rec.beds : "—"} / ${rec.baths != null ? rec.baths : "—"}` : "")}
                 {row("Living area", rec.sqft ? `${rec.sqft.toLocaleString("en-US")} sq ft` + (num(sqft) && num(sqft) !== rec.sqft ? ` (deal: ${num(sqft).toLocaleString("en-US")})` : "") : "")}
                 {row("Rooms", ft.rooms)}

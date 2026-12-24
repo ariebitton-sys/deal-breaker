@@ -109,7 +109,7 @@ const assert = (c, msg) => {
   assert(!/Homes\.com|city guides/.test(hood.textContent), "no sentence naming a website or talking about the sources");
   assert(/\$265,000/.test(hood.textContent) && /\+4\.1%/.test(hood.textContent) && /ZIP 46205, Oct 2026/.test(hood.textContent), "the area's market with its date");
   assert(!/All \d+ sources/.test(card().textContent), "no list of sources");
-  assert(t.field("Square feet").value === "1240" && t.field("Year built").value === "1924", "an empty size and year built filled in from the web");
+  assert(t.field("Square feet").value === "1,240" && t.field("Year built").value === "1924", "an empty size and year built filled in from the web");
   await sleep(1700);
   await wait(10);
   const s1 = saved(fC);
@@ -164,7 +164,7 @@ const assert = (c, msg) => {
   await sleep(1800);
   await wait(12);
   await click(nav(/^Property data$/));
-  assert(t.field("Square feet").value === "1500" && val("Living area").startsWith("1,320 sq ft (deal: 1,500)"), "the deal's 1,500 sq ft kept, the difference shown");
+  assert(t.field("Square feet").value === "1,500" && val("Living area").startsWith("1,320 sq ft (deal: 1,500)"), "the deal's 1,500 sq ft kept, the difference shown");
   assert(!/Year over year/.test(card().querySelector(".rs-mk").textContent) && !/Not stated/.test(card().textContent), "a market figure the sources don't give is left out, not shown as 'Not stated'");
   assert(/88 days/.test(card().querySelector(".rs-mk").textContent) && !/reported for the week/.test(card().textContent), "only the figure of a wordy market value: 88 days");
 

@@ -105,7 +105,7 @@ const acq = (actuals) => Math.round(actuals.reduce((t, a) => t + (["Acquisition"
   await sleep(30); await settle(8);
 
   console.log("3. Ledger");
-  await click(btn("Save deal"));
+  await t.saveKey();
   await sleep(40); await settle(8);
   const saved = JSON.parse(drive.files[fid].content);
   const A = saved.actuals;
@@ -170,7 +170,7 @@ const acq = (actuals) => Math.round(actuals.reduce((t, a) => t + (["Acquisition"
   assert(fix && fix.querySelector("input").checked, "offers to correct the $145,000 entry to $142,500 (on by default)");
   await t2.click(t2.btn(/Apply \d+ line/, m2));
   await t2.sleep(30); await t2.settle(8);
-  await t2.click(t2.btn("Save deal"));
+  await t2.saveKey();
   await t2.sleep(40); await t2.settle(8);
   const A2 = JSON.parse(drive2.files[fid2].content).actuals;
   assert(acq(A2) === 144373.61 && !A2.some((a) => /Joint Venture|Assignment Fee/.test(a.label)) && A2.filter((a) => a.amount < 0).length === 1, `old double counting removed: ledger $144,373.61 with the credit (got ${acq(A2)})`);
@@ -217,7 +217,7 @@ const acq = (actuals) => Math.round(actuals.reduce((t, a) => t + (["Acquisition"
   await t4.click([...m4.querySelectorAll("label")].find((l) => /Next, read the purchase closing statement/.test(l.textContent)).querySelector("input"));
   await t4.click(t4.btn("Move to rehab", m4));
   await t4.settle(8);
-  await t4.click(t4.btn("Save deal"));
+  await t4.saveKey();
   await t4.sleep(40); await t4.settle(8);
   const s4 = JSON.parse(drive4.files[fid4].content);
   assert(s4.purchase === 145000 && s4.mgmt.closing.price === 150000, "Flip analysis keeps $145,000; the actual $150,000 is the closing record");

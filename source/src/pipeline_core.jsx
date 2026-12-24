@@ -52,6 +52,12 @@ const fmtDateShort = (s) => {
   const d = parseISO(s);
   return d ? `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}` : "—";
 };
+// v155: a date is written one way everywhere, MM/DD/YYYY; where the weekday helps it comes before it ("Thu 12/24/2026")
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const fmtDay = (s, full) => {
+  const d = parseISO(s);
+  return d ? `${full ? `${WEEKDAYS[d.getDay()]},` : WEEKDAYS[d.getDay()].slice(0, 3)} ${fmtDate(s)}` : "—";
+};
 const fmtTs = (ts) => {
   if (!ts) return "";
   const d = new Date(ts);
@@ -2068,7 +2074,7 @@ const CH_FIELDS = {
   points: ["Points", CH_PCT], investorAmount: ["Investor amount", CH_MONEY], investorAuto: ["Investor amount automatic", CH_PLAIN], investorRate: ["Investor return", CH_PCT],
   analysisDate: ["Analysis date", CH_DATE], taxAnnual: ["Property tax (year)", CH_MONEY], insMonthly: ["Insurance (month)", CH_MONEY], utilGas: ["Gas (month)", CH_MONEY],
   utilWater: ["Water (month)", CH_MONEY], utilElec: ["Electric (month)", CH_MONEY], hoaMonthly: ["HOA (month)", CH_MONEY], miscHold: ["Other holding (month)", CH_MONEY],
-  actualSale: ["Actual sale price", CH_MONEY], photosUrl: ["Photos link", CH_PLAIN], stage: ["Stage", (v) => (STAGES.find((s) => s.key === v) || { label: CH_PLAIN(v) }).label],
+  actualSale: ["Actual sale price", CH_MONEY], photosUrl: ["Photos link", CH_PLAIN], stage: ["Stage", (v) => (STAGES.find((s) => s.key === v) || (v === DEAD_STAGE.key ? DEAD_STAGE : { label: CH_PLAIN(v) })).label],
   drawCount: ["Draws", CH_PLAIN], drawMonths: ["Draw months", CH_PLAIN], drawFee: ["Draw fee", CH_MONEY],
 };
 const CH_SECTIONS = {
@@ -2104,6 +2110,7 @@ function chList(k0, label, a, b, describe) {
     if (o.budget !== x.budget && x.budget != null) what.push(`budget ${fmt(num(o.budget))} → ${fmt(num(x.budget))}`);
     if ((o.paidOn || "") !== (x.paidOn || "") && x.paidOn) what.push(`paid ${fmtDate(x.paidOn)}`);
     if (o.wk !== x.wk && o.wk > 0 && x.wk > 0) what.push(`moved from week ${o.wk} to week ${x.wk}`);
+    if (k0 === "docs" && o.name && x.name && o.name !== x.name) what.push(`renamed from ${o.name}`);
     out.push({ k: `${k0}:${id}`, op: "edit", label, desc: d(x), text: `${label}: ${d(x)}${what.length ? " " + what.join(", ") : " edited"}` });
   });
   return out;

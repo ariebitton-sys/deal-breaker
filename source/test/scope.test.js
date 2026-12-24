@@ -258,7 +258,7 @@ const deal = {
   const { doc: d, click, btn, modal, setVal, settle, sleep, nav } = t;
   const saved = () => JSON.parse(drive.files[fid].content);
   const save = async () => {
-    await click(btn("Save deal"));
+    await t.saveKey();
     await sleep(40);
     await settle(8);
   };

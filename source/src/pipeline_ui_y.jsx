@@ -566,14 +566,14 @@ function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
     <section className="dcard cmp-rec">
       <div className="dcard-h">
         <Icon name="building" size={18} />
-        More sales nearby to add
+        Other recorded sales nearby
         {sales.busy && <span className="dcard-r">Reading the county's sales…</span>}
         {sales.err && (
           <button className="link-btn dcard-r" onClick={sales.retry}>
             Try again
           </button>
         )}
-        {ix && <span className="dcard-r">{two ? `${fresh ? `Only ${cmpN(fresh, "sale", "sales")}` : "No sales"} in the last 12 months, so here are ${list.length} of the last 2 years` : `${cmpN(fresh, "more sale", "more sales")} in the last 12 months`}</span>}
+        {ix && <span className="dcard-r">{two ? `${fresh ? `Only ${cmpN(fresh, "sale", "sales")}` : "No sales"} in the last 12 months, so here are ${list.length} of the last 2 years` : `${cmpN(fresh, "sale", "sales")} to add, last 12 months`}</span>}
       </div>
       {sales.err && <div className="dcard-empty">The recorded sales didn't load.</div>}
       {ix && (
@@ -582,7 +582,7 @@ function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
             {r ? (
               <React.Fragment>
                 {`The ${r.n} sales here that are like this house${added ? ", with the ones already in your comps" : ""}${one ? (added ? "," : "") : `${added ? " and" : ","} from the last two years because one year has too few,`} make the estimate `}
-                <b>By the recorded sales nearby</b>
+                <b>Value from the state's recorded sales</b>
                 {` above: a fixed-up house like this one would likely sell for about ${fmt(r.mid)}, and half land between ${fmt(r.lo)} and ${fmt(r.hi)}. `}
               </React.Fragment>
             ) : (
@@ -629,23 +629,23 @@ function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td className="c-match">
                       <button className={"cmp-v " + g.v} onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id} aria-label={`${CMP_V[g.v]} match, all checks of ${s.address}`}>
                         {CMP_V[g.v]}
                         <Icon name="chevron" size={12} stroke={2.4} style={{ transform: open === s.id ? "rotate(90deg)" : "none" }} />
                       </button>
-                      <span className="cmp-kn">{`${g.known} of ${g.total} checked`}</span>
+                      <span className="cmp-kn" title="How many of the facts we compare are known for this house">{`${g.known} of ${g.total} facts known`}</span>
                     </td>
-                    <td className="num">{cmpMi(s.mi)}</td>
-                    <td className="num">
+                    <td className="num c-dist" data-l="Distance">{cmpMi(s.mi)}</td>
+                    <td className="num c-sold" data-l="Sold">
                       <b>{fmt(s.price)}</b>
                       <span>{cmpDate(s.date)}</span>
                     </td>
-                    <td className="num">
+                    <td className="num c-size" data-l="Size">
                       <b>{s.sqft ? `${s.sqft.toLocaleString("en-US")} sq ft` : "—"}</b>
                       <span>{[s.sqft ? `${fmt(s.price / s.sqft)} per sq ft` : "", s.year ? `built ${s.yearAbout ? "about " : ""}${s.year}` : ""].filter(Boolean).join(", ")}</span>
                     </td>
-                    <td className="num">
+                    <td className="num c-worth" data-l="At this house's size">
                       <b>{worth ? fmt(Math.round(worth / 1000) * 1000) : "—"}</b>
                     </td>
                     <td className="num cmp-acts">

@@ -409,7 +409,7 @@ function CompForm({ start, taken, onSave, onCancel }) {
         <Field label="Square feet" value={num(f.sqft)} onChange={set("sqft")} step={50} />
         <Field label="Beds" value={num(f.beds)} onChange={set("beds")} />
         <Field label="Baths" value={num(f.baths)} onChange={set("baths")} step={0.5} />
-        <Field label="Year built" value={num(f.year)} onChange={set("year")} />
+        <Field label="Year built" value={num(f.year)} onChange={set("year")} plain />
         <CompFacts f={f} set={set} />
         <Field label="Lot, sq ft" value={num(f.lot)} onChange={set("lot")} step={500} hint={num(f.lot) ? undefined : "0 takes the county's"} />
         <Field label="Days on market" value={num(f.dom)} onChange={set("dom")} />
@@ -799,7 +799,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
           {tile(
             "blue",
             "home",
-            "By Selected Comps",
+            "Value from your ticked comps",
             st && st.value ? fmt(st.value) : "—",
             st && st.value
               ? `${st.n > 1 ? `${fmt(st.vlo)} to ${fmt(st.vhi)} by ` : "by "}${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}, ${fmt(st.value / size)} per sq ft`
@@ -816,7 +816,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
             <span className="kpi-ico">
               <Icon name="building" size={18} stroke={2} />
             </span>
-            <span className="kpi-k">By the recorded sales nearby</span>
+            <span className="kpi-k">Value from the state's recorded sales</span>
             <span className="kpi-v">{recR ? fmt(recR.mid) : "—"}</span>
             {recHint && <span className="kpi-h">{recHint}</span>}
           </div>
@@ -825,7 +825,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
             "calc",
             "ARV in Flip analysis",
             num(arv) > 0 ? fmt(num(arv)) : "—",
-            num(arv) > 0 ? [vs(gap, "the selected comps"), vs(recGap, "the recorded sales")].filter(Boolean).join(", ") : "not entered yet",
+            num(arv) > 0 ? [vs(gap, "your comps"), vs(recGap, "the recorded sales")].filter(Boolean).join(", ") : "not entered yet",
             (gap != null && gap > 0.05) || (recR && num(arv) > recR.hi) ? "warn" : "",
           )}
         </div>
@@ -935,8 +935,8 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                   <th className="num">Sold</th>
                   <th className="num">Size</th>
                   <th className="num">Beds / baths</th>
-                  <th className="num" title="Which houses the average per square foot is made of">
-                    In average
+                  <th className="num" title="Tick the houses that count in the value">
+                    Count it
                   </th>
                   <th aria-label="Edit or remove" />
                 </tr>
@@ -972,7 +972,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                               )}
                               {hit && hit.same && (
                                 <span className="cmp-ok" title="The state recorded this sale at this price">
-                                  Recorded
+                                  Price confirmed by the state
                                 </span>
                               )}
                               {hit && !hit.same && (
@@ -990,21 +990,21 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                             </div>
                           )}
                         </td>
-                        <td>
+                        <td className="c-match">
                           <button className={"cmp-v " + g.v} onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id} aria-label={`${CMP_V[g.v]} match, all checks of ${c.address}`}>
                             {CMP_V[g.v]}
                             <Icon name="chevron" size={12} stroke={2.4} style={{ transform: open === c.id ? "rotate(90deg)" : "none" }} />
                           </button>
-                          <span className="cmp-kn">{`${g.known} of ${g.total} checked`}</span>
+                          <span className="cmp-kn" title="How many of the facts we compare are known for this house">{`${g.known} of ${g.total} facts known`}</span>
                         </td>
-                        <td className="num" title={at && at[2] ? "Its street was found, not the exact house" : "In a straight line"}>
+                        <td className="num c-dist" data-l="Distance" title={at && at[2] ? "Its street was found, not the exact house" : "In a straight line"}>
                           {mi == null ? "—" : `${at[2] ? "about " : ""}${cmpMi(mi)}`}
                         </td>
-                        <td className="num">
+                        <td className="num c-sold" data-l="Sold">
                           <b>{fmt(num(c.price))}</b>
                           <span className={c.date ? undefined : "cmp-no"} title={c.date ? undefined : "Without a date it isn't in the average. Add the date with Edit"}>{c.date ? cmpDate(c.date) : "date not known"}</span>
                         </td>
-                        <td className="num">
+                        <td className="num c-size" data-l="Size">
                           <b>{num(f.sqft) > 0 ? `${num(f.sqft).toLocaleString("en-US")} sq ft` : "—"}</b>
                           <span>{num(c.price) > 0 && num(f.sqft) > 0 ? `${fmt(num(c.price) / num(f.sqft))} per sq ft` : ""}</span>
                           {size2 && (
@@ -1017,12 +1017,15 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                           )}
                           {size > 0 && num(c.price) > 0 && num(f.sqft) > 0 && Math.abs(num(f.sqft) / size - 1) > 0.03 && <span title="Its price moved to this house's size">{`${fmt(Math.round(slAt(c.price, f.sqft, size, k) / 1000) * 1000)} at this size`}</span>}
                         </td>
-                        <td className="num">
+                        <td className="num c-beds" data-l="Beds / baths">
                           <b>{num(c.beds) || num(c.baths) ? `${num(c.beds) || "—"} / ${num(c.baths) || "—"}` : "—"}</b>
                           <span>{num(f.year) ? `built ${f.yearAbout ? "about " : ""}${num(f.year)}` : ""}</span>
                         </td>
-                        <td className="num">
-                          <input type="checkbox" className="cmp-use" checked={on} onChange={(e) => tick(c, e.target.checked, g, twin)} aria-label={`Count ${c.address} in the average`} />
+                        <td className="num c-use">
+                          <label>
+                            <input type="checkbox" className="cmp-use" checked={on} onChange={(e) => tick(c, e.target.checked, g, twin)} aria-label={`Count ${c.address} in the average`} />
+                            <span>Count it</span>
+                          </label>
                         </td>
                         <td className="num cmp-acts">
                           <button onClick={() => setEdit(c.id)} aria-label={`Edit ${c.address}`} title="Edit">
@@ -1059,7 +1062,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
           </div>
           <div className="dgrid">
             {files.map((f) => (
-              <DocTile key={f.id} f={{ ...f, folder: "comps", own: true }} onOpen={openAttachment} onMove={move} onRemove={(x) => upd("docs", (mgmt.docs || []).filter((d) => d.id !== x.id))} />
+              <DocTile key={f.id} f={{ ...f, folder: "comps", own: true }} onOpen={openAttachment} onMove={move} onRemove={(x) => upd("docs", (mgmt.docs || []).filter((d) => d.id !== x.id))} onRename={(x, name) => upd("docs", (mgmt.docs || []).map((d) => (d.id === x.id ? { ...d, name } : d)))} />
             ))}
           </div>
         </section>
@@ -1159,7 +1162,7 @@ function FoundCard({ found, now, onGo, photosUrl }) {
   const rows = [
     ["Asking price", n(f.ask) && fmt(num(f.ask)) + has(f.ask, N.price)],
     ["Seller's ARV", n(f.arv) && fmt(num(f.arv)) + (n(f.ours) ? "" : has(f.arv, N.arv))],
-    ["ARV check", n(f.hi) ? `${FOUND_ARV[f.check] || "Checked"}: ${n(f.mid) ? `about ${fmt(num(f.mid))} fixed up, ` : ""}${fmt(num(f.lo))} to ${fmt(num(f.hi))}, ${num(f.sales)} sales` : "Not enough sales to check it"],
+    ["ARV check, when it came", n(f.hi) ? `${FOUND_ARV[f.check] || "Checked"}: ${n(f.mid) ? `about ${fmt(num(f.mid))} fixed up, ` : ""}${fmt(num(f.lo))} to ${fmt(num(f.hi))}, ${num(f.sales)} sales` : "Not enough sales to check it"],
     ["Online estimate", n(f.estimate) && fmt(num(f.estimate))],
     ["Beds / baths", (n(f.beds) || n(f.baths)) && `${num(f.beds) || "—"} / ${num(f.baths) || "—"}`],
     ["Days on market in the zip", n(f.dom) && `${num(f.dom)}${n(f.domArea) ? `, area median ${num(f.domArea)}` : ""}`],
@@ -1179,7 +1182,7 @@ function FoundCard({ found, now, onGo, photosUrl }) {
           <Icon name="mail" size={18} stroke={2} />
         </span>
         From the deal email
-        {n(f.score) && <span className="dcard-r">Score {num(f.score)}/100</span>}
+        {n(f.score) && <span className="dcard-r" title="How well it matched your criteria when the email came">Email score {num(f.score)} of 100</span>}
       </div>
       <div className="dcard-b">
         <p className="fnd-by">

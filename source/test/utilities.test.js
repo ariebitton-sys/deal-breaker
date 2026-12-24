@@ -108,7 +108,7 @@ async function healthText(t) {
   assert(/Ray's Trash Service/.test(row(t, "Trash").textContent) && /Confirmed/.test(row(t, "Trash").textContent), "trash provider changed by hand");
 
   console.log("5. Save: utilities and tasks persist in the deal file");
-  await t.click(t.btn("Save deal"));
+  await t.saveKey();
   await t.sleep(30);
   await t.settle(10);
   const saved = JSON.parse(drive.files[fid].content);
@@ -191,7 +191,7 @@ async function healthText(t) {
   assert(/Also possible: The Illuminating Company \(FirstEnergy\)/.test(el3b.textContent), "the replaced provider becomes the alternative");
   assert(el3b.querySelector("td:nth-child(3) a").href === "https://www.cpp.org/Residential/Start-Service", "CPP start link");
 
-  await t3.click(t3.btn("Save deal"));
+  await t3.saveKey();
   await t3.sleep(30);
   await t3.settle(10);
   const s3 = JSON.parse(drive3.files[fid3].content).mgmt.checklists;

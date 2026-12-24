@@ -153,7 +153,7 @@ const assert1 = (c, msg) => {
   await click(row(/5116 Sample/));
   await wait();
   const card = doc.querySelector(".fnd");
-  assert(card && /Example Wholesale LLC sent it on 12\/16\/2026/.test(card.textContent) && /Score 78\/100/.test(card.textContent), "who sent it, when, and its score");
+  assert(card && /Example Wholesale LLC sent it on 12\/16\/2026/.test(card.textContent) && /Email score 78 of 100/.test(card.textContent), "who sent it, when, and its score");
   assert(/Supported by the sales: \$215,000 to \$240,000, 3 sales/.test(card.textContent) && /61, area median 61/.test(card.textContent) && /3 \/ 2/.test(card.textContent) && /הגג בן 15 שנה/.test(card.textContent), "the ARV check, days on market, beds and baths, condition");
   assert(!/Seller's rehab estimate|Offers due/.test(card.textContent), "what the email didn't say isn't shown");
   assert(/—/.test(tile("Deal grade")) && /—/.test(tile("Max allowable offer")), "no grade and no offer price yet");
@@ -181,8 +181,8 @@ const assert1 = (c, msg) => {
   assert(/basemap=satellite/.test(doc.querySelector(".cmp-look a").href) && /39\.7%2C-86\.25/.test(doc.querySelector(".cmp-look a").href), "a link to the satellite view of the lot");
   const z = JSON.parse(decodeURIComponent(doc.querySelector(".cmp-find").href.split("searchQueryState=")[1]));
   assert(Math.abs((z.mapBounds.north - z.mapBounds.south) * 69 - 1) < 0.02 && z.filterState.doz.value === "12m" && z.filterState.con.value === false && z.filterState.sqft.min === 1200, "Zillow's sold houses in the half mile around it, last 12 months, houses about its size");
-  assert(/^By Selected Comps\$238,000by 1 of 2 houses, \$150 per sq ft$/.test(kpi(0)) && /3% below the selected comps/.test(kpi(2)), "the selected comps leave the weak one out, and the value is at this house's size: a 1,212 sq ft house at $213,900 comes to $238,000 at 1,584");
-  assert(/^By the recorded sales nearby—the recorded sales didn't load$/.test(kpi(1)) && !/recorded sales/.test(kpi(2)), "the recorded sales' estimate says when they didn't load, and the ARV is only set against your comps");
+  assert(/^Value from your ticked comps\$238,000by 1 of 2 houses, \$150 per sq ft$/.test(kpi(0)) && /3% below your comps/.test(kpi(2)), "the selected comps leave the weak one out, and the value is at this house's size: a 1,212 sq ft house at $213,900 comes to $238,000 at 1,584");
+  assert(/^Value from the state's recorded sales—the recorded sales didn't load$/.test(kpi(1)) && !/recorded sales/.test(kpi(2)), "the recorded sales' estimate says when they didn't load, and the ARV is only set against your comps");
   const verdict = () => (doc.querySelector(".cmp-verdict") || { textContent: "" }).textContent.trim();
   assert(/^One comp is too few to tell if the ARV is supported\. \$229,900 is 3% below your only comp\.$/.test(verdict()), "v154: one line says what they mean for the ARV, and that one house is too few");
   assert(!/Average sale per sq ft/.test(doc.querySelector(".cmp").textContent), "no average per sq ft that leaves the size out");
@@ -202,15 +202,15 @@ const assert1 = (c, msg) => {
   await until(() => rec().querySelector("[data-sale]"));
   const sold = () => [...rec().querySelectorAll("[data-sale]")];
   const saleOf = (a) => sold().find((r) => r.textContent.includes(a));
-  assert(/7 more sales in the last 12 months/.test(rec().textContent) && !saleOf("5244") && !saleOf("5116") && !saleOf("77 Far") && !saleOf("5162"), "within half a mile and a year, without this house and the comps already here");
+  assert(/7 sales to add, last 12 months/.test(rec().textContent) && !saleOf("5244") && !saleOf("5116") && !saleOf("77 Far") && !saleOf("5162"), "within half a mile and a year, without this house and the comps already here");
   assert(/75% of the time, in 184,804 pairs/.test(doc.querySelector(".cmp-rule").textContent), "the size rule with what was measured");
-  assert(/Recorded/.test(rowOf("5244").querySelector(".cmp-ok").textContent) && !/Found online/.test(rowOf("5244").textContent) && /Found online/.test(rowOf("3113").textContent), "a comp found online that the state recorded at the same price says so");
-  assert(/23% smaller, so its price per sq ft runs high/.test(rowOf("5244").textContent) && /\$238,000 at this size/.test(rowOf("5244").textContent) && /on a pond/.test(rowOf("5244").textContent), "its size, its price at this house's size, and the pond behind it");
+  assert(/^Price confirmed by the state$/.test(rowOf("5244").querySelector(".cmp-ok").textContent) && !/Found online/.test(rowOf("5244").textContent) && /Found online/.test(rowOf("3113").textContent), "a comp found online that the state recorded at the same price says so");
+  assert(/23% smaller \(price adjusted\)/.test(rowOf("5244").textContent) && /\$238,000 at this size/.test(rowOf("5244").textContent) && /on a pond/.test(rowOf("5244").textContent), "its size, its price at this house's size, and the pond behind it");
   assert(/Bought 03\/02\/2026 for \$120,000, likely renovated/.test(saleOf("5120").textContent) && /\$241,000/.test(saleOf("5120").textContent), "a house bought cheap half a year before: likely renovated");
   assert(/Resold 11\/05\/2026 for \$245,000/.test(saleOf("5130").textContent) && /likely before a rehab/.test(saleOf("5130").textContent) && sold().indexOf(saleOf("5130")) > sold().indexOf(saleOf("5120")), "one resold for much more: sold before its rehab, and lower in the list");
   assert(/Its size isn't on record/.test(saleOf("5140").textContent) && /doesn't fit its recorded size/.test(saleOf("5150").textContent) && !/sq ft,/.test(saleOf("5150").textContent), "a newer house, and one whose price can't fit its old size, without a size");
-  assert(/The 8 sales here that are like this house, with the ones already in your comps and from the last two years because one year has too few, make the estimate By the recorded sales nearby above: a fixed-up house like this one would likely sell for about \$238,000, and half land between \$237,000 and \$239,000/.test(rec().textContent) && /^More sales nearby to add/.test(rec().textContent), "one year has too few similar sales to say what it would sell for, so two are read, and it says so");
-  assert(/^By the recorded sales nearby\$238,000\$237,000 to \$239,000 by 8 similar sales$/.test(kpi(1)) && /3% below the selected comps, 3% below the recorded sales$/.test(kpi(2)), "the two estimates side by side, and the ARV against each");
+  assert(/The 8 sales here that are like this house, with the ones already in your comps and from the last two years because one year has too few, make the estimate Value from the state's recorded sales above: a fixed-up house like this one would likely sell for about \$238,000, and half land between \$237,000 and \$239,000/.test(rec().textContent) && /^Other recorded sales nearby/.test(rec().textContent), "one year has too few similar sales to say what it would sell for, so two are read, and it says so");
+  assert(/^Value from the state's recorded sales\$238,000\$237,000 to \$239,000 by 8 similar sales$/.test(kpi(1)) && /3% below your comps, 3% below the recorded sales$/.test(kpi(2)), "the two estimates side by side, and the ARV against each");
   assert(/^The ARV is supported\. \$229,900 is 3% below your only comp and 3% below the recorded sales\.$/.test(verdict()) && doc.querySelector(".cmp-verdict.ok"), "v154: the recorded sales agree: supported");
   const near6 = [200, 210, 220, 230, 240, 250, 260, 270, 280].map((v) => ({ g: { v: "fair" }, worth: v * 1000, s: { sqft: 1500, year: 2000 } }));
   const R = t.win.slRange([...near6, { g: { v: "weak" }, worth: 9e5, s: { sqft: 1500 } }, { g: { v: "fair" }, worth: 9e5, s: { sqft: 1500, later: {} } }, { g: { v: "fair" }, worth: 9e5, s: { sqft: 3000 } }], { sqft: 1500, year: 2001 }, { rules: { fixed_up: { at: [0.5, 0.75, 0.9], n: 1604 } } });
@@ -221,7 +221,7 @@ const assert1 = (c, msg) => {
   assert(/In Sample Trails, no clear difference in the last 2 years/.test(water().textContent) && /On the water \(3\)/.test(water().textContent) && /Not on the water \(4\)/.test(water().textContent) && /ponds up to 5 acres made no clear difference, lakes over 5 acres added about 15%/.test(water().textContent), "the water: one sale in a year is too few, so two years are compared, in the same subdivision");
   await click(saleOf("5120").querySelector(".cmp-add"));
   assert(rows().length === 3 && !saleOf("5120") && /likely renovated/.test(rowOf("5120").textContent) && /1,500 sq ft/.test(rowOf("5120").textContent) && /— \/ —|—/.test(rowOf("5120").textContent), "one click adds it to the comps, and takes it off the list");
-  assert(/^By the recorded sales nearby\$238,000\$237,000 to \$239,000 by 8 similar sales$/.test(kpi(1)) && /The 8 sales here that are like this house, with the ones already in your comps and from the last two years/.test(rec().textContent), "v154: and it still counts in the recorded sales' estimate, which doesn't move");
+  assert(/^Value from the state's recorded sales\$238,000\$237,000 to \$239,000 by 8 similar sales$/.test(kpi(1)) && /The 8 sales here that are like this house, with the ones already in your comps and from the last two years/.test(rec().textContent), "v154: and it still counts in the recorded sales' estimate, which doesn't move");
   await click(rowOf("5120").querySelector('[aria-label^="Remove"]'));
   await wait(4);
   // the same house or not
@@ -272,7 +272,7 @@ const assert1 = (c, msg) => {
   await setVal(field("Notes", form()), "Same street");
   await click(btn(/^Save$/, form()));
   await until(() => rowOf("5301") && match("5301") === "Strong" && !/Checking/.test(doc.querySelector(".cmp-houses").textContent));
-  assert(!form() && rows().length === 3 && rows()[0] === rowOf("5301") && /1-car garage.*Same street.*Strong19 of 19 checked.*under 0\.1 mi.*\$240,000.*11\/20\/2026.*1,500 sq ft.*\$160.*3 \/ 2.*built 2003/.test(rows()[0].textContent) && !/Found online/.test(rows()[0].textContent), "a house added by hand: a strong match, first in the table");
+  assert(!form() && rows().length === 3 && rows()[0] === rowOf("5301") && /1-car garage.*Same street.*Strong19 of 19 facts known.*under 0\.1 mi.*\$240,000.*11\/20\/2026.*1,500 sq ft.*\$160.*3 \/ 2.*built 2003/.test(rows()[0].textContent) && !/Found online/.test(rows()[0].textContent), "a house added by hand: a strong match, first in the table");
   await click(rows()[0].querySelector(".cmp-v"));
   const ck = doc.querySelector(".cmp-ck").textContent;
   assert(/Garage1 car, attachedthis house: 2 cars, attached/.test(ck) && /SubdivisionSample Trailsthis house: Sample Trails/.test(ck) && /Road between themNone/.test(ck) && /Days on market12/.test(ck), "every check, next to this house");
@@ -334,7 +334,7 @@ const assert1 = (c, msg) => {
   await addComp("5172 Sample Drive", 235000, "2026-02-11", 2100);
   await click(btn(/^Save$/, form()));
   await until(() => rowOf("5172") && /the county had 1,584 sq ft/.test(rowOf("5172").textContent));
-  assert(/2,100 sq ft/.test(rowOf("5172").textContent) && /Recorded/.test(rowOf("5172").textContent), "a listing's size far from the county's: both are shown, next to the green Recorded");
+  assert(/2,100 sq ft/.test(rowOf("5172").textContent) && /Price confirmed by the state/.test(rowOf("5172").textContent), "a listing's size far from the county's: both are shown, next to the green Price confirmed by the state");
   await click(btn(/^use it$/, rowOf("5172")));
   assert(/1,584 sq ft/.test(rowOf("5172").textContent) && !/the county had/.test(rowOf("5172").textContent), "one click takes the county's");
   await addComp("5172 Sample Dr", 236000, "2026-02-20", 1584);

@@ -14,7 +14,9 @@ function cardRows(s, today) {
   if (st === "analyzing")
     return [
       profitRow(s),
-      ["Buy / ARV", `${fmtK(s.pp)} / ${fmtK(s.arv)}`],
+      // v155: a line for each number: two of them side by side broke in the middle of the card
+      ["Purchase", fmtK(s.pp)],
+      ["ARV", fmtK(s.arv)],
       s.oa ? ["Last offer", `${fmt(s.oa)}${s.os ? `, ${s.os}` : ""}`] : ["Source", s.src || "—"],
     ];
   if (st === "contract") {
@@ -41,7 +43,8 @@ function cardRows(s, today) {
     return [
       ["Actual profit", s.ap != null ? fmt(s.ap) : "—", s.ap > 0 ? T.green : T.red, s.nf ? "not final" : ""],
       ["vs plan", v != null ? (v >= 0 ? "+" : "") + fmt(v) : "—", v != null ? (v >= 0 ? T.green : T.red) : null],
-      ["Sold", `${fmtDate(s.sd)}${months != null ? `, ${months.toFixed(1)} mo` : ""}`],
+      ["Sold", fmtDate(s.sd)],
+      ...(months != null ? [["Held", `${months.toFixed(1)} months`]] : []),
     ];
   }
   if (st === "dead")
@@ -62,7 +65,6 @@ function DealCard({ d, today, onOpen }) {
         <div className="dc-foot">Reading…</div>
       </div>
     );
-  const meta = stageMeta(s.st);
   const att = d.att;
   const spentPct = s.rb > 0 ? Math.round(((s.rsp || 0) / s.rb) * 100) : null;
   // rehab time counts from the actual start; before that, the days since closing are waiting time
@@ -73,32 +75,29 @@ function DealCard({ d, today, onOpen }) {
   const red = att.some((a) => a.lvl === "red");
   return (
     <button onClick={() => onOpen(d.f)} className="deal-card" style={stageVars(s.st)}>
+      {/* v155: the column's title says the stage; the card's own room is for the name and the grade */}
       <div className="dc-top">
-        <span className="dc-stage">
-          <i style={{ background: meta.color }} />
-          {meta.label}
+        <span className="dc-street">{d.street}</span>
+        <span className={"dc-grade " + gradeTone(dealGrade(s))} title={s.fgr ? `The forecast's grade; the plan it was bought on: ${dealPlanGrade(s) === "REJECT" ? "Reject" : dealPlanGrade(s)}` : "Deal grade"}>
+          {dealGrade(s) === "REJECT" ? "Reject" : dealGrade(s)}
         </span>
+      </div>
+      <div className="dc-id">
+        <div className="dc-city">
+          {d.city || " "}
+          {d.dup && <DupTag />}
+        </div>
         {att.length > 0 && (
           <span className={"dc-alert" + (red ? " red" : "")} title={att.map((a) => a.text).join("\n")}>
             {att.length} {att.length === 1 ? "alert" : "alerts"}
           </span>
         )}
-        <span className={"dc-grade " + gradeTone(dealGrade(s))} title={s.fgr ? `The forecast's grade; the plan it was bought on: ${dealPlanGrade(s) === "REJECT" ? "Reject" : dealPlanGrade(s)}` : "Deal grade"}>
-          {dealGrade(s) === "REJECT" ? "Reject" : dealGrade(s)}
-        </span>
-      </div>
-      <div style={{ minWidth: 0 }}>
-        <div className="dc-street">{d.street}</div>
-        <div className="dc-city">
-          {d.city || " "}
-          {d.dup && <DupTag />}
-        </div>
       </div>
       {s.st === "rehab" ? (
         <div className="dc-rows">
           <div className="dc-meter">
             <div className="dc-row">
-              <span>Budget used</span>
+              <span>Budget</span>
               <b style={{ color: spentPct > 110 ? T.red : spentPct > 100 ? T.amber : undefined }}>
                 {spentPct != null ? `${fmtK(s.rsp || 0)} of ${fmtK(s.rb)}` : "—"}
               </b>
@@ -147,7 +146,7 @@ function DealCard({ d, today, onOpen }) {
       )}
       <div className="dc-foot">
         Updated {d.f.modifiedTime ? fmtDateShort(isoOf(new Date(d.f.modifiedTime))) : "—"}
-        {u && (u.displayName || u.emailAddress) ? ` by ${u.displayName || nameOnly(u.emailAddress)}` : ""}
+        {u && (u.displayName || u.emailAddress) ? `, ${String(u.displayName || nameOnly(u.emailAddress)).split(/\s+/)[0]}` : ""}
       </div>
     </button>
   );

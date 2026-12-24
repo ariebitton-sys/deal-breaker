@@ -567,7 +567,7 @@ function cmpGrade(h, c, x) {
     const d = num(c.sqft) / num(h.sqft) - 1;
     const n = Math.round(Math.abs(d) * 100);
     const sz = (f) => `${ft(f.sqft)}${f.sqftBase ? ", may include the basement" : ""}`;
-    add("sqft", "Square feet", sz(h), sz(c), n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 6 : n <= 30 ? 12 : 22, n <= 10 ? "" : `${n}% ${d > 0 ? "bigger" : "smaller"}, so its price per sq ft runs ${d > 0 ? "low" : "high"}`, n > 25);
+    add("sqft", "Square feet", sz(h), sz(c), n <= 10 ? "ok" : "warn", n <= 10 ? 0 : n <= 20 ? 6 : n <= 30 ? 12 : 22, n <= 10 ? "" : `${n}% ${d > 0 ? "bigger" : "smaller"} (price adjusted)`, n > 25);
   }
   if (!both(num(h.lot), num(c.lot))) add("lot", "Lot", ft(h.lot), ft(c.lot), "na");
   else {

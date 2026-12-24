@@ -560,7 +560,9 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   const update = (id, c) => run((cur) => cur.map((x) => (x.id === id ? { ...x, ...c, updatedAt: stamp() } : x)), `${ctLabel(c)} updated`);
   const remove = (c) => {
     const n = onProjects(c).length;
-    if (!window.confirm(`Remove ${ctLabel(c)} from the team's contacts?${n ? ` The ${n === 1 ? "project keeps its" : `${n} projects keep their`} copy.` : ""}`)) return;
+    // v155: their own documents (insurance, W-9) are on this record, so they go with it
+    const docs = (c.docs || []).length;
+    if (!window.confirm(`Remove ${ctLabel(c)} from the team's contacts?${n ? ` The ${n === 1 ? "project keeps its" : `${n} projects keep their`} copy.` : ""}${docs ? ` ${docs === 1 ? "The document" : `The ${docs} documents`} on their page ${docs === 1 ? "goes" : "go"} too. Undo brings everything back.` : ""}`)) return;
     run((cur) => cur.filter((x) => x.id !== c.id), `${ctLabel(c)} removed`);
   };
   const addOrphans = (os) =>
@@ -714,7 +716,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
             <span className="dp-ico t-amber">
               <Icon name="briefcase" size={18} stroke={2} />
             </span>
-            On projects, not in the directory
+            On projects, not in Team contacts yet
             <span className="dcard-r">{busy ? `Reading the projects… ${busy.done} of ${busy.total}` : `${orphans.length}`}</span>
             {orphans.length > 1 && (
               <button className="dcard-link" onClick={() => addOrphans(orphans)} disabled={saving}>
@@ -1420,7 +1422,7 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
       (!qq || [r.text, r.address, ...(r.changes || []).map((c) => c.text)].some((v) => String(v || "").toLowerCase().includes(qq))),
   );
   const projects = [...new Map(all.filter((r) => r.fid).map((r) => [r.fid, r.address])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
-  const dayLabel = (d) => (d === today ? "Today" : d === addDaysISO(today, -1) ? "Yesterday" : new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: d.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric" }));
+  const dayLabel = (d) => (d === today ? "Today" : d === addDaysISO(today, -1) ? "Yesterday" : fmtDay(d));
   const time = (iso) => {
     const d = new Date(iso);
     return isNaN(d) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });

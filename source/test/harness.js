@@ -149,7 +149,7 @@ const GEO_FIXTURE = {
     "gis.indy.gov/SolidWaste": [{ HAULER: "LRS", DISTRICT: 7, DAY_: "TUESDAY" }],
   },
 };
-async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research, briefs, flip, videoCheck } = {}) {
+async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit, url, stay, open, records, version, research, briefs, flip, videoCheck, phone } = {}) {
   const gis = { requests: 0, hints: [], fail: null, expiresIn: 3599, ...(gisInit || {}) };
   const G = geo || GEO_FIXTURE;
   const geoCalls = [];
@@ -173,6 +173,9 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
         disconnect() {}
       };
       win.scrollTo = () => {};
+      Object.defineProperty(win, "innerWidth", { value: phone ? 390 : 1440, configurable: true, writable: true });
+      // v155: a phone's width (the screens that are laid out differently there ask for it)
+      if (phone) win.matchMedia = (q) => ({ media: q, matches: /max-width:\s*640px/.test(q), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
       win.confirm = () => true;
       win.alert = () => {};
       win.open = open || (() => {});
@@ -332,11 +335,16 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
     await click(st);
     return doc.querySelector(".stp");
   };
+  // v155: a deal saves itself, and Save deal shows only when it can't. Ctrl+S saves at any time.
+  const saveKey = async () => {
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true }));
+    await settle();
+  };
   const modal = () => {
     const ms = [...doc.querySelectorAll("div")].filter((d) => d.style.position === "fixed" && d.style.zIndex === "300");
     return ms[ms.length - 1] || null;
   };
   await settle(10);
-  return { dom, win, doc, errors, anthropicCalls, geoCalls, gis, settle, sleep, text, btn, click, setVal, field, modal, nav, dash, stagePanel };
+  return { dom, win, doc, errors, anthropicCalls, geoCalls, gis, settle, sleep, text, btn, click, setVal, field, modal, nav, dash, stagePanel, saveKey };
 }
 module.exports = { boot, makeDrive, GEO_FIXTURE };

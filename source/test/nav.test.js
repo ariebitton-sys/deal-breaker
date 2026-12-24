@@ -184,7 +184,7 @@ const mk = (address, stage, extra) => ({
   assert(/Gamma comps\.pdf/.test(t.text()) && /Agent CMA/.test(t.text()) && (t.text().match(/Gamma comps\.pdf/g) || []).length === 1, "Comps (2) opens Documents with both comps, no duplicate");
   await t.click(nav(/^Flip analysis$/));
   assert(![...t.doc.querySelectorAll(".grp-head, .grp")].some((g) => /Map, Zillow, photos and comps/.test(g.textContent)), "Flip analysis has no Property section");
-  await t.click(t.btn("Save deal"));
+  await t.saveKey();
   await t.sleep(30); await t.settle(10);
   const saved = JSON.parse(drive.files[gid].content);
   assert(saved.photosUrl === "https://photos.app.goo.gl/abc" && (saved.cmaFiles || []).length === 0, "saved: photos link, old comps list emptied");

@@ -228,7 +228,7 @@ function DocTypeChooser({ name, guess, onPick, onCancel, stage }) {
     </div>
   );
 }
-function DocDropzone({ stage, src, analysesCount, onRead, onOpenSource, onShowDocs }) {
+function DocDropzone({ stage, src, analysesCount, onRead, onOpenSource, onShowDocs, phone }) {
   const [drag, setDrag] = useState(false);
   const [pending, setPending] = useState(null); // { file, guess }
   const fileRef = useRef(null);
@@ -269,9 +269,9 @@ function DocDropzone({ stage, src, analysesCount, onRead, onOpenSource, onShowDo
           <Icon name="download" size={18} />
         </span>
         <div className="xd-drop-txt">
-          <b>Drop HUD-1, SOW, or Contractor Invoice here to auto-parse entries</b>
+          <b>{phone ? "Choose a HUD-1, a SOW or an invoice" : "Or drop a HUD-1, a SOW or an invoice here"}</b>
           <span>
-            PDF or photo.{" "}
+            Claude reads it and you approve each line. PDF or photo.{" "}
             <button className="link-btn" onClick={() => fileRef.current && fileRef.current.click()}>
               Browse files
             </button>
@@ -669,7 +669,9 @@ function EntryRow({ a, src, child, itemsOpen, toks, onOpen, onDelete, onToggleIt
       >
         <div className="lg-main">
           <span className="lg-title">
-            <Hl text={title} toks={toks} />
+            <span className="lg-tt">
+              <Hl text={title} toks={toks} />
+            </span>
           </span>
           <span className="lg-meta">
             <span>{a.date ? fmtDate(a.date) : "No date"}</span>
@@ -1170,12 +1172,10 @@ function AddExpenseRow({ onAdd, defaultCat, dupOf, onOpen }) {
     put(e);
   };
   const enter = (e) => e.key === "Enter" && add();
+  // v155: two rows, in the order they're filled: at 1280 the description had 20 pixels to be typed in
   return (
     <React.Fragment>
     <div className="ledger-add-row">
-      <button onClick={add} className="lg-add-btn" aria-label="Add expense" title="Add to the ledger (Enter)">
-        <Icon name="plus" size={15} stroke={2.2} />
-      </button>
       <input type="date" value={d.date} onChange={(e) => setD({ ...d, date: e.target.value })} title="Expense date" aria-label="Expense date" />
       <select value={d.cat} onChange={(e) => setD({ ...d, cat: e.target.value })} aria-label="Category">
         {ACTUAL_CATS.map((c) => (
@@ -1184,7 +1184,6 @@ function AddExpenseRow({ onAdd, defaultCat, dupOf, onOpen }) {
           </option>
         ))}
       </select>
-      <input placeholder="Description" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} onKeyDown={enter} />
       <input
         ref={amtRef}
         type="number"
@@ -1199,6 +1198,10 @@ function AddExpenseRow({ onAdd, defaultCat, dupOf, onOpen }) {
       />
       <button className={"lg-paid-tog" + (d.unpaid ? " unpaid" : "")} onClick={() => setD({ ...d, unpaid: !d.unpaid })} aria-pressed={!!d.unpaid} title="Switch between paid and not paid yet">
         {d.unpaid ? "Not paid" : "Paid"}
+      </button>
+      <input placeholder="Description" className="lg-in-desc" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} onKeyDown={enter} />
+      <button onClick={add} className="lg-add-btn" aria-label="Add expense" title="Add to the ledger (Enter)">
+        <Icon name="plus" size={15} stroke={2.2} /> Add
       </button>
     </div>
     {need && <div className="lg-need" role="alert">Enter the amount to add it.</div>}
@@ -1902,22 +1905,46 @@ function ExpensesDocs(p) {
   );
   const winEntry = win && win.id != null ? actuals.find((x) => x.id === win.id) : null;
   const purchaseGroup = ledgerRows(sorted).find((r) => r.group);
+  // v155: adding comes first and the list right after it (on a phone the list started two and a half screens down: under
+  // the numbers, the drop zone and the project manager's payments, which now follow it)
+  const phone = usePhone();
+  const [adding, setAdding] = useState(""); // on a phone, which of the two buttons is open: "line" | "doc"
+  const [allRows, setAllRows] = useState(false);
+  const picking = eff || toks.length || onlyUnpaid;
+  const capped = phone && !allRows && !picking && rows.length > 12;
+  const posLink = p.position && (
+    <button className="link-btn xd-pos" onClick={() => setPosOpen(true)}>
+      Position today <Icon name="chevron" size={13} />
+    </button>
+  );
+  const addTab = (k, icon, l) => (
+    <button className={"xd-add-b" + (k === "line" ? " main" : "") + (adding === k ? " on" : "")} aria-expanded={adding === k} onClick={() => setAdding(adding === k ? "" : k)}>
+      <Icon name={adding === k ? "x" : icon} size={16} stroke={2.2} /> {l}
+    </button>
+  );
   return (
+    <React.Fragment>
+    {!phone && p.strip}
     <div className="xd">
       <div className="xd-main">
-        <DocDropzone stage={stage} src={src} analysesCount={(mgmt.analyses || []).length} onRead={read} onOpenSource={(k) => setViewer({ kind: k })} onShowDocs={showDocs} />
-        {p.pmPanel}
+        <section className={"xd-add no-print" + (phone ? " ph" : " dcard")} aria-label="Add expenses">
+          {phone && (
+            <div className="xd-add-tabs">
+              {addTab("line", "plus", "Add expense")}
+              {addTab("doc", "file", "Read a document")}
+            </div>
+          )}
+          {(!phone || adding === "line") && <AddExpenseRow onAdd={add} defaultCat={eff === PM_CAT ? "Services" : eff || undefined} dupOf={(e) => dupEntry(actuals, e)} onOpen={(id) => setWin({ id })} />}
+          {(!phone || adding === "doc") && <DocDropzone phone={phone} stage={stage} src={src} analysesCount={(mgmt.analyses || []).length} onRead={read} onOpenSource={(k) => setViewer({ kind: k })} onShowDocs={showDocs} />}
+        </section>
         <section className="dcard xd-ledger">
           <div className="dcard-h">
             <Icon name="receipt" /> Ledger
-            {p.position && (
-              <button className="link-btn xd-pos" onClick={() => setPosOpen(true)}>
-                Position today <Icon name="chevron" size={13} />
-              </button>
-            )}
+            {!(phone && actuals.length) && posLink}
             <span className="dcard-r">
               {list.length !== actuals.length ? `${list.length} of ` : ""}
               {actuals.length} {actuals.length === 1 ? "entry" : "entries"}
+              {actuals.length > 0 && <b className="xd-sum">{fmt(picking ? listTotal : actualsTotal)}</b>}
             </span>
           </div>
           {actuals.length > 0 && (
@@ -1936,6 +1963,7 @@ function ExpensesDocs(p) {
                   Search all projects
                 </button>
               )}
+              {phone && posLink}
               <div className="lg-chips" role="group" aria-label="Filter by category">
                 <button className={"lg-chip" + (!eff ? " on" : "")} onClick={() => setFilter(null)} aria-pressed={!eff}>
                   All <em>{chipBase.length}</em>
@@ -1956,7 +1984,6 @@ function ExpensesDocs(p) {
               </div>
             </div>
           )}
-          <AddExpenseRow onAdd={add} defaultCat={eff === PM_CAT ? "Services" : eff || undefined} dupOf={(e) => dupEntry(actuals, e)} onOpen={(id) => setWin({ id })} />
           <EmdFix actuals={actuals} mgmt={mgmt} setActuals={setActuals} />
           {actuals.length === 0 ? (
             <div className="dcard-empty">No expenses logged yet. Drop a closing statement or an invoice above, or add a line.</div>
@@ -1971,7 +1998,7 @@ function ExpensesDocs(p) {
             </div>
           ) : (
             <div className="lg-list">
-              {rows.map((r) =>
+              {(capped ? rows.slice(0, 10) : rows).map((r) =>
                 r.group ? (
                   <div key={r.id} className={"lg-group" + (openGroups[r.id] ? " open" : "")}>
                     <div className="ledger-row lg-parent" role="button" tabIndex={0} onClick={() => setWin({ group: true })} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && setWin({ group: true })} title="Open the purchase">
@@ -2008,12 +2035,17 @@ function ExpensesDocs(p) {
                   rowFor(r.entry, false)
                 ),
               )}
+              {capped && (
+                <button className="link-btn lg-more" onClick={() => setAllRows(true)}>
+                  Show the other {rows.length - 10} lines
+                </button>
+              )}
             </div>
           )}
           {actuals.length > 0 && (
             <div className="lg-total">
               <span>{toks.length ? `${list.length} matching ${list.length === 1 ? "entry" : "entries"}` : onlyUnpaid ? "Not paid yet" : eff ? `${catShort(eff)} total` : unpaidN > 0 ? "Total recorded" : "Total spent"}</span>
-              <b>{fmt(eff || toks.length || onlyUnpaid ? listTotal : actualsTotal)}</b>
+              <b>{fmt(picking ? listTotal : actualsTotal)}</b>
             </div>
           )}
           {actuals.length > 0 && unpaidN > 0 && !onlyUnpaid && !eff && !toks.length && (
@@ -2023,6 +2055,8 @@ function ExpensesDocs(p) {
             </div>
           )}
         </section>
+        {phone && p.strip}
+        {p.pmPanel}
         <RehabLines
           P={P}
           actuals={actuals}
@@ -2113,6 +2147,7 @@ function ExpensesDocs(p) {
           );
         })()}
     </div>
+    </React.Fragment>
   );
 }
 

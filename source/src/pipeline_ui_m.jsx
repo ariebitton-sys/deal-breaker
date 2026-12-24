@@ -249,6 +249,8 @@ function fcMain(ctx) {
 // what selling 30 days later costs, in interest and holding
 const fcMonthCost = (ctx, { sc, f }) => f.profit - fcCompute({ ...sc, price: f.price, saleDate: addDaysISO(f.saleDate, 30) }, ctx).profit;
 // where the forecast's price and date come from, for the screens that show only the result
+// v155: a scenario's name says what it is ("400K, plan $72,655" read like a second number)
+const fcScen = (name) => (name === "buyer's contract" ? "the buyer's contract" : `“${name}” scenario`);
 const fcSource = (mgmt, sc) => (sc.buyer ? "buyer's contract" : Array.isArray(mgmt.scenarios) && mgmt.scenarios.length ? sc.name || "" : "");
 
 // v151: what a sold deal's profit is still missing: it's final once nothing is. inputs: the deal's analysis.

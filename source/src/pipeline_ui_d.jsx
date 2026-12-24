@@ -168,7 +168,7 @@ function DocSourcePicker({ source, onSource, connected, driveApi, dealDocs }) {
               onKeyDown={(e) => e.key === "Enter" && useLink()}
               style={{ ...inSt(), fontSize: "calc(13px * var(--fs, 1))" }}
             />
-            <button onClick={useLink} disabled={!link.trim()} style={{ ...smallBtn(link.trim() ? T.violet : T.glass, link.trim() ? "#fff" : T.txtMute), whiteSpace: "nowrap" }}>
+            <button onClick={useLink} disabled={!link.trim()} style={{ ...smallBtn(link.trim() ? T.go : T.glass, link.trim() ? "#fff" : T.txtMute), whiteSpace: "nowrap" }}>
               Use link
             </button>
           </div>
@@ -581,7 +581,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
               <button
                 onClick={run}
                 disabled={!source}
-                style={{ ...bs(source ? T.violet : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}
+                style={{ ...bs(source ? T.go : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}
               >
                 Read statement
               </button>
@@ -807,7 +807,7 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
             <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
               Close
             </button>
-            <button onClick={apply} disabled={!canApply} style={{ ...bs(canApply ? T.violet : T.glass, canApply ? "#fff" : T.txtMute), border: "none", cursor: canApply ? "pointer" : "not-allowed" }}>
+            <button onClick={apply} disabled={!canApply} style={{ ...bs(canApply ? T.go : T.glass, canApply ? "#fff" : T.txtMute), border: "none", cursor: canApply ? "pointer" : "not-allowed" }}>
               {costLines.length ? `Apply ${costLines.length} line${costLines.length === 1 ? "" : "s"}` : "Apply"}
             </button>
           </div>
@@ -1417,7 +1417,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
               Cancel
             </button>
             {apiKey && (
-              <button onClick={run} disabled={!source} style={{ ...bs(source ? T.violet : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}>
+              <button onClick={run} disabled={!source} style={{ ...bs(source ? T.go : T.glass, source ? "#fff" : T.txtMute), border: "none", cursor: source ? "pointer" : "not-allowed" }}>
                 Read the document
               </button>
             )}
@@ -1512,7 +1512,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
             <button onClick={onClose} style={bs(T.glass, T.txtDim)}>
               Close
             </button>
-            <button onClick={apply} disabled={!nPk} style={{ ...bs(T.violet, "#fff"), border: "none" }}>
+            <button onClick={apply} disabled={!nPk} style={{ ...bs(T.go, "#fff"), border: "none" }}>
               Apply
             </button>
           </div>
