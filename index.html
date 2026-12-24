@@ -952,6 +952,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}
 .util-prov b{display:block}
 .util-prov>span{display:inline;font-size:calc(13px*var(--fs,1));color:var(--soft);line-height:1.5}
 .util-prov .util-actions{display:inline;margin-left:8px}
+.util-prov .link-btn{display:inline;text-align:left}
 .util-links{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .util-table td{padding:9px 12px}
 .util-table th{padding:8px 12px}
@@ -17226,7 +17227,7 @@ function makeUtilItem(type, name, source, extra) {
   return {
     type,
     id: d ? d.id : name ? "x-" + utilSlug(name) : "",
-    name: d ? d.name : name ? titleCase(name) : "",
+    name: d ? d.name : name ? utilNice(name) : "",
     source,
     // "map" | "city" | "manual"
     confirmed: false,
@@ -17237,11 +17238,13 @@ function makeUtilItem(type, name, source, extra) {
     note: extra && extra.note || ""
   };
 }
+// v154: the maps' names as people write them: "JOHNSON COUNTY RURAL E M C", "TOWN OF X - (IN)"
+const utilNice = name => titleCase(String(name || "").replace(/\s*-?\s*\((?:IN|OH)\)\s*$/i, "")).replace(/\bRural E ?M ?C\b/i, "REMC").replace(/\bE M C\b/, "EMC");
 const dirById = id => UTILITY_DIR.find(d => d.id === id) || null;
 // "CLEVELAND ELECTRIC ILLUM CO" → "The Illuminating Company (FirstEnergy)"
 const dirName = (type, name, state) => {
   const d = name ? dirFor(type, name, state) : null;
-  return d ? d.name : titleCase(name);
+  return d ? d.name : utilNice(name);
 };
 function ruleItem(type, rule, state) {
   if (!rule || !rule.dir && !rule.name) return null;
@@ -17505,11 +17508,14 @@ function mergeUtilities(old, fresh) {
     kept,
     changed
   };
+  // v154: the deal's address is another house now: what the maps said about the first one isn't carried over
+  const moved = !!(old.address && fresh.address) && !slSameAt(old.address, fresh.address);
   const items = fresh.items.map(f => {
     const o = old.items.find(x => x.type === f.type);
     if (!o || !o.name) return f;
     const acct = String(o.account || "").trim();
     const mine = o.source === "manual" || !!o.confirmed || !!acct;
+    if (moved && !mine) return f;
     if (mine) kept.push(o);
     if (f.name && (f.id === o.id || f.name.toLowerCase() === o.name.toLowerCase())) return {
       ...f,
@@ -35061,7 +35067,7 @@ function prOhio(x, county) {
 }
 function prIndiana(x, county) {
   return prBase("IndianaMap parcels", {
-    address: prTitle(prJoin(x.prop_add + ",", x.prop_city + ",", x.prop_state, x.prop_zip)),
+    address: prTitle(prJoin(x.prop_add + ",", x.prop_city + ",", x.prop_state || "IN", x.prop_zip)),
     county,
     type: x.dlgf_prop_class_code ? `Class ${x.dlgf_prop_class_code}` : "",
     parcel: x.parcel_id || x.local_id || "",
@@ -35318,7 +35324,7 @@ function PublicRecords({
     className: "pr-none"
   }, "No owner in these records."), /*#__PURE__*/React.createElement("div", {
     className: "pr-h"
-  }, "Parcel"), row("Parcel ID", rec.parcel), row("State parcel ID", rec.stateParcel), row("County", rec.county), row("Township", rec.township), row("Zoning", rec.zoning), row("Subdivision", rec.subdivision), row("School district", rec.school), row("Legal description", rec.legal)), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, "Parcel"), row("Parcel ID", rec.parcel), row("State parcel ID", String(rec.stateParcel || "").replace(/\D/g, "") === String(rec.parcel || "").replace(/\D/g, "") ? "" : rec.stateParcel), row("County", rec.county), row("Township", rec.township), row("Zoning", rec.zoning), row("Subdivision", rec.subdivision), row("School district", rec.school), row("Legal description", rec.legal)), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "pr-h"
   }, "Value and taxes"), (rec.taxes || []).slice(0, 3).map(x => row(x.year ? `${x.year} tax` : "Tax, a year", fmt(x.total))), row("Taxes not paid yet", num(rec.taxDue) > 0 ? fmt(num(rec.taxDue)) : ""), row("Foreclosure", rec.foreclosure ? "Yes, by the county's records" : ""), (rec.assessments || []).slice(0, 3).map(x => row(x.year ? `County value ${x.year}` : "County value", `${fmt(x.value)}${x.land ? ` (land ${fmt(x.land)})` : ""}`)), row("Tax abatement", rec.abatement), !(rec.taxes || []).length && !(rec.assessments || []).length && /*#__PURE__*/React.createElement("div", {
     className: "pr-none"
@@ -39999,8 +40005,7 @@ const hfSaid = f => f.said.map(s => `${HF_SAYS[s.from]} ${s.v}`).join(", ");
 function hfHere(mgmt, address) {
   const m = mgmt || {};
   const a = String(address || "").trim();
-  const zip = t => (t.match(/\b\d{5}\b(?!.*\b\d{5}\b)/) || [""])[0];
-  const other = x => !!(x && x.for && a) && String(x.for).trim().toLowerCase() !== a.toLowerCase() && !(slSame(slStreet(x.for), slStreet(a)) && zip(String(x.for)) === zip(a));
+  const other = x => !!(x && x.for && a) && String(x.for).trim().toLowerCase() !== a.toLowerCase() && !slSameAt(x.for, a);
   const [rec, web] = [other(m.records), other(m.research)];
   return rec || web ? {
     ...m,
@@ -40852,6 +40857,14 @@ function slSame(a, b) {
   if (a.suf && b.suf && a.suf !== b.suf) return false;
   const [x, y] = [a, b].map(s => [s.pre, s.post].filter(Boolean)).sort((p, q) => p.length - q.length);
   return x.length === 2 ? a.pre === b.pre && a.post === b.post : x.every(d => y.includes(d));
+}
+// two whole addresses of one house: the same street and unit, and the same zip (without one, the same city)
+const slZip = t => (String(t || "").match(/\b(\d{5})(?:-\d{4})?\W*$/) || ["", ""])[1];
+const slCity = t => prUp(String(t || "").split(",")[1]).replace(/\s*\d{5}.*$/, "");
+function slSameAt(a, b) {
+  if (!slSame(slStreet(a), slStreet(b))) return false;
+  if (slZip(a) && slZip(b)) return slZip(a) === slZip(b);
+  return !slCity(a) || !slCity(b) || slCity(a) === slCity(b);
 }
 // is this text the address of that house? The text can go on without a comma: "3456 W 56 ST  CLEVELAND 44102"
 function slIs(text, want) {

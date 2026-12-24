@@ -329,6 +329,14 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
   assert(F(here(read, "123 Sample Street, Cleveland, OH 44102"), "beds").v === 2 && here(read, "123 Sample St, Cleveland, OH 44102") === read, "the same house written another way: its facts stay");
   assert(F(here(read, "125 Sample St, Cleveland, OH 44102"), "beds").v === 0 && here(read, "123 Sample St, Cleveland, OH 44105").research === null && here(read, "9 Other Rd, Lakewood, OH 44107").found.baths === 2, "another house: what the county and the web said about the first one doesn't count");
 
+  const at = (x, y) => win.eval("slSameAt")(x, y);
+  assert(at("123 Sample St, Cleveland, OH 44102", "123 SAMPLE STREET, CLEVELAND, OH, 44102") && at("10152 Sample Ridge Dr, Indianapolis", "10152 Sample Ridge Dr, Indianapolis, IN 46229") && !at("123 Sample St, Cleveland, OH", "123 Sample St, Lakewood, OH") && !at("123 Sample St, Cleveland, OH 44102", "123 Sample St, Cleveland, OH 44105"), "one house: the street, and the zip or the city");
+  const mergeU = (x, y) => win.eval("mergeUtilities")(x, y).u.items.map((i) => i.name).join("|");
+  const was = { address: "123 Sample St, Cleveland, OH 44102", items: [{ type: "sewer", name: "NEORSD (Sewer District)", id: "neorsd", source: "city" }, { type: "gas", name: "My Gas Co", id: "x-my", source: "manual" }] };
+  const now = (address) => ({ address, items: [{ type: "sewer", name: "" }, { type: "gas", name: "CenterPoint Energy", id: "centerpoint-in", source: "map" }] });
+  assert(mergeU(was, now("9 Other Rd, Whiteland, IN 46184")) === "|My Gas Co" && mergeU(was, now("123 Sample Street, Cleveland, OH 44102")) === "NEORSD (Sewer District)|My Gas Co", "utilities: another house doesn't keep the first one's sewer company; what was typed by hand stays");
+  assert(win.eval("utilNice")("JOHNSON COUNTY RURAL E M C") === "Johnson County REMC" && win.eval("utilNice")("TOWN OF SAMPLE - (IN)") === "Town of Sample", "the maps' names, as people write them");
+
   console.log("9. The facts a brief gives");
   const bf = (m, sq, yr) => win.eval("briefFactsOf")(m.research || null, m.records || null, sq, yr, m);
   const f1 = bf(saved(idA).mgmt, 1500, 1950);

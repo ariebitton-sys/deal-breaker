@@ -1359,7 +1359,7 @@ function prOhio(x, county) {
 }
 function prIndiana(x, county) {
   return prBase("IndianaMap parcels", {
-    address: prTitle(prJoin(x.prop_add + ",", x.prop_city + ",", x.prop_state, x.prop_zip)),
+    address: prTitle(prJoin(x.prop_add + ",", x.prop_city + ",", x.prop_state || "IN", x.prop_zip)),
     county,
     type: x.dlgf_prop_class_code ? `Class ${x.dlgf_prop_class_code}` : "",
     parcel: x.parcel_id || x.local_id || "",
@@ -1554,7 +1554,7 @@ function PublicRecords({ address, rec, status, onRun, sqft, yearBuilt }) {
                 )}
                 <div className="pr-h">Parcel</div>
                 {row("Parcel ID", rec.parcel)}
-                {row("State parcel ID", rec.stateParcel)}
+                {row("State parcel ID", String(rec.stateParcel || "").replace(/\D/g, "") === String(rec.parcel || "").replace(/\D/g, "") ? "" : rec.stateParcel)}
                 {row("County", rec.county)}
                 {row("Township", rec.township)}
                 {row("Zoning", rec.zoning)}

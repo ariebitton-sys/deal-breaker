@@ -876,6 +876,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}
 .util-prov b{display:block}
 .util-prov>span{display:inline;font-size:calc(13px*var(--fs,1));color:var(--soft);line-height:1.5}
 .util-prov .util-actions{display:inline;margin-left:8px}
+.util-prov .link-btn{display:inline;text-align:left}
 .util-links{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .util-table td{padding:9px 12px}
 .util-table th{padding:8px 12px}

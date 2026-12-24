@@ -621,7 +621,7 @@ function makeUtilItem(type, name, source, extra) {
   return {
     type,
     id: d ? d.id : name ? "x-" + utilSlug(name) : "",
-    name: d ? d.name : name ? titleCase(name) : "",
+    name: d ? d.name : name ? utilNice(name) : "",
     source, // "map" | "city" | "manual"
     confirmed: false,
     account: "",
@@ -631,11 +631,13 @@ function makeUtilItem(type, name, source, extra) {
     note: (extra && extra.note) || "",
   };
 }
+// v154: the maps' names as people write them: "JOHNSON COUNTY RURAL E M C", "TOWN OF X - (IN)"
+const utilNice = (name) => titleCase(String(name || "").replace(/\s*-?\s*\((?:IN|OH)\)\s*$/i, "")).replace(/\bRural E ?M ?C\b/i, "REMC").replace(/\bE M C\b/, "EMC");
 const dirById = (id) => UTILITY_DIR.find((d) => d.id === id) || null;
 // "CLEVELAND ELECTRIC ILLUM CO" → "The Illuminating Company (FirstEnergy)"
 const dirName = (type, name, state) => {
   const d = name ? dirFor(type, name, state) : null;
-  return d ? d.name : titleCase(name);
+  return d ? d.name : utilNice(name);
 };
 function ruleItem(type, rule, state) {
   if (!rule || (!rule.dir && !rule.name)) return null;
@@ -837,11 +839,14 @@ function mergeUtilities(old, fresh) {
   const kept = [],
     changed = [];
   if (!old || !Array.isArray(old.items)) return { u: fresh, kept, changed };
+  // v154: the deal's address is another house now: what the maps said about the first one isn't carried over
+  const moved = !!(old.address && fresh.address) && !slSameAt(old.address, fresh.address);
   const items = fresh.items.map((f) => {
     const o = old.items.find((x) => x.type === f.type);
     if (!o || !o.name) return f;
     const acct = String(o.account || "").trim();
     const mine = o.source === "manual" || !!o.confirmed || !!acct;
+    if (moved && !mine) return f;
     if (mine) kept.push(o);
     if (f.name && (f.id === o.id || f.name.toLowerCase() === o.name.toLowerCase()))
       return { ...f, name: o.name, id: o.id, phone: (o.source === "manual" && o.phone) || f.phone || o.phone || "", account: o.account || "", confirmed: !!o.confirmed, source: o.source === "manual" ? "manual" : f.source };

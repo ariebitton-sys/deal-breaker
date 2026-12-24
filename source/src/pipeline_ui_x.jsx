@@ -348,8 +348,7 @@ const hfSaid = (f) => f.said.map((s) => `${HF_SAYS[s.from]} ${s.v}`).join(", ");
 function hfHere(mgmt, address) {
   const m = mgmt || {};
   const a = String(address || "").trim();
-  const zip = (t) => (t.match(/\b\d{5}\b(?!.*\b\d{5}\b)/) || [""])[0];
-  const other = (x) => !!(x && x.for && a) && String(x.for).trim().toLowerCase() !== a.toLowerCase() && !(slSame(slStreet(x.for), slStreet(a)) && zip(String(x.for)) === zip(a));
+  const other = (x) => !!(x && x.for && a) && String(x.for).trim().toLowerCase() !== a.toLowerCase() && !slSameAt(x.for, a);
   const [rec, web] = [other(m.records), other(m.research)];
   return rec || web ? { ...m, records: rec ? null : m.records, research: web ? null : m.research } : m;
 }

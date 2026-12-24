@@ -369,6 +369,14 @@ function slSame(a, b) {
   const [x, y] = [a, b].map((s) => [s.pre, s.post].filter(Boolean)).sort((p, q) => p.length - q.length);
   return x.length === 2 ? a.pre === b.pre && a.post === b.post : x.every((d) => y.includes(d));
 }
+// two whole addresses of one house: the same street and unit, and the same zip (without one, the same city)
+const slZip = (t) => (String(t || "").match(/\b(\d{5})(?:-\d{4})?\W*$/) || ["", ""])[1];
+const slCity = (t) => prUp(String(t || "").split(",")[1]).replace(/\s*\d{5}.*$/, "");
+function slSameAt(a, b) {
+  if (!slSame(slStreet(a), slStreet(b))) return false;
+  if (slZip(a) && slZip(b)) return slZip(a) === slZip(b);
+  return !slCity(a) || !slCity(b) || slCity(a) === slCity(b);
+}
 // is this text the address of that house? The text can go on without a comma: "3456 W 56 ST  CLEVELAND 44102"
 function slIs(text, want) {
   if (!want || !want.no || !want.name) return false;
