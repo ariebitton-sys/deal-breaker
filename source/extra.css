@@ -3811,3 +3811,83 @@ body.prt-on>*:not(.prt){display:none!important}
 .gt-blabel{overflow:hidden;text-overflow:ellipsis}
 /* a contact's documents: the date has room for its year */
 @media (min-width:901px){.cp-row.doc{grid-template-columns:150px minmax(160px,1fr) 130px minmax(240px,auto) 54px 32px}}
+/* ===== v157: two people at once, stage moves, files, contacts and tasks ===== */
+/* ---- the deals' folder couldn't be read ---- */
+.list-note{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:12px;background:#FFFBEB;color:#78350F;font-size:calc(14px*var(--fs,1));line-height:1.5}
+.list-note span{flex:1 1 260px;min-width:0}
+.list-note svg{flex:0 0 auto;color:#B45309}
+.list-note .link-btn{white-space:nowrap}
+/* ---- a deal whose last changes aren't in Drive, on every other screen ---- */
+.tb-unsaved{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border:1px solid #FCD34D;border-radius:999px;background:#FFFBEB;color:#92400E;font:inherit;font-size:calc(13.5px*var(--fs,1));cursor:pointer;white-space:nowrap}
+.tb-unsaved:hover{background:#FEF3C7}
+.tb-unsaved .bt-l{max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.tb-unsaved b{font-weight:600}
+.tb-unsaved b::first-letter{text-transform:uppercase}
+@media (max-width:640px){
+.tb-unsaved{padding:0 10px}
+.tb-unsaved .bt-l{display:none}
+.topbar:has(.tb-unsaved) .crumbs{display:none}
+.topbar:has(.tb-unsaved) .tb-right{margin-left:auto}
+}
+/* ---- dates that can't be, where they're typed ---- */
+.date-notes{display:flex;gap:8px;margin:0 0 12px;padding:9px 12px;border-radius:9px;background:#FFFBEB;color:#92400E;font-size:calc(13.5px*var(--fs,1));line-height:1.45}
+.date-notes svg{flex:0 0 auto;margin-top:2px;color:#B45309}
+.date-notes span{display:block}
+/* ---- contacts: one that looks like a card you have, and two cards made into one ---- */
+.ct-twin{display:flex;gap:8px;margin:12px 0 0;padding:9px 12px;border-radius:9px;background:#FFFBEB;color:#92400E;font-size:calc(13.5px*var(--fs,1));line-height:1.5}
+.ct-twin svg{flex:0 0 auto;margin-top:2px;color:#B45309}
+.cp-head .ct-twin{margin:12px 18px 14px}
+.ct-who .ct-like{color:#B45309;font-weight:600;white-space:normal}
+@media (min-width:1101px){.ct-rows:has(.like) .ct-row.orphan{grid-template-columns:40px minmax(170px,1.3fr) 128px minmax(170px,1.2fr) minmax(140px,1fr) 246px}.ct-row.orphan .ct-acts{justify-content:flex-end}}
+.cp-st.bad{color:#B91C1C}
+.cmg p{margin:0 0 12px;font-size:calc(14px*var(--fs,1));line-height:1.5;color:#475569}
+.cmg-pick{display:block;font-size:calc(13px*var(--fs,1));font-weight:600;color:#475569;margin-bottom:14px}
+.cmg-pick select{display:block;width:100%;margin-top:5px;height:40px;border:1px solid #D8DEE8;border-radius:9px;background:#fff;padding:0 10px;font:inherit;font-size:calc(14.5px*var(--fs,1));font-weight:500;color:#0F172A}
+.cmg-row{display:grid;grid-template-columns:92px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:8px;font-size:calc(14px*var(--fs,1))}
+.cmg-row>span{align-self:center;color:#64748B;font-weight:600;font-size:calc(13px*var(--fs,1))}
+.cmg-opt{display:flex;gap:8px;align-items:center;border:1px solid #D8DEE8;border-radius:9px;padding:8px 10px;cursor:pointer;min-width:0}
+.cmg-opt span{min-width:0;overflow-wrap:anywhere}
+.cmg-opt.on{border-color:var(--go);background:#F0FAFA}
+.cmg-opt input{accent-color:var(--go);flex:0 0 auto}
+.cmg-sum{display:flex;flex-direction:column;gap:4px;margin:14px 0 12px;padding:12px 14px;border-radius:12px;background:#F8FAFC;font-size:calc(14px*var(--fs,1));overflow-wrap:anywhere}
+.cmg-sum em{font-style:normal;color:#64748B}
+.cmg-roles{display:flex;gap:6px;flex-wrap:wrap}
+.cmg-n{color:#64748B;font-size:calc(13px*var(--fs,1))}
+@media (max-width:640px){.cmg-row{grid-template-columns:1fr}.cmg-row>span{margin-top:4px}}
+/* a project's contact that looks like a card has two buttons: on a narrow screen they go under it, not over its name */
+@media (max-width:1100px){.ct-row.orphan.like .ct-acts{grid-column:2 / -1;grid-row:3;justify-content:flex-start;margin-top:4px}}
+@media (max-width:640px){.ct-row.orphan.like .ct-who{grid-column:2 / -1}.ct-row.orphan.like .ct-acts{grid-row:auto}}
+/* ---- tasks: what's on the board now, and what comes later ---- */
+.pt-li{text-align:left}
+.pt-lists .pt-li span{white-space:normal;overflow:visible}
+.pt-li i{font-style:normal;font-weight:500;font-size:calc(12.5px*var(--fs,1));color:var(--soft);white-space:nowrap}
+.pt-li span i{display:block;margin-top:1px}
+.pt-meta span{color:inherit}
+.ac-cut{padding:12px 18px;border-top:1px solid #EEF1F5;font-size:calc(13.5px*var(--fs,1));color:#64748B}
+/* ---- files: what wasn't uploaded, and the folder a link goes to ---- */
+.upf{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:390;display:flex;align-items:center;gap:12px;width:min(640px,calc(100vw - 32px));padding:12px 14px;border-radius:14px;background:#fff;border:1px solid #FECACA;box-shadow:0 16px 40px rgba(17,24,39,.22);font-size:calc(14px*var(--fs,1));line-height:1.45}
+.upf>svg{flex:0 0 auto;color:#B91C1C}
+.upf>div{flex:1;min-width:0}
+.upf b{display:block;color:#0F172A}
+.upf span{color:#475569;overflow-wrap:anywhere}
+.upf .ct-btn{flex:0 0 auto}
+.upf-x{flex:0 0 auto;width:32px;height:32px;border:none;background:none;border-radius:8px;color:#64748B;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.upf-x:hover{background:#F1F5F9}
+.dsc-link-f span{display:block;font-size:calc(13px*var(--fs,1));font-weight:500;color:var(--mut);margin-bottom:5px}
+.dsc-link-f select{width:100%;height:38px;border:1px solid var(--line2);border-radius:8px;background:#fff;padding:0 9px;font:inherit;font-size:calc(14.5px*var(--fs,1));color:var(--ink)}
+@media (max-width:640px){.upf{bottom:calc(86px + env(safe-area-inset-bottom));flex-wrap:wrap;gap:8px 10px}.upf>div{flex:1 1 70%}.upf .ct-btn{margin-left:28px}.upf-x{margin-left:auto}}
+.dsc-link.in-list{padding:0;margin:10px 0 0}
+.dsc-link-f{display:block;margin-bottom:12px}
+.cp-row.pay.loan{grid-template-columns:minmax(120px,190px) 90px minmax(150px,1fr) 90px minmax(170px,auto)}
+.cp-row.loan .cp-sub,.cp-row.loan .cp-st{white-space:normal}
+/* Call and Text are a phone's: on a computer the number itself is the link */
+@media (min-width:641px){.ct-reach .ph-acts{display:none}}
+@media (max-width:640px){
+.cp-acts{grid-column:1 / -1;grid-row:auto}
+.cp-acts .ct-btn{flex:1;justify-content:center;min-height:42px}
+.doc-row{flex-wrap:wrap;row-gap:8px}
+.doc-row .doc-txt{flex:1 1 calc(100% - 44px)}
+.doc-row .doc-txt b{white-space:normal;overflow-wrap:anywhere}
+.doc-row .doc-who,.doc-row>.doc-fold{flex:1 1 40%;min-width:0;max-width:none}
+.doc-row .doc-who select,.doc-row>.doc-fold{width:100%;min-width:0;position:static}
+}

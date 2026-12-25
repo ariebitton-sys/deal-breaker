@@ -2,7 +2,8 @@
 // The app page is network-first, so a new version reaches the phone as soon as it's online; the icons and
 // the logo come from the cache. Google, Drive and the AI service are never cached: they go straight out.
 const CACHE = "deal-breaker-__VERSION__";
-const SHELL = ["./", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png", "./kappa-logo.png"];
+// v157: and what the page is built with (lib/), so it really opens offline: they came from an outside site
+const SHELL = ["./", "./lib/react-18.3.1.min.js", "./lib/react-dom-18.3.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png", "./kappa-logo.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -107,6 +108,23 @@ self.addEventListener("fetch", (e) => {
           return res;
         })
         .catch(() => caches.match(/\/(sign|oauth|brief)\.html$/.test(url.pathname) ? req : "./").then((r) => r || caches.match(req))),
+    );
+    return;
+  }
+  // a library's file never changes (its version is in its name): kept the first time it's used
+  if (/\/lib\//.test(url.pathname)) {
+    e.respondWith(
+      caches.match(req, { ignoreSearch: true }).then(
+        (r) =>
+          r ||
+          fetch(req).then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(req, copy));
+            }
+            return res;
+          }),
+      ),
     );
     return;
   }

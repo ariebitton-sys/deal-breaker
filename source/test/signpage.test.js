@@ -19,7 +19,7 @@ const Cx = { React: { useState() {}, useMemo() {}, useEffect() {}, useRef() {}, 
 vm.createContext(Cx);
 vm.runInContext(code + ";this.__g={lwDoc};", Cx);
 const L = { owner: "Kappa Flips LLC", parties: [{ id: "gc", role: "contractor", company: "Marco Construction LLC" }], payments: [], waivers: [] };
-const DOC = Cx.__g.lwDoc(L, { kind: "cp", party: "gc", amount: 18000, through: "2026-11-09" }, { address: "4623 Carrollton Ave, Indianapolis, IN 46205", state: "IN" });
+const DOC = Cx.__g.lwDoc(L, { kind: "cp", party: "gc", amount: 18000, through: "2026-11-09" }, { address: "4517 Marlowe Ave, Indianapolis, IN 46205", state: "IN" });
 
 function open(hash, server) {
   const posts = [];

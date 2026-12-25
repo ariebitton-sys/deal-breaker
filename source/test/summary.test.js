@@ -25,8 +25,8 @@ const deal = (address, extra) => ({ address, sqft: 1500, yearBuilt: 1961, arv: 2
       mgmt: { source: "Wholesaler", log: [{ id: "l1", ts: "2026-12-21T11:51:30.000Z", by: "automation", text: "Rehab drafted again from the seller's photos.", auto: true }] } }),
     { modifiedTime: "2026-12-21T11:52:00.000Z", appProperties: props({ v: 2, st: "analyzing", arv: 250000, pp: 135000, rp: 0, hm: 0, dk: "-", fr: 1, lu: "2026-12-17" }) });
   // 2. Saved by the app on 12/20 at 15:04 with the old rehab; n8n changed it on 12/21 (a v145 summary, with the time)
-  drive.add("6358 Example Dr, Indianapolis, IN 46237.json",
-    deal("6358 Example Dr, Indianapolis, IN 46237", { holdMonths: 6, useRepairBuilder: false, manualRepair: 52551, mgmt: { source: "Wholesaler" } }),
+  drive.add("6358 Example Dr, Indianapolis, IN 45177.json",
+    deal("6358 Example Dr, Indianapolis, IN 45177", { holdMonths: 6, useRepairBuilder: false, manualRepair: 52551, mgmt: { source: "Wholesaler" } }),
     { modifiedTime: "2026-12-21T11:52:10.000Z", appProperties: props({ v: 2, st: "analyzing", arv: 250000, pp: 135000, rp: 55851, hm: 6, dk: "-", fr: 1, lu: "2026-12-20", lt: "2026-12-20T15:04:00.000Z" }) });
   // 3. The app's own save: Drive's time is seconds after the summary's, so the summary is used and the file isn't read
   drive.add("1425 Example Ave, Indianapolis, IN 46203.json",

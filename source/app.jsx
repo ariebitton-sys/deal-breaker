@@ -2441,9 +2441,27 @@ function stayPopup(clientId, hint) {
   });
   return { promise, cancel };
 }
+// v157: a refresh comes back to the project's screen it was on (it always opened Flip analysis). In this tab the history
+// says which; reopened, the last one shown for this deal does. A deal that was never saved starts on its analysis.
+const MODE_KEY = "kappa_mode";
+const bootScreen = () => {
+  try {
+    if (localStorage.getItem("kappa_view") !== "deal") return { mode: "underwrite" };
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+    const id = (d && d.loaded && d.loaded.id) || null;
+    const hide = d && d.state ? projectHidden(inferStage(d.state)) : [];
+    const at = [window.history.state, JSON.parse(localStorage.getItem(MODE_KEY) || "null")].find((s) => s && s.v === "deal" && (s.f || null) === id && s.m);
+    const k = at ? normMode(at.m) : id ? "overview" : "underwrite";
+    return { mode: hide.includes(k) ? "overview" : k, y: at && at.key ? at.y || 0 : 0 };
+  } catch (e) {
+    return { mode: "underwrite" };
+  }
+};
 function App() {
   T = SITE_T;
-  const [mode, setMode] = useState("underwrite");
+  const bootRef = useRef(null);
+  if (!bootRef.current) bootRef.current = bootScreen();
+  const [mode, setMode] = useState(bootRef.current.mode);
   const printing = usePrinting(); // v155: the printed page's head, or a page of its own
   const [address, setAddress] = useState("");
   const [sqft, setSqft] = useState(0);
@@ -2828,11 +2846,15 @@ function App() {
   // which could open a window), changes nothing on screen when nothing changed, and steps aside for a save
   const listSeqRef = useRef(0); // the last read of the list that started
   const listAtRef = useRef(0); // when the list was last read
+  // v157: how the last read of the deals' folder went: at = when it last worked, err = why it didn't, n = how many times
+  // in a row
+  const [listState, setListState] = useState({ at: 0, err: "", n: 0, quiet: false, busy: false });
   const saveCountRef = useRef(0); // deals written since the page opened
   const refreshFiles = async (token, quiet) => {
     if (!settingsRef.current.folderId) return;
     const seq = ++listSeqRef.current;
     const saves = saveCountRef.current;
+    setListState((s) => (s.err ? { ...s, busy: true } : s));
     try {
       const all = quiet ? await driveList(token, settingsRef.current.folderId) : await withAuthRetry((tok) => driveList(tok, settingsRef.current.folderId), token);
       if (quiet && (seq !== listSeqRef.current || savingRef.current || saves !== saveCountRef.current)) return;
@@ -2875,10 +2897,31 @@ function App() {
       });
       fileIdMap.current = m;
       listAtRef.current = Date.now();
+      setListState((s) => (s.err || s.busy || !s.at || Date.now() - s.at > 60000 ? { at: Date.now(), err: "", n: 0, quiet: false, busy: false } : s));
     } catch (e) {
       if (!quiet) console.error(e);
+      // (a sign-in that ran out is renewed on its own way, and has its own words)
+      if (quiet && e.status === 401) return void setListState((s) => ({ ...s, busy: false }));
+      setListState((s) => ({ ...s, err: driveSays(e), n: s.n + 1, quiet: !!quiet, busy: false }));
     }
   };
+  // v157: a list that couldn't be read is read again: after 5 seconds, then 10, 20, 40 and every minute, and as soon as
+  // the internet is back (an unsaved deal is saved then too)
+  useEffect(() => {
+    if (!listState.err || !accessToken) return;
+    const again = () => accessTokenRef.current && refreshFiles(accessTokenRef.current, true);
+    const id = setTimeout(again, Math.min(60000, 5000 * Math.pow(2, Math.max(0, listState.n - 1))) * ((typeof window !== "undefined" && window.__DB_RETRY) || 1));
+    window.addEventListener("online", again);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener("online", again);
+    };
+  }, [listState.err, listState.n, accessToken]);
+  useEffect(() => {
+    const h = () => setRetryTick((t) => t + 1);
+    window.addEventListener("online", h);
+    return () => window.removeEventListener("online", h);
+  }, []);
   const afterConnect = async (token) => {
     try {
       const info = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
@@ -3224,6 +3267,12 @@ function App() {
     window.addEventListener("click", h, true);
     return () => window.removeEventListener("click", h, true);
   }, []);
+  // v157: another deal at the same house, its address written another way
+  const twinOf = (name, ownId) => {
+    const a = name.replace(/\.json$/i, "");
+    const f = Object.entries(fileIdMap.current).find(([n, id]) => id !== ownId && slSameAt(a, n.replace(/\.json$/i, "")));
+    return f ? f[1] : null;
+  };
   // Save with conflict protection: never silently overwrite a deal someone else saved after we
   // opened it, or a different deal that already uses this address. Renaming the address renames
   // the Drive file instead of leaving a duplicate behind.
@@ -3252,18 +3301,22 @@ function App() {
       // v87: the version this deal was loaded or last saved as — what both editors started from
       const base = before && before.id ? baseDataRef.current : null;
       // v87: what this save changes goes in the activity log (one entry per editing session)
-      const ch = base ? dealChanges(base, data0) : [];
+      const ch = base ? logUntold(dealChanges(base, data0), base, data0) : []; // v157: not what a line of its own already tells
       const data = ch.length ? { ...data0, mgmt: { ...data0.mgmt, log: logChanges(data0.mgmt.log, ch, me) } } : data0;
       const result = await withAuthRetry(async (tok) => {
         const loaded = before;
         let out = data;
         let mergedBy = null;
         const targetId = loaded && loaded.id ? loaded.id : null;
-        const sameNameId = fileIdMap.current[name];
+        // v157: the same house written another way ("Ave" and "Avenue", "IN" and "Indiana") is that house too
+        const sameNameId = fileIdMap.current[name] || twinOf(name, targetId);
         // v150: a deal is always saved to its own file. Only a new deal, or one whose address was just changed, is
         // stopped at another deal's address, and what it's offered is to keep both, never to write over the other one.
         const newName = !targetId || loaded.name !== name;
-        if (newName && !opts.keepBoth && sameNameId && sameNameId !== targetId) return { conflict: { type: "exists", meta: await driveGetMeta(tok, sameNameId), name, saved: !!targetId } };
+        if (newName && !opts.keepBoth && sameNameId && sameNameId !== targetId) {
+          const meta = await driveGetMeta(tok, sameNameId);
+          return { conflict: { type: "exists", meta, name: meta.name || name, typed: name, saved: !!targetId } };
+        }
         if (targetId) {
           let meta = null;
           try {
@@ -3286,10 +3339,13 @@ function App() {
           }
         }
         const sum = summarizeDeal(out);
+        // v157: the address is part of what was merged: when the other person changed it, the file keeps their new name
+        // (the next save here used to put the old one back)
+        const as = mergedBy && String(out.address || "").trim() ? fileNameFor(out.address) : name;
         const res = targetId
-          ? await driveUpdateFull(tok, targetId, out, { name, appProperties: summaryToProps(sum, false) || { sv: null } })
+          ? await driveUpdateFull(tok, targetId, out, { name: as, appProperties: summaryToProps(sum, false) || { sv: null } })
           : await driveCreate(tok, settings.folderId, name, out, summaryToProps(sum, true) || undefined);
-        return { res, tok, out, sum, mergedBy };
+        return { res, tok, out, sum, mergedBy, as };
       }, token);
       if (result.gone) {
         if (here()) {
@@ -3311,22 +3367,23 @@ function App() {
       const res = result.res;
       const written = result.out;
       const sum = result.sum;
-      if (before && before.name && before.name !== name && fileIdMap.current[before.name] === res.id) delete fileIdMap.current[before.name];
+      const as = result.as;
+      if (before && before.name && before.name !== as && fileIdMap.current[before.name] === res.id) delete fileIdMap.current[before.name];
       own.id = res.id;
-      own.name = name;
+      own.name = as;
       if (here()) {
-        loadedRef.current = { id: res.id, name, modifiedTime: res.modifiedTime };
+        loadedRef.current = { id: res.id, name: as, modifiedTime: res.modifiedTime };
         baseDataRef.current = written;
       }
-      fileIdMap.current[name] = res.id;
+      fileIdMap.current[as] = res.id;
       summaryCacheRef.current[res.id] = { modifiedTime: res.modifiedTime, sum };
       saveSummaryCache(summaryCacheRef.current);
       setSummaries((s) => ({ ...s, [res.id]: sum }));
-      taskIndexPut({ id: res.id, name }, written, res.modifiedTime);
-      ledgerIndexPut({ id: res.id, name }, written, res.modifiedTime);
+      taskIndexPut({ id: res.id, name: as }, written, res.modifiedTime);
+      ledgerIndexPut({ id: res.id, name: as }, written, res.modifiedTime);
       // a new or renamed file changes the deal list; a plain update only changes this deal's entry
-      if (!auto || !before || before.id !== res.id || before.name !== name) await refreshFiles(result.tok);
-      else setDriveFiles((fs) => fs.map((f) => (f.id === res.id ? { ...f, name, modifiedTime: res.modifiedTime } : f)));
+      if (!auto || !before || before.id !== res.id || before.name !== as) await refreshFiles(result.tok);
+      else setDriveFiles((fs) => fs.map((f) => (f.id === res.id ? { ...f, name: as, modifiedTime: res.modifiedTime } : f)));
       // v150: another deal was opened while this one was being saved: it's in its own file, and what's on screen stays
       if (!here()) return true;
       if (written === data0) setBaseline(savedKey);
@@ -3354,9 +3411,10 @@ function App() {
       if (cb) cb(result.tok);
       return true;
     } catch (e) {
-      if (!here()) setDriveMsg(`❌ The last change to ${name.replace(/\.json$/i, "")} wasn't saved: ${e.message}`);
-      else if (auto) setAutoSave({ status: "error", msg: e.message });
-      else setDriveMsg(e.message.includes("expired") ? "❌ " + e.message : "❌ " + e.message + " — your data is safe, try Save again");
+      const why = driveSays(e);
+      if (!here()) setDriveMsg(`❌ The last change to ${name.replace(/\.json$/i, "")} wasn't saved: ${why}`);
+      else if (auto) setAutoSave({ status: "error", msg: why });
+      else setDriveMsg(e.message.includes("expired") ? "❌ " + e.message : `❌ Not saved: ${why}. What you typed is still here, try Save deal again`);
       return false;
     } finally {
       if (!auto) setDriveLoading(false);
@@ -3656,7 +3714,7 @@ function App() {
     const fx = H.fx;
     H.fx = [];
     const lbl = [undoLabel(H.base, now), ...fx.map((f) => f.label).filter(Boolean)].filter(Boolean);
-    H.undo.push({ before: k === H.baseKey ? null : H.base, after: k === H.baseKey ? null : now, fx, label: fx.length && fx[0].label ? fx[0].label : lbl[0] || "" });
+    H.undo.push({ before: k === H.baseKey ? null : H.base, after: k === H.baseKey ? null : now, fx, label: fx.length && fx[0].label ? fx[0].label : lbl[0] || "", at: Date.now() });
     if (H.undo.length > UNDO_MAX) H.undo.shift();
     H.redo = [];
     H.base = now;
@@ -3794,18 +3852,30 @@ function App() {
     }
     from.pop();
     // (H.busy stays on until the deal shows the step undone, so that isn't taken for a new change)
+    let stays = "",
+      none = false;
     if (e.before) {
       const cur = getStateRef.current();
-      applyStateRaw(dir === "undo" ? undoApply(e.after, e.before, cur) : undoApply(e.before, e.after, cur));
+      const r = dir === "undo" ? undoMerge(e.after, e.before, cur) : undoMerge(e.before, e.after, cur);
+      applyStateRaw(r.data);
+      // v157: what someone changed again since this step stays as it is now, and that's said
+      if (r.kept.length) {
+        const me = String(userEmailRef.current || "").toLowerCase();
+        const other = ((cur.mgmt && cur.mgmt.log) || []).find((x) => x.by && String(x.by).toLowerCase() !== me && Date.parse(x.upd || x.ts) > (e.at || 0));
+        stays = `${undoKeptText(r.kept)} ${other ? `was changed since by ${whoName(other.by, teamNamesRef.current)}` : "was changed again since"}, so it stays`;
+        none = undoKeyOf(r.data) === undoKeyOf(cur);
+      }
     }
     // what came back from (or went back to) Drive's trash is a line in the activity log
     e.fx.forEach((f) => f[dir + "Log"] && addLogEntry(f[dir + "Log"]));
+    // v157: and an action that has a line there ("Task done: …"): it stayed, with the task open again
+    if (e.before && !none) undoLines(e.before.mgmt, e.after.mgmt).forEach((t) => addLogEntry(`${dir === "undo" ? "Undone" : "Redone"}: ${t}`));
     setHistSync((n) => n + 1);
     (dir === "undo" ? H.redo : H.undo).push(e);
     H.busy = false;
     histBump();
-    setDriveMsg(`${dir === "undo" ? "↶ Undone" : "↷ Redone"}${e.label ? `: ${undoClip(e.label, 80)}` : ""}`);
-    clearMsgLater(3500);
+    setDriveMsg(none ? `⚠ Not ${dir === "undo" ? "undone" : "redone"}: ${stays}` : `${dir === "undo" ? "↶ Undone" : "↷ Redone"}${e.label ? `: ${undoClip(e.label, 80)}` : ""}${stays ? `. ${stays}` : ""}`);
+    clearMsgLater(stays ? 7000 : 3500);
   };
   const histUndo = () => histGo("undo");
   const histRedo = () => histGo("redo");
@@ -3952,6 +4022,8 @@ function App() {
   flushRef.current = flushSave;
   // autosave holds off after "another deal has this address" until the address changes
   const autoHeld = autoSave.status === "exists" && autoSave.name === fileNameFor(address);
+  // what keeps the open deal's changes from being saved, for its header and (v157) for the top bar of every other screen
+  const saveBlock = gone ? "gone" : !dirty ? null : !accessToken ? "connect" : !addressReady ? "address" : !settings.folderId ? "folder" : conflict || autoHeld ? "exists" : null;
   useEffect(() => {
     if (!dirty || !canAutosave || autoHeld) return;
     // a new deal, or an address being edited (it renames the file), waits for a longer pause in typing
@@ -4390,7 +4462,7 @@ function App() {
     if (stage === "dead") return (mgmt.dead && mgmt.dead.reason) || "";
     if (stage === "sold") return mgmt.sale.date ? fmtDate(mgmt.sale.date) : "";
     if (stage === "market") {
-      if (mgmt.buyer.date) return `Sale pending${mgmt.buyer.expectedClosing ? `, closing ${fmtDate(mgmt.buyer.expectedClosing)}` : ""}`;
+      if (buyerNow(mgmt)) return `Sale pending${mgmt.buyer.expectedClosing ? `, closing ${fmtDate(mgmt.buyer.expectedClosing)}` : ""}`;
       const d = daysBetween(mgmt.listing.date, t);
       return d != null && d >= 0 ? `${d} day${d === 1 ? "" : "s"} listed` : "";
     }
@@ -4483,7 +4555,7 @@ function App() {
       cancelled = true;
       setIndexBusy(null);
     };
-  }, [costsOpen, contactsOpen, accessToken, driveFiles]);
+  }, [costsOpen, contactsOpen, activityOpen, accessToken, driveFiles]);
   // a deal's contacts linked to the directory take its latest details
   // v150: only the ones linked to a team card (or surely the same person), never on a sold or dead deal, and with a line
   // in the activity log saying what changed
@@ -4627,15 +4699,16 @@ function App() {
     if (!(opts && opts.noHist) && mBefore && mAfter) {
       const b = mBefore,
         a = mAfter;
-      const back = (from, to) => (cur) => ({ ...syncMerge(from, to, cur, [], []), log: cur.log });
+      const said = undoLines(b, a);
+      const back = (from, to, word) => (cur) => ({ ...undoList(from, to, cur), log: [...said.map((t) => logLine(`${word}: ${t}`)), ...cur.log] });
       const what = (() => {
         const ch = dealChanges({ mgmt: b }, { mgmt: a });
         return ch.length ? ch[0].text : "a change";
       })();
       histPush({
         label: `${f.name.replace(/\.json$/i, "")}: ${what}`,
-        undo: () => patchDealFile(fid, back(a, b), { noHist: true }),
-        redo: () => patchDealFile(fid, back(b, a), { noHist: true }),
+        undo: () => patchDealFile(fid, back(a, b, "Undone"), { noHist: true }),
+        redo: () => patchDealFile(fid, back(b, a, "Redone"), { noHist: true }),
       });
     }
   };
@@ -4647,7 +4720,8 @@ function App() {
       const ms = (mg.rehab.milestones || []).map((x) => (x.id === t.ms ? { ...x, status: done ? "done" : "todo", doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" } : x));
       return { ...mg, rehab: { ...mg.rehab, milestones: ms }, log: [logLine(done ? `Milestone done: ${t.label}` : `Milestone reopened: ${t.label}`), ...mg.log] };
     }
-    const next = setChecklistItem(t.ck, t.id, { done, doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" })(mg);
+    // v157: one task that stands for several (the utilities of a house on the market)
+    const next = (t.uts || [{ ck: t.ck, id: t.id }]).reduce((x, u) => setChecklistItem(u.ck, u.id, { done, doneAt: done ? new Date().toISOString() : "", by: done ? userEmail || "" : "" })(x), mg);
     return { ...next, log: [logLine(done ? `Task done: ${t.label}` : `Task reopened: ${t.label}`), ...next.log] };
   };
   const toggleTaskAnywhere = (t, done) => patchDealFile(t.fid, toggleTaskFn(t, done));
@@ -4843,7 +4917,7 @@ function App() {
         address: (live && address.trim()) || (ix && ix.ad) || f.name.replace(/\.json$/i, ""),
         st: live ? stage : (summaries[f.id] && summaries[f.id].st) || (ix && ix.st),
         contacts: cs,
-        links: live ? contactLinksOf({ mgmt, actuals }) : (ix && ix.k) || [],
+        links: live ? contactLinksOf(getState()) : (ix && ix.k) || [],
       };
     });
   // v87: every project's log (the open deal live, the rest from the index) and the team's contacts log, for Activity
@@ -4855,11 +4929,16 @@ function App() {
       const log = live ? mgmt.log || [] : (ix && ix.g) || [];
       const ad = (live && address.trim()) || (ix && ix.ad) || f.name.replace(/\.json$/i, "");
       const st = live ? stage : (summaries[f.id] && summaries[f.id].st) || (ix && ix.st);
-      log.forEach((e) => rows.push({ ...e, fid: f.id, address: ad, st }));
+      logTidy(log).forEach((e) => rows.push({ ...e, fid: f.id, address: ad, st }));
     });
     ((directory && directory.log) || []).forEach((e) => rows.push({ ...e, fid: null, address: "Team contacts" }));
     return rows;
   };
+  // v157: a very long log: its oldest entries aren't in the index, and the screen says so
+  const activityCuts = () =>
+    driveFiles
+      .filter((f) => !(loadedRef.current && loadedRef.current.id === f.id) && ledgerIndex[f.id] && ledgerIndex[f.id].gx > 0)
+      .map((f) => ({ fid: f.id, n: ledgerIndex[f.id].gx, address: ledgerIndex[f.id].ad || f.name.replace(/\.json$/i, "") }));
   const openTaskProject = async (fid, mode = "tasks") => {
     if (loadedRef.current && loadedRef.current.id === fid) return goProject(mode);
     const f = driveFiles.find((x) => x.id === fid);
@@ -4996,7 +5075,8 @@ function App() {
       setMgmt((mm) => ({
         ...mm,
         contract: { ...mm.contract, date: f.date, price: f.price, expectedClosing: f.expectedClosing, inspectionEnd: f.inspectionEnd, emd: f.emd },
-        offers: mm.offers.length ? mm.offers.map((o, i) => (i === mm.offers.length - 1 && o.status !== "Accepted" ? { ...o, status: "Accepted" } : o)) : mm.offers,
+        // the last offer becomes the accepted one, unless one of them already is
+        offers: acceptedOffer(mm.offers) ? mm.offers : mm.offers.map((o, i) => (i === mm.offers.length - 1 ? { ...o, status: "Accepted" } : o)),
       }));
       // v153: the EMD goes into the ledger the day it's paid, with its own tag, so the closing takes it off the price
       const emdNow = f.logEmd && f.emd > 0 && !(ledgerEmd(actuals) > 0);
@@ -5032,18 +5112,28 @@ function App() {
     } else if (kind === "market") {
       setMgmt((mm) => ({
         ...mm,
-        rehab: { ...mm.rehab, startDate: mm.rehab.startDate || f.rehabStart || "", endDate: mm.rehab.endDate || f.rehabEnd },
+        rehab: {
+          ...mm.rehab,
+          startDate: mm.rehab.startDate || f.rehabStart || "",
+          endDate: f.rehabEnd || mm.rehab.endDate,
+          // v157: the stages that weren't ticked, when the window was told they're finished
+          ...(f.doneStages ? { milestones: (mm.rehab.milestones || []).map((x) => (x.status === "done" ? x : { ...x, status: "done", doneAt: f.rehabEnd && f.rehabEnd < todayISO() ? f.rehabEnd + "T12:00:00.000Z" : now, by })) } : {}),
+        },
         listing: {
           ...mm.listing,
           date: f.listDate,
           price: f.listPrice,
           agent: f.agent,
-          prices: mm.listing.prices.length ? [...mm.listing.prices, { date: f.listDate, price: f.listPrice }] : [{ date: f.listDate, price: f.listPrice }],
+          // the same price on the same day isn't a change of price (back and forward again added it a second time)
+          prices: mm.listing.prices.some((x) => x.date === f.listDate && num(x.price) === num(f.listPrice)) ? mm.listing.prices : [...mm.listing.prices, { date: f.listDate, price: f.listPrice }],
+          offers: f.dropBuyer ? mm.listing.offers.map((o) => (o.status === "Accepted" ? { ...o, status: "Fell through" } : o)) : mm.listing.offers,
         },
+        // v157: a buyer from an earlier time on the market (it gave "-242 days on market" and a closing long past)
+        ...(f.dropBuyer ? { buyer: emptyMgmt().buyer } : {}),
       }));
       setStage("market");
       hist("market", f.listDate);
-      addLogEntry(`Listed at ${fmt(f.listPrice)}${f.agent ? ` with ${f.agent}` : ""}`);
+      addLogEntry(`Listed at ${fmt(f.listPrice)}${f.agent ? ` with ${f.agent}` : ""}${f.dropBuyer ? `; the earlier buyer (${fmtDate(mgmt.buyer.date)}) cleared` : ""}${f.doneStages ? "; the open rehab stages marked done" : ""}`);
     } else if (kind === "sold") {
       setActualSale(f.salePrice);
       setMgmt((mm) => ({ ...mm, sale: { ...mm.sale, date: f.saleDate } }));
@@ -5059,7 +5149,7 @@ function App() {
       if (add.length) pushActuals(add);
       setStage("sold");
       hist("sold", f.saleDate);
-      addLogEntry(`Sold on ${fmtDate(f.saleDate)} for ${fmt(f.salePrice)}`);
+      addLogEntry(`Sold on ${fmtDate(f.saleDate)} for ${fmt(f.salePrice)}${add.length ? `; added to Expenses: ${add.map((x) => `${x.label} ${fmt(x.amount)}`).join(", ")}` : ""}`);
     } else if (kind === "dead") {
       setMgmt((mm) => ({ ...mm, dead: { date: todayISO(), reason: f.reason, note: f.note, fromStage: stage } }));
       setStage("dead");
@@ -5078,10 +5168,17 @@ function App() {
         gone = actuals.filter(drop);
         if (gone.length) setActuals((p) => p.filter((a) => !drop(a)));
       }
+      // v157: and what the stage it leaves had said: the rehab's completion, and an offer whose contract fell through
+      const end = stage === "market" && f && f.dropEnd ? mgmt.rehab.endDate : "";
+      if (end) setMgmt((mm) => ({ ...mm, rehab: { ...mm.rehab, endDate: "" } }));
+      const fell = stage === "contract" && f && f.fell ? acceptedOffer(mgmt.offers) : null;
+      if (fell) setMgmt((mm) => ({ ...mm, offers: mm.offers.map((o) => (o.status === "Accepted" ? { ...o, status: "Withdrawn" } : o)) }));
       setStage(prev.key);
       hist(prev.key);
       addLogEntry(
         `Moved back from ${stageMeta(stage).label} to ${prev.label}` +
+          (fell ? `: the contract at ${fmt(num(fell.amount))} fell through` : "") +
+          (end ? `; the rehab's completion date (${fmtDate(end)}) cleared` : "") +
           (gone.length ? `; ${gone.length} ledger ${gone.length === 1 ? "line" : "lines"} of the sale removed: ${gone.map((a) => `${entryTitle(a).title} ${fmt(amtOf(a))}`).join(", ")}` : ""),
       );
     } else if (kind === "restore") {
@@ -5102,6 +5199,61 @@ function App() {
     if (kind === "rehab" && f.readStmt) setImportSide("buy", "ledger");
     if (kind === "sold" && f.readStmt) setImportSide("sell", "ledger");
   };
+  // v157: files sent together go one by one: one that fails doesn't stop the rest, and what wasn't uploaded stays on the
+  // screen by name, with a button that sends only those again
+  const [upFail, setUpFail] = useState(null); // { ok, n, bad: [{ file, name, err }], where, again }
+  const sendFiles = async (files, one, again) => {
+    const tok = dealTok;
+    const bad = [];
+    let ok = 0;
+    for (let i = 0; i < files.length; i++) {
+      try {
+        await one(files[i], i);
+        ok++;
+      } catch (e) {
+        bad.push({ file: files[i], name: files[i].name || "a file", err: driveSays(e) });
+      }
+    }
+    if (bad.length) {
+      setDriveMsg("");
+      setUpFail({ ok, n: files.length, bad, where: tok.live() ? "" : splitAddress(String(tok.name || "").replace(/\.json$/i, ""))[0], again });
+    }
+    return { ok, bad };
+  };
+  const retryUpload = () => {
+    const f = upFail;
+    setUpFail(null);
+    if (f) f.again(f.bad.map((x) => x.file));
+  };
+  // a file into the project's documents; it throws when Drive doesn't take it
+  const sendDoc = async (file, kind, extra) => {
+    const r = await withAuthRetry((tok) => driveUploadFile(tok, settings.folderId, file));
+    const doc = { id: uid(), type: "drive_file", driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size, kind: kind || "", date: todayISO(), ...(extra || {}) };
+    // v150: another deal opened while it was on its way: it still goes to the deal it was uploaded to (setMgmt)
+    if (dealTok.live()) histUploaded([r.id]);
+    setMgmt((mm) => ({ ...mm, docs: [...mm.docs, doc] }));
+    return doc;
+  };
+  const uploadDealDocs = async (files, kindOf) => {
+    if (!accessToken || !settings.folderId) {
+      setDriveMsg("⚠ Connect Google Drive first");
+      clearMsgLater(3000);
+      return 0;
+    }
+    setDocUploading(dealTok);
+    try {
+      if (dealTok.live()) histFlush();
+      const into = new Set();
+      const r = await sendFiles(files, async (f) => into.add(docFolderFor(await sendDoc(f, kindOf(f)))), (l) => uploadDealDocs(l, kindOf));
+      if (dealTok.live() && r.ok && !r.bad.length) {
+        setDriveMsg(`✓ ${r.ok === 1 ? "File" : `${r.ok} files`} uploaded${into.size === 1 ? ` to ${docFolder([...into][0]).l}` : ""}`);
+        clearMsgLater(2500);
+      }
+      return r.ok;
+    } finally {
+      setDocUploading((c) => (c === dealTok ? null : c));
+    }
+  };
   const uploadDealDoc = async (file, kind, extra) => {
     if (!accessToken || !settings.folderId) {
       setDriveMsg("⚠ Connect Google Drive first");
@@ -5111,19 +5263,14 @@ function App() {
     setDocUploading(dealTok);
     try {
       if (dealTok.live()) histFlush();
-      const r = await withAuthRetry((tok) => driveUploadFile(tok, settings.folderId, file));
-      const doc = { id: uid(), type: "drive_file", driveFileId: r.id, name: r.name, mimeType: r.mimeType, size: r.size, kind: kind || "", date: todayISO(), ...(extra || {}) };
-      // v150: another deal opened while it was on its way: it still goes to the deal it was uploaded to (setMgmt)
-      const on = dealTok.live();
-      if (on) histUploaded([r.id]);
-      setMgmt((mm) => ({ ...mm, docs: [...mm.docs, doc] }));
-      if (on) {
+      const doc = await sendDoc(file, kind, extra);
+      if (dealTok.live()) {
         setDriveMsg("✓ File uploaded");
         clearMsgLater(2000);
       }
       return doc;
     } catch (e) {
-      setDriveMsg(dealTok.live() ? "❌ " + e.message : `❌ ${file.name} wasn't uploaded to ${String(dealTok.name).replace(/\.json$/i, "")}: ${e.message}`);
+      setDriveMsg(`❌ ${file.name} wasn't uploaded${dealTok.live() ? "" : ` to ${String(dealTok.name).replace(/\.json$/i, "")}`}: ${driveSays(e)}`);
       return null;
     } finally {
       setDocUploading((c) => (c === dealTok ? null : c));
@@ -5413,7 +5560,10 @@ function App() {
     setMgmt((mg) => withStandardTasks(mg, stage));
   }, [stage, mgmt.checklists]);
   // the Forecast tab is for deals between contract and sale
+  const hiddenRef = useRef(false);
   useEffect(() => {
+    // the first time the stage isn't the deal's yet (bootScreen checked it)
+    if (!hiddenRef.current) return void (hiddenRef.current = true);
     if (projectHidden(stage).includes(mode)) setMode("overview");
   }, [mode, stage]);
   const goProject = (k, anchor) => {
@@ -5447,6 +5597,7 @@ function App() {
   const screenKey = JSON.stringify(screen);
   const navRef = useRef({ ready: false, target: null, timer: null });
   const [navIndex, setNavIndex] = useState(0);
+  const [navTick, setNavTick] = useState(0);
   useEffect(() => {
     const n = navRef.current;
     const hs = window.history.state || {};
@@ -5458,10 +5609,14 @@ function App() {
         try {
           window.history.scrollRestoration = "manual";
         } catch (e) {}
-        window.history.replaceState({ ...st, y: hs.key === screenKey ? hs.y || 0 : 0 }, "");
+        const y = bootRef.current.y || 0;
+        window.history.replaceState({ ...st, y: hs.key === screenKey ? hs.y || 0 : y }, "");
         setNavIndex(st.i);
+        if (y && view === "deal") setTimeout(() => window.scrollTo(0, y), 60);
         return;
       }
+      // v157: a window that just closed is still taking its entry back: after it
+      if (OV.self) return void (OV.after = () => setNavTick((x) => x + 1));
       if (n.target) {
         // restoring an entry after Back / Forward: update it, don't add one
         window.history.replaceState({ ...st, y: hs.y || 0 }, "");
@@ -5474,8 +5629,15 @@ function App() {
         window.history.replaceState({ ...st, y: hs.y || 0 }, "");
         return;
       }
-      window.history.pushState({ ...st, i: (hs.i || 0) + 1 }, "");
+      // v157: opened from a window or a panel: it takes that entry's place. One that stays open gets its entry back
+      window.history[hs.ov ? "replaceState" : "pushState"]({ ...st, i: (hs.i || 0) + 1 }, "");
+      if (hs.ov) OV.open.forEach(ovPush);
       setNavIndex((hs.i || 0) + 1);
+    } catch (e) {}
+  }, [screenKey, navTick]);
+  useEffect(() => {
+    try {
+      if (view === "deal") localStorage.setItem(MODE_KEY, JSON.stringify({ v: "deal", f: loadedId, m: mode }));
     } catch (e) {}
   }, [screenKey]);
   // remember the scroll position of the current entry
@@ -5499,7 +5661,7 @@ function App() {
   const popRef = useRef(null);
   popRef.current = (e) => {
     const s = e.state;
-    if (!s || !s.v) return;
+    if (!s || !s.v || OV.self) return;
     if (s.key === screenKey) return setNavIndex(s.i || 0); // back from something that covered this same screen
     const n = navRef.current;
     const restoreScroll = () => setTimeout(() => window.scrollTo(0, s.y || 0), 60);
@@ -5740,28 +5902,29 @@ function App() {
     }
     setFileUploading(entryId);
     try {
-      const uploaded = await withAuthRetry(async (tok) => {
-        const results = [];
-        for (const file of files) {
-          const result = await driveUploadFile(tok, settings.folderId, file);
-          results.push({ type: "drive_file", driveFileId: result.id, name: result.name, mimeType: result.mimeType, size: result.size });
-        }
-        return results;
-      });
+      // v157: the ones that got there are attached even when another one failed (they were left in Drive, on no expense)
+      const uploaded = [];
+      const r = await sendFiles(
+        files,
+        async (file) => {
+          const x = await withAuthRetry((tok) => driveUploadFile(tok, settings.folderId, file));
+          uploaded.push({ type: "drive_file", driveFileId: x.id, name: x.name, mimeType: x.mimeType, size: x.size });
+        },
+        (l) => uploadEntryFiles(entryId, l),
+      );
       const on = dealTok.live(); // v150: else it goes to the expense in its own deal's file (setActuals)
-      if (on) {
-        histFlush();
-        histUploaded(uploaded.map((u) => u.driveFileId));
+      if (uploaded.length) {
+        if (on) {
+          histFlush();
+          histUploaded(uploaded.map((u) => u.driveFileId));
+        }
+        setActuals((prev) => prev.map((a) => (a.id === entryId ? { ...a, files: [...(a.files || []), ...uploaded] } : a)));
       }
-      setActuals((prev) => prev.map((a) => (a.id === entryId ? { ...a, files: [...(a.files || []), ...uploaded] } : a)));
-      if (on) {
-        setDriveMsg(`✓ ${uploaded.length} file(s) uploaded`);
+      if (on && !r.bad.length) {
+        setDriveMsg(`✓ ${uploaded.length === 1 ? "File" : `${uploaded.length} files`} uploaded`);
         clearMsgLater(2500);
       }
-      return true;
-    } catch (err) {
-      setDriveMsg("❌ " + err.message);
-      return false;
+      return !r.bad.length;
     } finally {
       setFileUploading(null);
     }
@@ -5769,6 +5932,7 @@ function App() {
   // ---- v90: the phone's Add sheet: an expense with its receipt photo, photos, a document ----
   const [quickAdd, setQuickAdd] = useState(null); // null | { start: "expense" | "photos" | "doc" | "menu" }
   const [drawer, setDrawer] = useState(false);
+  useBackClose(drawer, () => setDrawer(false));
   const qaStreet = splitAddress(address)[0] || "Project";
   const qaDeals = driveFiles
     .map((f) => ({ f, name: f.name.replace(/\.json$/i, ""), st: summaries[f.id] && summaries[f.id].st }))
@@ -5799,13 +5963,12 @@ function App() {
     return !!(await uploadEntryFiles(id, ready));
   };
   const qaUploadDocs = async (files, kind) => {
-    let n = 0;
+    const ready = [];
     for (let i = 0; i < files.length; i++) {
       const f = await shrinkImage(files[i]);
-      const named = cameraNamed(f) ? renamed(f, `${qaStreet} - ${kind}${files.length > 1 ? ` (${i + 1})` : ""}`) : f;
-      if (await uploadDealDoc(named, kind)) n++;
+      ready.push(cameraNamed(f) ? renamed(f, `${qaStreet} - ${kind}${files.length > 1 ? ` (${i + 1})` : ""}`) : f);
     }
-    return n;
+    return uploadDealDocs(ready, () => kind);
   };
   // v113: videos too (resumable, with progress: onProgress(index, share of it sent)); photos are shrunk, videos go as they are
   const qaUploadPhotos = async (files, into, onProgress) => {
@@ -5817,8 +5980,8 @@ function App() {
     let folder = driveFolderId(photosUrl);
     const asDocs = !folder && !!photosUrl;
     if (folder && into) folder = into; // v101: a subfolder of it, chosen on the Photo log
-    const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "");
     let n = 0;
+    const days = new Set(); // v157: the days they were taken, which is where the Photo log puts them
     const upIds = []; // v147: what Undo moves to Drive's trash (a folder made for them goes with them)
     const hold = histBegin();
     try {
@@ -5829,30 +5992,40 @@ function App() {
         setPhotosUrl(`https://drive.google.com/drive/folders/${r.id}`);
       }
       let nv = 0;
-      for (let i = 0; i < files.length; i++) {
-        const vid = /^video\//.test(files[i].type || "");
-        if (vid && asDocs) continue; // an album link: videos can't be kept as documents
-        const f = vid ? files[i] : await shrinkImage(files[i]);
+      const list = files.filter((f) => !(asDocs && /^video\//.test(f.type || ""))); // an album link: videos can't be kept as documents
+      const sent = await sendFiles(list, async (raw, i) => {
+        const vid = /^video\//.test(raw.type || "");
+        // when it was taken is read before the photo is made smaller, and goes in its name
+        const at = await takenOf(raw);
+        const f = vid ? raw : await shrinkImage(raw);
         const camVid = vid && /^(img|vid|video|pxl|mov|\d{6,}|\d{8}_)/i.test(f.name || "video");
-        const named = cameraNamed(f) || camVid ? renamed(f, `${qaStreet} - ${stamp}${files.length > 1 ? `-${i + 1}` : ""}`) : f;
+        const when = (at || dayTime(new Date())).replace("T", " ").replace(":", "");
+        const no = list.length > 1 ? `-${i + 1}` : "";
+        const own = cameraNamed(f) || camVid;
+        const named = own ? renamed(f, `${qaStreet} - ${when}${no}`) : f !== raw && !photoNameDate(f.name) ? renamed(f, `${String(f.name).replace(/\.[a-z0-9]+$/i, "")} - ${when}`) : f;
         if (onProgress) onProgress(i, 0);
         if (asDocs) {
-          if (await uploadDealDoc(named, "Site photo")) n++;
+          await sendDoc(named, "Site photo");
+          n++;
         } else {
           const up = await withAuthRetry((tok) => (vid && named.size > 4000000 ? driveUploadResumable(tok, folder, named, (x) => onProgress && onProgress(i, x)) : driveUploadFile(tok, folder, named)));
           if (up && up.id && !upIds.includes(folder)) upIds.push(up.id);
           n++;
           if (vid) nv++;
         }
-      }
+        days.add(when.slice(0, 10));
+      }, (l) => qaUploadPhotos(l, into, onProgress));
       const np = n - nv;
       const what = [np ? `${np} photo${np === 1 ? "" : "s"}` : "", nv ? `${nv} video${nv === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ") || "0 photos";
       if (np) addLogEntry(`${np} site photo${np === 1 ? "" : "s"} added`);
       if (nv) addLogEntry(`${nv} site video${nv === 1 ? "" : "s"} added`);
-      setDriveMsg(`✓ ${what} uploaded`);
-      clearMsgLater(2500);
+      if (!sent.bad.length) {
+        const d = days.size === 1 ? [...days][0] : "";
+        setDriveMsg(`✓ ${what} uploaded${d && d !== todayISO() ? `, under the day taken, ${fmtDate(d)}` : ""}`);
+        clearMsgLater(d && d !== todayISO() ? 4000 : 2500);
+      }
     } catch (e) {
-      setDriveMsg("❌ " + e.message);
+      setDriveMsg("❌ The photos folder couldn't be made in Drive: " + driveSays(e));
     } finally {
       if (upIds.length && dealTok.live()) histFx({ label: `Site ${n === 1 ? "photo" : "photos"} added (${n})`, undo: () => histTrash(upIds, true), redo: () => histTrash(upIds, false), undoLog: `${n} site photo${n === 1 ? "" : "s"} or video${n === 1 ? "" : "s"} taken off (Undo: moved to Drive's trash)`, redoLog: `${n} site photo${n === 1 ? "" : "s"} or video${n === 1 ? "" : "s"} put back (Redo)` });
       histEnd(hold);
@@ -6513,6 +6686,7 @@ function App() {
           </button>
         </div>
       )}
+      <UploadFail f={upFail} onRetry={retryUpload} onClose={() => setUpFail(null)} />
       {driveMsg && (
         <div className="toast no-print" role="status">
           <i style={{ background: driveMsg.startsWith("✓") ? "#6FD3A0" : driveMsg.startsWith("⚠") ? "#F4C430" : /^[↻↺]/.test(driveMsg) ? "#7CC4FA" : "#FF8A80" }} />
@@ -6638,11 +6812,23 @@ function App() {
             onMenu={() => setDrawer(true)}
             onBack={navIndex > 0 ? goBack : null}
             undo={histApi}
+            unsaved={
+              view !== "deal" && dirty && address.trim() && (saveBlock || autoSave.status === "error")
+                ? {
+                    name: splitAddress(address)[0],
+                    why: saveBlock ? AUTO_BLOCKED[saveBlock].replace(/^Not saved( yet)?: /, "").replace(/\. Click.*$/, "") : autoSave.msg || "Google Drive didn't take it",
+                    go: () => goProject(mode),
+                  }
+                : null
+            }
             finder={{ files: driveFiles, summaries, onOpen: (f) => loadDeal(f), onDelete: deleteDeal, onRefresh: () => refreshFiles() }}
             bell={accessToken ? <TaskBell tasks={allTasks} seenAt={tasksSeen} onSeen={markTasksSeen} onOpenTask={openTasksScreen} onOpenAll={() => openTasksScreen(null)} /> : null}
             tabs={view === "deal" ? <ProjectTabs mode={mode} go={goProject} counts={{ expenses: actuals.length, comps: cmpCount(mgmt) }} hide={projectHidden(stage)} /> : null}
           />
           <div className={"app-main-inner" + (view === "deal" && mode === "schedule" ? " wide" : "")}>
+        {view === "portfolio" && accessToken && settings.folderId && (driveFiles.length > 0 || ["tasks", "contacts", "activity", "costs"].includes(normDash(pfFilter))) && (
+          <ListNote state={listState} have={driveFiles.length > 0} onRetry={() => refreshFiles()} />
+        )}
         {view === "portfolio" && normDash(pfFilter) === "tasks" ? (
           <TasksScreen
             tasks={allTasks}
@@ -6683,6 +6869,8 @@ function App() {
         ) : view === "portfolio" && normDash(pfFilter) === "activity" ? (
           <ActivityScreen
             rows={activityRows()}
+            cuts={activityCuts()}
+            onOpenLog={(fid) => openTaskProject(fid, "activity")}
             names={teamNamesRef.current}
             me={userEmail}
             busy={indexBusy}
@@ -6741,6 +6929,7 @@ function App() {
             onOpen={openFromPortfolio}
             onNew={requestNewDeal}
             onRefresh={() => refreshFiles()}
+            listState={listState}
           />
           </React.Fragment>
         ) : (
@@ -6766,21 +6955,7 @@ function App() {
           dirty={dirty}
           saving={driveLoading}
           autoSave={dirty && canAutosave && !autoHeld ? (autoSave.status === "error" ? autoSave : { status: "saving" }) : autoSave}
-          autoBlocked={
-            gone
-              ? "gone"
-              : !dirty
-              ? null
-              : !accessToken
-                ? "connect"
-                : !addressReady
-                  ? "address"
-                  : !settings.folderId
-                    ? "folder"
-                    : conflict || autoHeld
-                      ? "exists"
-                      : null
-          }
+          autoBlocked={saveBlock}
           onSave={saveDeal}
           onExportCsv={exportCSV}
           onPrint={() => window.print()}
@@ -6833,7 +7008,7 @@ function App() {
           />
         ) : mode === "activity" ? (
           <ActivityScreen
-            rows={(mgmt.log || []).map((e) => ({ ...e, fid: (loadedRef.current && loadedRef.current.id) || "live", address, st: stage }))}
+            rows={logTidy(mgmt.log || []).map((e) => ({ ...e, fid: (loadedRef.current && loadedRef.current.id) || "live", address, st: stage }))}
             names={teamNamesRef.current}
             me={userEmail}
             connected={true}
@@ -6880,7 +7055,7 @@ function App() {
             upd={(path, val) => setMgmt((mm) => setIn(mm, path, val))}
             actuals={actuals}
             setActuals={setActuals}
-            onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
+            onUploadDocs={uploadDealDocs}
             openAttachment={openAttachment}
             connected={!!accessToken && !!settings.folderId}
             uploading={docUploading === dealTok}
@@ -6910,7 +7085,7 @@ function App() {
             yearBuilt={yearBuilt}
             arv={arv}
             onGo={goProject}
-            onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
+            onUploadDocs={uploadDealDocs}
             openAttachment={openAttachment}
             connected={!!accessToken && !!settings.folderId}
             uploading={docUploading === dealTok}

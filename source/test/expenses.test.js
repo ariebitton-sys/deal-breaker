@@ -22,7 +22,7 @@ const base = (o) => ({
   buyTxn: txn(), sellTxn: txn(), actualSale: 0, ...o,
 });
 const withDocs = base({
-  address: "4623 Carrollton Ave, Indianapolis, IN 46205", arv: 425000, purchase: 145000, stage: "rehab",
+  address: "4517 Marlowe Ave, Indianapolis, IN 46205", arv: 425000, purchase: 145000, stage: "rehab",
   actuals: [
     { id: 11, cat: "Acquisition", label: "EMD", amount: 2500, date: day(-34), tag: "emd", files: [] },
     { id: 12, cat: "Acquisition", label: "Purchase price $145,000, paid at closing, less the $2,500 EMD paid earlier", amount: 142500, date: day(-30), tag: "purchase_price", files: [] },
@@ -38,7 +38,7 @@ const withDocs = base({
       { id: "a2", kind: "sow", fileName: "DK SOW.pdf", driveFileId: "sow1", date: day(-27) + "T10:00:00Z", appliedAt: day(-27) + "T10:05:00Z", result: { milestones: [], total: 20500 } },
     ],
     utilities: {
-      address: "4623 Carrollton Ave, Indianapolis, IN 46205", state: "IN", place: "Indianapolis", county: "Marion County", at: Date.now(),
+      address: "4517 Marlowe Ave, Indianapolis, IN 46205", state: "IN", place: "Indianapolis", county: "Marion County", at: Date.now(),
       items: [
         { type: "electric", name: "AES Indiana", id: "aes-indiana", phone: "317-261-8222", source: "map", confirmed: false },
         { type: "gas", name: "Citizens Energy Group", id: "citizens", phone: "317-924-3311", source: "map", confirmed: false },
@@ -54,11 +54,11 @@ const withDocs = base({
   },
 });
 const noDocs = base({ address: "1188 W 104th St, Cleveland, OH 44102", arv: 189000, purchase: 72000, manualRepair: 38000, stage: "rehab", actuals: [{ id: 21, cat: "Rehab / Construction", label: "Water heater 50 gal (Home Depot)", amount: 1150, date: day(-15), files: [] }, { id: 22, cat: "Acquisition", label: "Closing costs from the purchase statement (2 items)", amount: 690, date: day(-20), tag: "stmt_buy", items: [{ label: "Title services", amount: 390 }, { label: "Recording", amount: 300 }] }], mgmt: { closing: { date: day(-20), price: 72000 }, rehab: { startDate: day(-18) } } });
-const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_number: "1042", date: day(-2), total: 9250, description: "Roof replacement, draw 2 of 3", category: "rehab", property_address: "4623 Carrollton Ave" };
+const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_number: "1042", date: day(-2), total: 9250, description: "Roof replacement, draw 2 of 3", category: "rehab", property_address: "4517 Marlowe Ave" };
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Carrollton Ave, Indianapolis, IN 46205.json", withDocs);
+  const fid = drive.add("4517 Marlowe Ave, Indianapolis, IN 46205.json", withDocs);
   const fid2 = drive.add("1188 W 104th St, Cleveland, OH 44102.json", noDocs);
   const anthropic = async (body) => {
     const prompt = body.messages[0].content[1].text;
@@ -76,7 +76,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   await sleep(40);
   await settle(10);
   await click(nav(/^Active projects/));
-  assert(/2\/2 Docs/.test(row("4623 Carrollton").textContent), "purchase HUD-1 and SOW on file → 2/2 Docs");
+  assert(/2\/2 Docs/.test(row("4517 Marlowe").textContent), "purchase HUD-1 and SOW on file → 2/2 Docs");
   assert(/Missing 2 docs/.test(row("1188 W 104th").textContent) && row("1188 W 104th").querySelector(".dt-docs.miss"), "nothing on file in rehab → Missing 2 docs");
   await click(doc.querySelector(".sb-collapse"));
   assert(doc.querySelector(".sidebar.collapsed") && doc.querySelector(".app-shell.rail-collapsed") && t.win.localStorage.getItem("kappa_rail_collapsed") === "1", "rail collapses and remembers it");
@@ -84,7 +84,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   assert(!doc.querySelector(".sidebar.collapsed"), "and expands again");
 
   console.log("2. The ledger: crisp rows, source pills, the purchase as one row");
-  await click(row("4623 Carrollton"));
+  await click(row("4517 Marlowe"));
   await sleep(30);
   await settle(10);
   await click(nav(/^Expenses/));
@@ -207,7 +207,7 @@ const INVOICE = { document_type: "Invoice", vendor: "DK Renovations", invoice_nu
   await settle(12);
   assert(doc.querySelector(".cs") && doc.querySelector(".cs-input input").value === "water heater" && /Expense search/.test(doc.querySelector(".sidebar .sb-item.on").textContent), "Search all projects carries the words to the Expense search screen");
   const csRows = () => [...doc.querySelectorAll("tr.cs-row")];
-  assert(csRows().length === 2 && /4623 Carrollton/.test(csRows().map((r) => r.textContent).join()) && /1188 W 104th/.test(csRows().map((r) => r.textContent).join()), "finds the water heater in both projects");
+  assert(csRows().length === 2 && /4517 Marlowe/.test(csRows().map((r) => r.textContent).join()) && /1188 W 104th/.test(csRows().map((r) => r.textContent).join()), "finds the water heater in both projects");
   assert(/\$2,170/.test(doc.querySelector(".cs-stats").textContent) && /\$1,020 – \$1,150/.test(doc.querySelector(".cs-stats").textContent) && /in 2 projects/.test(doc.querySelector(".cs-stats").textContent), "total, range and project count");
   await setVal(doc.querySelector(".cs-input input"), "title services");
   assert(csRows().length === 2 && csRows().every((r) => /Sub-item of Purchase closing costs/.test(r.textContent)), "sub-items are searchable in every project");

@@ -32,14 +32,14 @@ assert(G.legacyWeek({ due: "milestone", trigger: "Progress invoice for completed
 assert(G.legacyWeek({ due: "milestone", trigger: "Billed separately when listed work is complete and verified" }) === 0, "a draw when listed work is done (the garage): not weekly");
 assert(G.legacyWeek({ due: "completion", trigger: "Due after walkthrough, week 12" }) === 0 && G.legacyWeek({ due: "milestone", final: true, trigger: "work in week 12" }) === 0, "the completion / final payment stays tied to the end of the work");
 assert(G.legacyWeek({ due: "date", date: "2026-12-20", trigger: "week 2" }) === 0, "a printed date wins");
-const n = G.normScope({ packages: [{ name: "House", amount: 20000, sections: [], payments: [{ covers: "House wk 1", amount: 8000, percent: 0, due: "week", week: 1, date: "", stage: "Demo", trigger: "Weekly draw", final: false }, { covers: "Final", amount: 12000, percent: 0, due: "completion", week: 0, date: "", stage: "", trigger: "After the punch list", final: true }] }] });
+const n = G.normScope({ packages: [{ name: "House", amount: 18000, sections: [], payments: [{ covers: "House wk 1", amount: 7200, percent: 0, due: "week", week: 1, date: "", stage: "Demo", trigger: "Weekly draw", final: false }, { covers: "Final", amount: 10800, percent: 0, due: "completion", week: 0, date: "", stage: "", trigger: "After the punch list", final: true }] }] });
 const np = n.packages[0].payments;
 assert(np[0].week === 1 && np[0].due === "week" && np[1].week === 0, "normalized: the week kept");
 assert(G.scopeWhen(np[0], "").wk === 1 && G.scopeWhen({ week: 0, date: "2026-12-21" }, "2026-12-07").wk === 2, "a weekly draw, or a printed date two weeks after the printed start: weeks after the start");
 assert(/"week" when it is a draw for a numbered week/.test(G.scopePrompt([])) && G.SCOPE_SCHEMA.properties.packages.items.properties.payments.items.required.includes("week"), "the reader is asked for weekly draws");
 
 console.log("2. The date: so many weeks after the start");
-const mg = (rehab) => ({ closing: { date: day(-12) }, contract: {}, rehab: { milestones: [], ...rehab }, liens: { payments: [{ id: "p1", amount: 1000, wk: 3, planned: "", subs: [] }, { id: "p2", amount: 1000, planned: day(40), subs: [] }] } });
+const mg = (rehab) => ({ closing: { date: day(-12) }, contract: {}, rehab: { milestones: [], ...rehab }, liens: { payments: [{ id: "p1", amount: 900, wk: 3, planned: "", subs: [] }, { id: "p2", amount: 900, planned: day(40), subs: [] }] } });
 let m = mg({ startDate: day(-2) });
 let R = G.lwResolve(G.lwOf(m), m, T0).payments;
 assert(R[0].planned === G.addDaysISO(day(-2), 21) && R[1].planned === day(40), "started: start + 3 weeks; a payment on a date keeps it");
@@ -69,34 +69,34 @@ const MS = [
 // a reading saved by v81–v88: the weekly draws were tied to milestones
 const SAVED = {
   document_type: "Final construction scope and pricing with draw plans", contractor: "Blue Door Remodels LLC", contact_name: "", email: "", phone: "",
-  property_address: "4623 Week Ave, Indianapolis, IN 46205", contract_date: "", contract_total: 128000, start_date: "", completion_date: "",
-  payment_terms: "House renovation ($98,000) is paid in 12 weekly progress draws, with the final $5,000 due after the walkthrough and punch list.",
+  property_address: "4517 Week Ave, Indianapolis, IN 46205", contract_date: "", contract_total: 115200, start_date: "", completion_date: "",
+  payment_terms: "House renovation ($88,200) is paid in 12 weekly progress draws, with the final $4,500 due after the walkthrough and punch list.",
   payments: [
     { covers: "House wk 1: Mobilization and demolition", amount: 8454.55, percent: 0, due: "milestone", date: "", ms: "m1", trigger: "Progress invoice for completed, verified work in week 1", final: false },
     { covers: "House wk 2: Structural repairs and framing", amount: 8454.55, percent: 0, due: "milestone", date: "", ms: "m2", trigger: "Progress invoice for completed, verified work in week 2", final: false },
     { covers: "House wk 3: Subfloor and rough trades", amount: 8454.55, percent: 0, due: "milestone", date: "", ms: "m2", trigger: "Progress invoice for completed, verified work in week 3", final: false },
-    { covers: "House wk 12: Final payment after walkthrough and punch list", amount: 5000, percent: 0, due: "completion", date: "", ms: "m9", trigger: "Due after walkthrough and completion of agreed punch list", final: true },
-    { covers: "Garage wk 1: Site prep, slab and foundation", amount: 8500, percent: 0, due: "milestone", date: "", ms: "mg", trigger: "Billed separately when listed work is complete and verified", final: false },
+    { covers: "House wk 12: Final payment after walkthrough and punch list", amount: 4500, percent: 0, due: "completion", date: "", ms: "m9", trigger: "Due after walkthrough and completion of agreed punch list", final: true },
+    { covers: "Garage wk 1: Site prep, slab and foundation", amount: 7650, percent: 0, due: "milestone", date: "", ms: "mg", trigger: "Billed separately when listed work is complete and verified", final: false },
   ],
 };
 const deal = {
-  address: "4623 Week Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 415000, purchase: 145000, repairs: [], useRepairBuilder: false, manualRepair: 128000, pm: { type: "flat", val: 0 },
+  address: "4517 Week Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 373500, purchase: 130500, repairs: [], useRepairBuilder: false, manualRepair: 115200, pm: { type: "flat", val: 0 },
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
   taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage: "rehab",
   mgmt: {
-    closing: { date: day(-12), price: 145000 },
+    closing: { date: day(-12), price: 130500 },
     rehab: { startDate: "", targetEnd: "", endDate: "", milestones: MS, groups: [{ id: "g1", label: "House" }], sched: { start: P } },
     contacts: [],
     log: [],
-    analyses: [{ id: "an1", kind: "contract", date: "2026-11-30T09:52:00Z", by: "arie@kappainv.com", fileName: "4623-Week-Ave-Revised-Scope-and-Pricing.pdf", docType: SAVED.document_type, result: SAVED, review: null, appliedAt: null }],
+    analyses: [{ id: "an1", kind: "contract", date: "2026-11-30T09:52:00Z", by: "arie@kappainv.com", fileName: "4517-Week-Ave-Revised-Scope-and-Pricing.pdf", docType: SAVED.document_type, result: SAVED, review: null, appliedAt: null }],
     liens: { owner: "Kappa Flips LLC", threshold: 1000, signer: null, parties: [{ id: "gc", role: "contractor", company: "Blue Door Remodels LLC", name: "", email: "yc@example.com", phone: "", trade: "" }], payments: [], waivers: [] },
   },
 };
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Week Ave, Indianapolis, IN 46205.json", deal);
-  const anthropic = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  const fid = drive.add("4517 Week Ave, Indianapolis, IN 46205.json", deal);
+  const anthropic = async () => ({ ok: false, status: 450, json: async () => ({}) });
   const t = await boot({ drive, anthropic, settings: { clientId: "c", folderId: "f", anthropicKey: "sk-ant-test", lienCfg: { owner: "Kappa Flips LLC", threshold: 1000 } } });
   const { doc: d, click, btn, modal, setVal, settle, sleep, nav } = t;
   const saved = () => JSON.parse(drive.files[fid].content);
@@ -109,7 +109,7 @@ const deal = {
   await sleep(80);
   await settle(14);
   await click(nav(/^Active projects/));
-  await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Week Ave")));
+  await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Week Ave")));
   await sleep(30);
   await settle(8);
   await click(nav(/^Lien waivers/));
@@ -173,7 +173,7 @@ const deal = {
   {
     const S = day(-9);
     const at = (n) => G.fmtDate(G.addDaysISO(S, 7 * n));
-    const w = (id, pk, wk, x) => ({ id, pk, party: "gc", amount: 11000, note: id, planned: "", ms: "", wk, through: "", final: false, paidOn: "", subs: [], ...x });
+    const w = (id, pk, wk, x) => ({ id, pk, party: "gc", amount: 9900, note: id, planned: "", ms: "", wk, through: "", final: false, paidOn: "", subs: [], ...x });
     const pays = [
       w("h1", "house", 0, { wk: undefined, planned: S, paidOn: S, through: day(-2) }),
       w("h2", "house", 1, { paidOn: day(-2), through: day(5) }),
@@ -181,15 +181,15 @@ const deal = {
       w("h4", "house", 4),
       w("h5", "house", 0, { wk: undefined, planned: day(26) }),
       w("h6", "house", 0, { wk: undefined, ms: "m9" }),
-      w("h7", "house", 9, { final: true, amount: 10000 }),
+      w("h7", "house", 9, { final: true, amount: 9000 }),
       w("g1", "garage", 1),
       w("g2", "garage", 2, { final: true }),
     ];
-    const cpw = { id: "w3", key: "cp|gc|h3", kind: "cp", party: "gc", payment: "h3", about: "h3", amount: 11000, through: G.addDaysISO(S, 21), pk: "house", status: "complete", via: "paper", signedAt: day(-1) + "T10:00:00Z" };
+    const cpw = { id: "w3", key: "cp|gc|h3", kind: "cp", party: "gc", payment: "h3", about: "h3", amount: 9900, through: G.addDaysISO(S, 21), pk: "house", status: "complete", via: "paper", signedAt: day(-1) + "T10:00:00Z" };
     const D2 = JSON.parse(JSON.stringify(deal));
     D2.address = "11 Move Ave, Indianapolis, IN 46205";
     D2.mgmt.analyses = [];
-    D2.mgmt.rehab = { startDate: S, targetEnd: "", endDate: "", milestones: MS, groups: [{ id: "g1", label: "House" }], sched: { start: S }, packages: [{ id: "house", name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Blue Door Remodels LLC" } }, { id: "garage", name: "Detached garage", kind: "work", status: "open", amount: 25000, after: "house", who: { company: "Blue Door Remodels LLC" } }] };
+    D2.mgmt.rehab = { startDate: S, targetEnd: "", endDate: "", milestones: MS, groups: [{ id: "g1", label: "House" }], sched: { start: S }, packages: [{ id: "house", name: "House renovation", kind: "work", status: "open", amount: 88200, who: { company: "Blue Door Remodels LLC" } }, { id: "garage", name: "Detached garage", kind: "work", status: "open", amount: 22500, after: "house", who: { company: "Blue Door Remodels LLC" } }] };
     D2.mgmt.liens.payments = pays;
     D2.mgmt.liens.waivers = [cpw];
     const dr = makeDrive();

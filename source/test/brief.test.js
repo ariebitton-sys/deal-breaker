@@ -41,7 +41,7 @@ async function openPage(hash, server) {
 
 (async () => {
   const drive = makeDrive();
-  const CARR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const CARR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const research = {
     for: CARR,
     at: "2026-12-13T12:00:00.000Z",
@@ -80,20 +80,20 @@ async function openPage(hash, server) {
     mgmt: { research },
   });
   // a brief from before v150, with where the facts came from in it, and a link investors have
-  const TIOGA = "635 Tioga Trl, Willoughby, OH 44094";
+  const JUNIPER = "618 Juniper Trl, Willoughby, OH 44094";
   const OLD_INTRO = "לפי המודעה, בסביבה יש קרבה ל-Willoughby Park and Pool. מרחקי הנסיעה לא אומתו.";
-  const fT = drive.add(TIOGA + ".json", {
-    address: TIOGA, sqft: 1000, yearBuilt: 1946, holdMonths: 4, arv: 210000, purchase: 120000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing",
+  const fT = drive.add(JUNIPER + ".json", {
+    address: JUNIPER, sqft: 1000, yearBuilt: 1946, holdMonths: 4, arv: 210000, purchase: 120000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing",
     mgmt: {
-      research: { for: TIOGA, at: "2026-12-13T12:00:00.000Z", facts: { beds: { v: "3", src: [1] }, basement: { v: "Yes; Redfin says partially finished", src: [1] } }, conflicts: [], hood: null, sources: [] },
-      brief: { title: "בית לשיפוץ ב-Willoughby", intro: OLD_INTRO, points: ["המודעה מציינת שיש חצר גדולה", "באזור מקורות תעסוקה מגוונים"], facts: { baths: "0.5" }, pub: { id: "TiogaLink1", key: "x", at: "2026-12-16T15:29:23.000Z" } },
+      research: { for: JUNIPER, at: "2026-12-13T12:00:00.000Z", facts: { beds: { v: "3", src: [1] }, basement: { v: "Yes; Redfin says partially finished", src: [1] } }, conflicts: [], hood: null, sources: [] },
+      brief: { title: "בית לשיפוץ ב-Willoughby", intro: OLD_INTRO, points: ["המודעה מציינת שיש חצר גדולה", "באזור מקורות תעסוקה מגוונים"], facts: { baths: "0.5" }, pub: { id: "JuniperLink1", key: "x", at: "2026-12-16T15:29:23.000Z" } },
     },
   });
   // a deal with no rehab and no hold time yet
   const BARE = "900 Birch Ln, Indianapolis, IN 46227";
   const fB = drive.add(BARE + ".json", { address: BARE, holdMonths: 0, arv: 250000, purchase: 130000, repairs: [], useRepairBuilder: false, manualRepair: 0, stage: "analyzing", mgmt: { brief: { title: "בית לשיפוץ באינדיאנפוליס", intro: "הבית נמצא בדרום העיר.", points: [] } } });
   // the short-link service on n8n, with its rules
-  const rows = { TiogaLink1: { data: { v: 1, d: "2026-12-16", a: "635 Tioga Trl", c: "Willoughby, OH 44094", t: "בית לשיפוץ ב-Willoughby", i: OLD_INTRO, p: [], f: { bd: 3, ba: 0.5, sf: 1000, yr: 1946, bs: "", pk: "" }, n: { b: 122000, r: 0, h: 9000, s: null, v: 210000, m: 0 }, k: null, o: "" }, opens: 0, partial: true } };
+  const rows = { JuniperLink1: { data: { v: 1, d: "2026-12-16", a: "618 Juniper Trl", c: "Willoughby, OH 44094", t: "בית לשיפוץ ב-Willoughby", i: OLD_INTRO, p: [], f: { bd: 3, ba: 0.5, sf: 1000, yr: 1946, bs: "", pk: "" }, n: { b: 122000, r: 0, h: 9000, s: null, v: 210000, m: 0 }, k: null, o: "" }, opens: 0, partial: true } };
   const calls = [];
   const saves = () => calls.filter((c) => !c.action);
   let made = 0;
@@ -135,7 +135,7 @@ async function openPage(hash, server) {
   await click(btn("Connect Google"));
   await wait(12);
   await t.dash(/^Overview\d/);
-  await click(row(/4623 Carrollton/));
+  await click(row(/4517 Marlowe/));
   await wait();
   await click(nav(/^Flip analysis$/));
   const linkOf = () => {
@@ -325,7 +325,7 @@ async function openPage(hash, server) {
   console.log("4c. A brief written before: nothing in it is touched; what an investor shouldn't read is marked");
   const nSaves = saves().length;
   await t.dash(/^Overview\d/);
-  await click(row(/635 Tioga/));
+  await click(row(/618 Juniper/));
   await wait();
   assert(doc.querySelector(".dh-actions .ib-dot") === null, "a link from before v150: no guess on the button");
   await click(btn(/Investor brief/, doc.querySelector(".dh-actions")));
@@ -339,7 +339,7 @@ async function openPage(hash, server) {
   assert(p3.f.bs === "" && p3.f.pk === "" && /What's known: Yes; partially finished/.test(t.modal().textContent) && !/Redfin/.test(t.modal().textContent), "a basement nobody wrote in Hebrew stays off the page; the research's words only here, as a hint");
   assert(/Rehab\$0\$30,000/.test(card()) && /How long it takesnone4 months/.test(card()) && /since 12\/23\/2026, when counting began/.test(card()), "the link it has showed no rehab and no time: said, with today's numbers beside it");
   await later();
-  assert(claude.length === 3 && saves().length === nSaves && rows.TiogaLink1.data.n.r === 0, "it isn't written again or sent by itself");
+  assert(claude.length === 3 && saves().length === nSaves && rows.JuniperLink1.data.n.r === 0, "it isn't written again or sent by itself");
   await click(btn(/Write it again with Claude/, t.modal()));
   await wait();
   assert(/may have been changed by hand/.test(t.modal().textContent), "and Write it again asks, because it isn't known whose text it is");
@@ -370,7 +370,7 @@ async function openPage(hash, server) {
   await t2.sleep(30);
   await t2.settle(12);
   await t2.dash(/^Overview\d/);
-  await t2.click([...t2.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton")));
+  await t2.click([...t2.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Marlowe")));
   await t2.sleep(30);
   await t2.settle(10);
   await t2.click(t2.btn(/Investor brief/, t2.doc.querySelector(".dh-actions")));
@@ -385,7 +385,7 @@ async function openPage(hash, server) {
   let d = pg.doc;
   assert(!d.getElementById("pg").hidden && d.getElementById("title").textContent === HE.title && d.documentElement.dir === "rtl", "the headline, right to left");
   assert(d.querySelector("#title bdi") && d.querySelector("#title bdi").textContent === "Meridian-Kessler" && [...d.querySelectorAll("#points bdi")].some((x) => x.textContent === "College Ave"), "English names set apart so they don't scramble the Hebrew");
-  assert(d.getElementById("street").textContent === "4623 Carrollton Ave" && d.getElementById("city").textContent === "Indianapolis, IN 46205", "the address");
+  assert(d.getElementById("street").textContent === "4517 Marlowe Ave" && d.getElementById("city").textContent === "Indianapolis, IN 46205", "the address");
   const specOf = (doc) => Object.fromEntries([...doc.querySelectorAll("#spec div")].map((r) => [r.querySelector("dt").textContent, r.querySelector("dd").textContent]));
   const spec = specOf(d);
   assert(spec["חדרי שינה"] === "3" && spec["חדרי רחצה"] === "1.5" && spec["שטח"] === "1,240 sq ft" && !/מ״ר/.test(d.getElementById("spec").textContent) && spec["שנת בנייה"] === "1924" && spec["מרתף"] === "מלא, לא גמור" && spec["חניה"] === "גראז' נפרד ל-2 רכבים", "the house: beds, baths, size in sq ft (no m²), year, basement, parking");
@@ -398,7 +398,7 @@ async function openPage(hash, server) {
   const figs = [...d.querySelectorAll("#figs .fig")].map((x) => x.textContent);
   assert(figs[0] === "מחיר מכירה צפוי$230,000" && figs[1] === "משך העסקה הצפויכ-5 חודשים" && d.querySelector("#sale .kpi.sale").textContent === "מחיר מכירה צפוי$230,000", "the expected sale price on top and again after the total; how long the deal takes");
   assert(d.getElementById("mkSec").hidden && !d.getElementById("mapSec").hidden && d.querySelectorAll("#points li").length === 2, "no market (left off), the map and the points");
-  assert(d.getElementById("contact").textContent === "Kappa Real Estate Investments · ofer@kappainv.com" && /^mailto:ofer@kappainv\.com\?subject=4623%20Carrollton/.test(d.getElementById("cta").getAttribute("href")) && d.getElementById("cta").textContent === "לתיאום שיחה עם עופר" && /אינו מהווה הצעה לציבור/.test(d.body.textContent), "the contact line, its button and the disclaimer");
+  assert(d.getElementById("contact").textContent === "Kappa Real Estate Investments · ofer@kappainv.com" && /^mailto:ofer@kappainv\.com\?subject=4517%20Marlowe/.test(d.getElementById("cta").getAttribute("href")) && d.getElementById("cta").textContent === "לתיאום שיחה עם עופר" && /אינו מהווה הצעה לציבור/.test(d.body.textContent), "the contact line, its button and the disclaimer");
   assert(/^נכון ל-\d{1,2}\.\d{1,2}\.\d{4}$/.test(d.getElementById("date").textContent), "the date the numbers are from");
 
   console.log("5b. The page from the short link (n8n has the brief)");

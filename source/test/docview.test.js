@@ -24,7 +24,7 @@ const txn = () => {
   const gdoc = drive.addBinary("Scope notes", "application/vnd.google-apps.document", "%PDF-1.4 pages=1");
   const big = drive.addBinary("Appraisal.pdf", "application/pdf", "%PDF-1.4 pages=55");
   const bad = drive.addBinary("Broken scan.pdf", "application/pdf", "not a pdf");
-  const ADDR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const ADDR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const f = (id, name, mimeType) => ({ type: "drive_file", driveFileId: id, name, ...(mimeType ? { mimeType } : {}) });
   drive.add(ADDR + ".json", {
     address: ADDR, sqft: 1420, holdMonths: 5, yearBuilt: 1925, arv: 330000, purchase: 210000, repairs: [], useRepairBuilder: false, manualRepair: 45000,
@@ -89,7 +89,7 @@ const txn = () => {
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
   await sleep(40);
   await settle(10);
-  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton")));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Marlowe")));
   await sleep(30);
   await settle(10);
   await click(nav(/^Expenses/));

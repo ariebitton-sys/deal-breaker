@@ -102,7 +102,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
 (async () => {
   console.log("2. The Progress check in a deal in rehab");
   const drive = makeDrive();
-  const ADDR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const ADDR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const txn = () => {
     const b = {};
     ["escrow", "recording", "realtor", "transfer", "warranty", "staging", "marketing", "misc"].forEach((k) => (b[k] = { on: false, val: 0 }));
@@ -191,7 +191,7 @@ assert(/ofer started this check\. 12 min so far\. The report shows here once ofe
   const row = (s) => [...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes(s));
   await click(nav(/^Active projects/));
   await wait();
-  await click(row("4623 Carrollton"));
+  await click(row("4517 Marlowe"));
   await wait();
   assert(items().includes("progress") && items().indexOf("progress") === items().indexOf("schedule") + 1, "in rehab: Progress check, under Project management after the Schedule");
   await click(nav(/^Progress check$/));

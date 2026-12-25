@@ -10,7 +10,7 @@ const assert = (c, msg) => {
 
 (async () => {
   const drive = makeDrive();
-  const ADDR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const ADDR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const txn = () => {
     const b = {};
     ["escrow", "recording", "realtor", "transfer", "warranty", "staging", "marketing", "misc"].forEach((k) => (b[k] = { on: false, val: 0 }));
@@ -65,7 +65,7 @@ const assert = (c, msg) => {
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
   await wait(12);
   await click(nav(/^Active projects/));
-  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton")));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Marlowe")));
   await wait();
   await click(nav(/^Photo log$/));
   await wait(12);

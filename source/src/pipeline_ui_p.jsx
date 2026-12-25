@@ -23,31 +23,87 @@ const ctNorm = (s) =>
     .toLowerCase()
     .replace(/\s+/g, " ");
 const ctDigits = (s) => String(s || "").replace(/\D/g, "");
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 // The same contact: an email in common when both have one (v102: the main or the secondary email); else the same
 // phone; else the same name and company, where a contact with only one of the two ("Blue Door Remodels LLC")
 // matches a person at that company.
 const ctEmails = (c) => [c.email, c.email2].map(ctNorm).filter(Boolean);
-const ctMatch = (a, b) => {
-  if (!a || !b) return false;
+// v157: a US number with or without its 1; a name and a company with the parts around "&", "+", a comma or "and" in any
+// order ("Rosa & Grace" is "Grace & Rosa"), and a company with or without LLC or Inc.
+const ctPhoneKey = (s) => {
+  const d = ctDigits(s);
+  return d.length === 11 && d[0] === "1" ? d.slice(1) : d;
+};
+const ctKeyMemo = new Map();
+const ctNameKey = (s, co) => {
+  const id = (co ? "c:" : "n:") + (s || "");
+  if (ctKeyMemo.has(id)) return ctKeyMemo.get(id);
+  const k =
+    ctNorm(s)
+      .split(/\s*[&+,]\s*|\s+and\s+/)
+      .map((x) => (co ? ctCo(x) : x.replace(/[.'’]/g, "").trim()))
+      .filter(Boolean)
+      .sort()
+      .join(" & ") || ctNorm(s);
+  if (ctKeyMemo.size > 4000) ctKeyMemo.clear();
+  ctKeyMemo.set(id, k);
+  return k;
+};
+// v157: cards that were merged: the one kept has the other's id (was) and its name, company, phone and email (aka), so a
+// deal that has the other one, linked or not, finds this one
+const ctIdIs = (card, id) => !!(card && id) && (card.id === id || (Array.isArray(card.was) && card.was.includes(id)));
+const ctCard = (dir, id) => (id && (dir || []).find((x) => ctIdIs(x, id))) || null;
+const ctAll = (c) => (c && Array.isArray(c.aka) && c.aka.length ? [c, ...c.aka.filter(Boolean)] : [c]);
+const ctMatch = (a, b) => !!a && !!b && ctAll(a).some((x) => ctAll(b).some((y) => ctMatchOne(x, y)));
+const ctMatchOne = (a, b) => {
   const ea = ctEmails(a),
     eb = ctEmails(b);
   if (ea.length && eb.length) return ea.some((e) => eb.includes(e));
-  const pa = ctDigits(a.phone),
-    pb = ctDigits(b.phone);
+  const pa = ctPhoneKey(a.phone),
+    pb = ctPhoneKey(b.phone);
   if (pa.length >= 7 && pb.length >= 7 && pa === pb) return true;
-  const na = ctNorm(a.name),
-    nb = ctNorm(b.name),
-    ca = ctNorm(a.company),
-    cb = ctNorm(b.company);
+  const na = ctNameKey(a.name),
+    nb = ctNameKey(b.name),
+    ca = ctNameKey(a.company, true),
+    cb = ctNameKey(b.company, true);
   if (!(na || ca) || !(nb || cb)) return false;
   if (na === nb && ca === cb) return true;
-  const one = (n, c) => (n && c ? "" : n || c); // the single label of a contact with a name or a company only
-  const oa = one(na, ca),
-    ob = one(nb, cb);
-  if (oa && !ob) return oa === cb || oa === nb;
-  if (ob && !oa) return ob === ca || ob === na;
-  return false;
+  // one of them with a name or a company only: the same as the other's name or company
+  const oneA = !(na && ca),
+    oneB = !(nb && cb);
+  if (oneA === oneB) return false;
+  const [o, f] = oneA ? [a, b] : [b, a];
+  const one = o.name || o.company;
+  return ctNameKey(one, true) === ctNameKey(f.company, true) || ctNameKey(one) === ctNameKey(f.name);
 };
+// v157: why a new contact looks like a card the team already has, "" when it doesn't: more is said than ctMatch would
+// (two people at one office share a phone), since it's only a question
+const ctLooksLike = (a, b) => {
+  let why = "";
+  ctAll(a).forEach((x) =>
+    ctAll(b).forEach((y) => {
+      if (why) return;
+      const e = ctEmails(x).find((v) => ctEmails(y).includes(v));
+      if (e) return void (why = `the same email, ${e}`);
+      const p = ctPhoneKey(x.phone);
+      if (p.length >= 7 && p === ctPhoneKey(y.phone)) return void (why = `the same phone, ${x.phone}`);
+      const n = ctNameKey(x.name);
+      if (n && n === ctNameKey(y.name)) return void (why = "the same name");
+      const alone = !x.name || !y.name; // two people at one company aren't one contact
+      const co = (z) => ctNameKey(z.company || z.name, true);
+      if (alone && co(x) && (co(x) === co(y) || (!y.name && co(x) === ctNameKey(y.name, true)))) why = "the same company";
+    }),
+  );
+  return why;
+};
+// the card a contact looks like: the one with the strongest reason
+const CT_WHY = ["the same email", "the same phone", "the same name", "the same company"];
+const ctTwin = (c, dir, own) =>
+  (dir || [])
+    .filter((x) => x.id !== own)
+    .map((x) => ({ card: x, why: ctLooksLike(c, x) }))
+    .filter((x) => x.why)
+    .sort((a, b) => CT_WHY.findIndex((w) => a.why.startsWith(w)) - CT_WHY.findIndex((w) => b.why.startsWith(w)))[0] || null;
 const ctLabel = (c) => c.name || c.company || c.email || c.phone || "Unnamed";
 
 // ---------- v83: what in a deal belongs to a contact ----------
@@ -63,11 +119,11 @@ const ctCo = (s) =>
     .trim();
 const ctIs = (who, c) => {
   if (!who || !c) return false;
-  if (who.dirId && c.id && who.dirId === c.id) return true;
+  if (ctIdIs(c, who.dirId)) return true;
   if (ctMatch(who, c)) return true;
   if (who.company && !who.name && !who.email && !who.phone) {
-    const k = ctCo(who.company);
-    return !!k && (k === ctCo(c.company) || (!c.company && k === ctCo(c.name)));
+    const k = ctNameKey(who.company, true);
+    return !!k && ctAll(c).some((x) => k === ctNameKey(x.company, true) || (!x.company && k === ctNameKey(x.name, true)));
   }
   return false;
 };
@@ -137,8 +193,28 @@ function contactLinksOf(d) {
     if (a.vendor) out.push({ t: "invoice", who: ctWho({ company: a.vendor }), ...base, lw: !!a.lwPay });
   });
   // the project manager's fee on this deal, and what's left of it
-  const fee = num(mg.pm && mg.pm.fee);
+  // v157: worked out here, from the deal (it was written into the file just by opening Expenses, also on a deal still being
+  // analyzed); a deal not bought has no fee to pay
+  const st = d && d.purchase != null ? inferStage(d) : "";
+  const fee = !st ? num(mg.pm && mg.pm.fee) : ["contract", "rehab", "market", "sold"].includes(st) ? pmFeeFor(mergeMgmt(mg), st, calcDeal(inputsFromState(d))) : 0;
   if (pm && fee > 0) out.push({ t: "pmplan", who: ctWho(pm), fee, paid: pmPaid });
+  // v157: whose money is in the deal, from the Financing card: the outside lender's note and each investor (Kappa's own
+  // loan is with no one). What's owed is worked out on the day it's shown, so the terms go along
+  const fin = mg.financing || {};
+  const L2 = fin.lender;
+  if (L2 && L2.kind !== "kappa" && String(L2.name || "").trim() && num(L2.note) > 0) {
+    const terms = {};
+    ["note", "funded", "rate", "defaultRate", "paidInterest"].forEach((k) => (terms[k] = num(L2[k])));
+    ["start", "maturity", "accrual", "dayCount"].forEach((k) => (terms[k] = L2[k] || ""));
+    out.push({
+      t: "loan", who: ctWho({ company: L2.name }), L: { ...terms, kind: "lender", fees: (L2.fees || []).map((x) => ({ amount: num(x.amount), paid: !!x.paid })) },
+      dr: (mg.draws || []).filter((x) => x.received && num(x.amount) > 0).map((x) => ({ id: x.id, received: x.received, amount: num(x.amount), fee: num(x.fee) })), end: (mg.sale && mg.sale.date) || "",
+    });
+  }
+  (Array.isArray(fin.investors) ? fin.investors : []).forEach((x) => {
+    if (!x || !(num(x.amount) > 0) || !String(x.name || "").trim() || /^investors?$/i.test(String(x.name).trim())) return;
+    out.push({ t: "invest", who: ctWho({ name: x.name }), amount: num(x.amount), date: x.date || "", rate: num(x.rate), basis: x.basis || "flat", back: x.paidBack || "", end: (mg.sale && mg.sale.date) || "" });
+  });
   return out;
 }
 // A contact's own documents (insurance certificate, W-9, …), kept on the team's contacts
@@ -181,14 +257,14 @@ const ctInsurance = (c, t) => {
 // the key a contact screen is opened with (and kept in the browser history): a team contact by id; anyone else by
 // their details, so the screen can be rebuilt from the key alone
 const ctKeyOf = (c, dir) => {
-  const d = c && ((c.dirId && (dir || []).find((x) => x.id === c.dirId)) || (c.id && (dir || []).find((x) => x.id === c.id)) || (dir || []).find((x) => ctMatch(x, c)) || (dir || []).find((x) => ctIs(ctWho(c), x)));
+  const d = c && (ctCard(dir, c.dirId) || ctCard(dir, c.id) || (dir || []).find((x) => ctMatch(x, c)) || (dir || []).find((x) => ctIs(ctWho(c), x)));
   if (d) return "d:" + d.id;
   return "p:" + JSON.stringify([c.role || "", c.name || "", c.company || "", c.email || "", c.phone || ""]);
 };
 const ctFromKey = (key, dir) => {
   if (!key) return null;
   if (key.startsWith("d:")) {
-    const c = (dir || []).find((x) => x.id === key.slice(2));
+    const c = ctCard(dir, key.slice(2));
     return c ? { c, inDir: true } : { gone: true };
   }
   try {
@@ -229,7 +305,7 @@ function syncDealContacts(list, dir) {
   if (!Array.isArray(list) || !list.length || !Array.isArray(dir) || !dir.length) return null;
   let changed = false;
   const out = list.map((c) => {
-    const d = (c.dirId && dir.find((x) => x.id === c.dirId)) || dir.find((x) => ctMatch(x, c) && ctSame(x, c));
+    const d = ctCard(dir, c.dirId) || dir.find((x) => ctAll(x).some((y) => ctMatch(y, c) && ctSame(y, c)));
     if (!d) return c;
     const n = { ...c, dirId: d.id };
     CT_FIELDS.forEach((k) => (n[k] = d[k] || c[k] || ""));
@@ -282,8 +358,9 @@ const ctWithRoles = (c, roles) => {
   return { ...c, roles: rr, role: rr[0] };
 };
 // a person on a deal in one more role: added to their row when they're already on it, else a new row
-const ctOnDeal = (contacts, person, role) => {
-  const i = contacts.findIndex((c) => (person.dirId && c.dirId === person.dirId) || ctMatch(c, person));
+// (card: the team's card they were picked from)
+const ctOnDeal = (contacts, person, role, card) => {
+  const i = contacts.findIndex((c) => (person.dirId && c.dirId === person.dirId) || ctIdIs(card, c.dirId) || ctMatch(c, card || person));
   if (i < 0) return [...contacts, ctWithRoles({ ...person, id: person.id || uid() }, [role])];
   const c = contacts[i];
   if (ctHas(c, role)) return contacts;
@@ -396,7 +473,165 @@ const ctLinks = (c) => (
   </React.Fragment>
 );
 
-function ContactForm({ value, onSave, onCancel, busy, title }) {
+// v157: what a form changed on a card, from the card as it was when the form opened, and that change made on the card as
+// it is now: a save doesn't put back what someone else changed on it meanwhile. null: nothing was changed
+function ctEditOf(was, now) {
+  const set = {};
+  Object.keys(CT_BLANK).forEach((k) => k !== "role" && String(was[k] || "").trim() !== String(now[k] || "") && (set[k] = now[k] || ""));
+  const a = ctRoles(was),
+    b = ctRoles(now);
+  const e = { set, add: b.filter((r) => !a.includes(r)), drop: a.filter((r) => !b.includes(r)), main: a[0] !== b[0] ? b[0] : "" };
+  return Object.keys(set).length || e.add.length || e.drop.length || e.main ? e : null;
+}
+function ctEdited(x, e) {
+  const r = [...ctRoles(x).filter((y) => !e.drop.includes(y)), ...e.add];
+  return ctWithRoles({ ...x, ...e.set }, e.main ? [e.main, ...r.filter((y) => y !== e.main)] : r);
+}
+// one card changed in the latest list; a card that isn't there any more is said, not brought back
+const ctPatchIn = (cur, c, fn) => {
+  if (!ctCard(cur, c.id)) throw new Error(`${ctLabel(c)} isn't in the team's contacts any more: someone removed the card`);
+  return cur.map((x) => (ctIdIs(x, c.id) ? { ...fn(x), updatedAt: new Date().toISOString() } : x));
+};
+// v157: two cards of one person, or of one company, made into one. pick[field] === "gone": the other card's value where
+// both have one. Nothing is lost: roles and documents are joined, another email goes to the secondary one, and a phone or
+// an email there's no field for goes to the notes
+const CT_MERGE = [["name", "Name"], ["company", "Company"], ["phone", "Phone"], ["email", "Email"], ["website", "Website"], ["linkedin", "LinkedIn"], ["facebook", "Facebook"]];
+const ctMergeAsks = (keep, gone) => CT_MERGE.filter(([k]) => keep[k] && gone[k] && (k === "phone" ? ctPhoneKey(keep[k]) !== ctPhoneKey(gone[k]) : ctNorm(keep[k]) !== ctNorm(gone[k])));
+function ctMerged(keep, gone, pick) {
+  const n = { ...keep };
+  const p = pick || {};
+  CT_MERGE.forEach(([k]) => (n[k] = (p[k] === "gone" && gone[k]) || keep[k] || gone[k] || ""));
+  const mails = [keep.email, keep.email2, gone.email, gone.email2].map((x) => String(x || "").trim()).filter((x, i, l) => x && ctNorm(x) !== ctNorm(n.email) && l.findIndex((y) => ctNorm(y) === ctNorm(x)) === i);
+  n.email2 = mails.shift() || "";
+  const phones = [keep.phone, gone.phone].filter((x) => x && ctPhoneKey(x) !== ctPhoneKey(n.phone));
+  const notes = [keep.notes, gone.notes].map((x) => String(x || "").trim()).filter((x, i, l) => x && l.indexOf(x) === i);
+  if (phones.length) notes.push(`Another phone: ${phones[0]}`);
+  if (mails.length) notes.push(`Another email: ${mails.join(", ")}`);
+  n.notes = notes.join("; ");
+  n.photo = keep.photo || gone.photo || "";
+  const docs = [...(keep.docs || []), ...(gone.docs || [])];
+  n.docs = docs.filter((x, i) => docs.findIndex((y) => y.id === x.id || (y.driveFileId && y.driveFileId === x.driveFileId)) === i);
+  n.was = [...new Set([...(keep.was || []), gone.id, ...(gone.was || [])].filter(Boolean))];
+  const me = (x) => ({ name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", ...(x.email2 ? { email2: x.email2 } : {}) });
+  const same = (x) => ctNorm(x.name) === ctNorm(n.name) && ctNorm(x.company) === ctNorm(n.company);
+  n.aka = [...(keep.aka || []), me(keep), me(gone), ...(gone.aka || [])].filter((x, i, l) => (x.name || x.company) && !(same(x) && ctEmails(x).every((e) => ctEmails(n).includes(e))) && l.findIndex((y) => syncSame(y, x)) === i);
+  if (!n.was.length) delete n.was;
+  if (!n.aka.length) delete n.aka;
+  if (!n.docs.length && !keep.docs) delete n.docs;
+  return ctWithRoles(n, [...ctRoles(keep), ...ctRoles(gone)]);
+}
+// what the merge did to the list (gone: a card, or someone who is only on a project)
+const ctMergeIn = (cur, keep, gone, pick) => {
+  const k = ctCard(cur, keep.id);
+  const g = gone.id ? cur.find((x) => x.id === gone.id) : gone;
+  if (!k || !g) throw new Error(`${ctLabel(!k ? keep : gone)} isn't in the team's contacts any more: someone removed the card`);
+  if (k.id === g.id) return cur;
+  return cur.filter((x) => x.id !== g.id || !g.id).map((x) => (x.id === k.id ? { ...ctMerged(x, g, pick), updatedAt: new Date().toISOString() } : x));
+};
+// The window: `card` stays; the other is `gone` (someone on a project who has no card), or picked from the list
+function ContactMerge({ card, gone, dir, projects, onMerge, onClose }) {
+  const [id, setId] = useState(() => {
+    const t = gone ? null : ctTwin(card, dir, card.id);
+    return t ? t.card.id : "";
+  });
+  const [pick, setPick] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const other = gone || (dir || []).find((x) => x.id === id) || null;
+  const list = (dir || [])
+    .filter((x) => x.id !== card.id)
+    .map((x) => ({ x, why: ctLooksLike(card, x) }))
+    .sort((a, b) => (a.why ? 0 : 1) - (b.why ? 0 : 1) || ctLabel(a.x).localeCompare(ctLabel(b.x)));
+  const asks = other ? ctMergeAsks(card, other) : [];
+  const n = other ? ctMerged(card, other, pick) : null;
+  const on = (c) => (projects || []).filter((p) => p.contacts.some((x) => ctIdIs(c, x.dirId) || ctMatch(x, c)) || (p.links || []).some((l) => ctIs(l.who, c))).length;
+  const go = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await onMerge(card, other, pick);
+    } catch (e) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      kicker="Team contacts"
+      title={gone ? `Is this ${ctLabel(card)}?` : `Merge a contact into ${ctLabel(card)}`}
+      width={560}
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <React.Fragment>
+          {err && <span className="ct-err">{err}</span>}
+          <button style={btnGhost()} onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button style={{ ...btnPrimary(), ...(other && !busy ? {} : { opacity: 0.55 }) }} onClick={go} disabled={!other || busy}>
+            {busy ? "Merging…" : gone ? "Same person, join them" : "Merge"}
+          </button>
+        </React.Fragment>
+      }
+    >
+      <div className="cmg">
+        {!gone && (
+          <React.Fragment>
+            <p>For one person, or one company, that is here twice. Both cards become this one.</p>
+            <label className="cmg-pick">
+              The other card
+              <select value={id} onChange={(e) => (setId(e.target.value), setPick({}))} aria-label="The other card">
+                <option value="">Choose a contact</option>
+                {list.map(({ x, why }) => (
+                  <option key={x.id} value={x.id}>
+                    {ctPick(x, 44)}
+                    {why ? ` (${why.split(",")[0]})` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </React.Fragment>
+        )}
+        {other && (
+          <React.Fragment>
+            {gone && (
+              <p>
+                {ctPick(gone, 60)} is on a project and has no card. {ctLabel(card)} has {ctLooksLike(gone, card) || "a card"}.
+              </p>
+            )}
+            {asks.map(([k, l]) => (
+              <div key={k} className="cmg-row" role="radiogroup" aria-label={l}>
+                <span>{l}</span>
+                {[["keep", card[k]], ["gone", other[k]]].map(([w, v]) => (
+                  <label key={w} className={"cmg-opt" + ((pick[k] || "keep") === w ? " on" : "")}>
+                    <input type="radio" name={"cmg-" + k} checked={(pick[k] || "keep") === w} onChange={() => setPick({ ...pick, [k]: w })} />
+                    <SoftEmail v={v} />
+                  </label>
+                ))}
+              </div>
+            ))}
+            <div className="cmg-sum">
+              <b>{ctLabel(n)}</b>
+              {n.name && n.company ? <span>{n.company}</span> : null}
+              <span className="cmg-roles">
+                <CtRoles c={n} />
+              </span>
+              <span>{[n.phone, n.email, n.email2].filter(Boolean).join(" · ")}</span>
+              {n.notes && <em>{n.notes}</em>}
+              <span className="cmg-n">
+                {plural(on(n), "project")}, {plural((n.docs || []).length, "document")}
+              </span>
+            </div>
+            <Note>{gone ? "The project follows this card from now on." : `The projects that have ${ctLabel(other)} follow this card from now on.`} Undo brings both back.</Note>
+          </React.Fragment>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function ContactForm({ value, onSave, onCancel, busy, title, twin, onOpenTwin }) {
+  const from = useRef(value || null); // the card as it was when the form opened
+  const [sure, setSure] = useState("");
   const [d, setD] = useState(() => ({ ...CT_BLANK, ...(value || {}), roles: value ? ctRoles(value) : [CT_BLANK.role] }));
   const [err, setErr] = useState("");
   const set = (k) => (e) => setD({ ...d, [k]: e.target.value });
@@ -408,7 +643,7 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
   };
   const addRole = (r) => r && !d.roles.includes(r) && setD({ ...d, roles: [...d.roles, r] });
   const dropRole = (r) => setD({ ...d, roles: d.roles.filter((x) => x !== r) });
-  const save = () => {
+  const save = (anyway) => {
     if (!d.name.trim() && !d.company.trim()) return setErr("Enter a name or a company.");
     if (!ctEmailOk(d.email)) return setErr("That email doesn't look right.");
     if (!ctEmailOk(d.email2)) return setErr("That secondary email doesn't look right.");
@@ -424,10 +659,14 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
     clean.website = website;
     clean.linkedin = linkedin;
     clean.facebook = facebook;
-    onSave(ctWithRoles(clean, d.roles));
+    const c = ctWithRoles(clean, d.roles);
+    // v157: someone who looks like a card the team already has: asked once
+    if (!from.current && twin && !anyway && twin(c)) return setSure(JSON.stringify(c));
+    onSave(c, from.current ? ctEditOf(from.current, c) : null);
   };
+  const like = sure && twin ? twin(JSON.parse(sure)) : null;
   const key = (e) => {
-    if (e.key === "Enter") save();
+    if (e.key === "Enter" && e.target.tagName !== "BUTTON") save(false);
     if (e.key === "Escape") onCancel();
   };
   return (
@@ -496,13 +735,26 @@ function ContactForm({ value, onSave, onCancel, busy, title }) {
           <input value={d.notes} onChange={set("notes")} placeholder="Trade, license, how we work with them…" aria-label="Notes" />
         </label>
       </div>
+      {like && (
+        <div className="ct-twin" role="status">
+          <Icon name="alert" size={15} stroke={2} />
+          <span>
+            This looks like <b>{ctPick(like.card, 60)}</b>, already in the team's contacts: {like.why}.
+          </span>
+        </div>
+      )}
       <div className="ct-form-f">
         {err && <span className="ct-err">{err}</span>}
         <button className="ct-btn" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
-        <button className="ct-btn primary" onClick={save} disabled={busy}>
-          {busy ? "Saving…" : "Save contact"}
+        {like && onOpenTwin && (
+          <button className="ct-btn" onClick={() => onOpenTwin(like.card)} disabled={busy}>
+            Open that card
+          </button>
+        )}
+        <button className="ct-btn primary" onClick={() => save(!!like)} disabled={busy}>
+          {busy ? "Saving…" : like ? "Add anyway" : "Save contact"}
         </button>
       </div>
     </div>
@@ -516,19 +768,21 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   const [form, setForm] = useState(null); // null | "new" | contact id
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
+  const [merge, setMerge] = useState(null); // v157: { card, gone } someone on a project who looks like a card
   const list = (directory && directory.contacts) || [];
   const say = (t) => {
     setMsg(t);
     if (t && !/^Couldn't/.test(t)) setTimeout(() => setMsg((m) => (m === t ? "" : m)), 3000);
   };
   // where each directory contact appears, and the people on projects the directory doesn't have yet
-  const onProjects = (c) => projects.filter((p) => p.contacts.some((x) => (x.dirId && x.dirId === c.id) || ctMatch(x, c)));
+  // v157: a lender and an investor are on the projects their money is in, also when no one added them to the project team
+  const onProjects = (c) => projects.filter((p) => p.contacts.some((x) => ctIdIs(c, x.dirId) || ctMatch(x, c)) || (p.links || []).some((l) => (l.t === "loan" || l.t === "invest") && ctIs(l.who, c)));
   const orphans = [];
   projects.forEach((p) =>
     p.contacts.forEach((x) => {
       if (!(x.name || x.company)) return;
       if (ctRoles(x).every((r) => r === "Seller")) return; // v100: an owner who sold to us stays with that deal
-      if (list.some((c) => (x.dirId && x.dirId === c.id) || ctMatch(x, c))) return;
+      if (list.some((c) => ctIdIs(c, x.dirId) || ctMatch(x, c))) return;
       const o = orphans.find((y) => ctMatch(y.c, x));
       if (o) {
         if (!o.projects.some((pp) => pp.fid === p.fid)) o.projects.push(p);
@@ -557,7 +811,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
   };
   const stamp = () => new Date().toISOString();
   const addNew = (c) => run((cur) => [...cur, { ...c, id: uid(), addedAt: stamp() }], `${ctLabel(c)} added`);
-  const update = (id, c) => run((cur) => cur.map((x) => (x.id === id ? { ...x, ...c, updatedAt: stamp() } : x)), `${ctLabel(c)} updated`);
+  const update = (was, c, e) => (e ? run((cur) => ctPatchIn(cur, was, (x) => ctEdited(x, e)), `${ctLabel(c)} updated`) : setForm(null));
   const remove = (c) => {
     const n = onProjects(c).length;
     // v155: their own documents (insurance, W-9) are on this record, so they go with it
@@ -565,11 +819,19 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
     if (!window.confirm(`Remove ${ctLabel(c)} from the team's contacts?${n ? ` The ${n === 1 ? "project keeps its" : `${n} projects keep their`} copy.` : ""}${docs ? ` ${docs === 1 ? "The document" : `The ${docs} documents`} on their page ${docs === 1 ? "goes" : "go"} too. Undo brings everything back.` : ""}`)) return;
     run((cur) => cur.filter((x) => x.id !== c.id), `${ctLabel(c)} removed`);
   };
+  orphans.forEach((o) => (o.like = ctTwin(o.c, list)));
+  // v157: "Add all" leaves out the ones that look like a card the team has: those are asked one by one
+  const fresh = orphans.filter((o) => !o.like);
   const addOrphans = (os) =>
     run(
       (cur) => [...cur, ...os.filter((o) => !cur.some((x) => ctMatch(x, o.c))).map((o) => ({ ...o.c, id: uid(), addedAt: stamp() }))],
-      os.length === 1 ? `${ctLabel(os[0].c)} added` : `${os.length} contacts added`,
+      os.length === 1 ? `${ctLabel(os[0].c)} added` : `${os.length} contacts added${orphans.length > os.length ? `. ${plural(orphans.length - os.length, "other")} below ${orphans.length - os.length === 1 ? "looks" : "look"} like a contact you have` : ""}`,
     );
+  const join = async (card, gone, pick) => {
+    await onSave((cur) => ctMergeIn(cur, card, gone, pick));
+    setMerge(null);
+    say(`${ctLabel(gone)} joined to ${ctLabel(card)}`);
+  };
   const chips = (ps) => (
     <span className="ct-projs">
       {ps.map((p) => (
@@ -609,7 +871,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
       {msg && <div className={"ct-msg" + (/^Couldn't/.test(msg) ? " bad" : "")}>{msg}</div>}
       {form === "new" && (
         <section className="dcard ct-new">
-          <ContactForm title="New contact" onSave={addNew} onCancel={() => setForm(null)} busy={saving} />
+          <ContactForm title="New contact" onSave={addNew} onCancel={() => setForm(null)} busy={saving} twin={(c) => ctTwin(c, list)} onOpenTwin={onOpenContact} />
         </section>
       )}
       <div className="ct-bar">
@@ -647,7 +909,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
             {shown.map((c) =>
               form === c.id ? (
                 <div key={c.id} className="ct-row editing">
-                  <ContactForm value={c} title={`Edit ${ctLabel(c)}`} onSave={(v) => update(c.id, v)} onCancel={() => setForm(null)} busy={saving} />
+                  <ContactForm value={c} title={`Edit ${ctLabel(c)}`} onSave={(v, e) => update(c, v, e)} onCancel={() => setForm(null)} busy={saving} />
                 </div>
               ) : (
                 <div key={c.id} className="ct-row" data-contact={c.id}>
@@ -718,15 +980,15 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
             </span>
             Not in Team contacts yet
             <span className="dcard-r">{busy ? `Reading the projects… ${busy.done} of ${busy.total}` : `${orphans.length}`}</span>
-            {orphans.length > 1 && (
-              <button className="dcard-link" onClick={() => addOrphans(orphans)} disabled={saving}>
-                Add all
+            {fresh.length > 1 && (
+              <button className="dcard-link" onClick={() => addOrphans(fresh)} disabled={saving}>
+                {fresh.length === orphans.length ? "Add all" : `Add the ${fresh.length} new ones`}
               </button>
             )}
           </div>
           <div className="ct-rows">
             {orphans.map((o, i) => (
-              <div key={i} className="ct-row orphan">
+              <div key={i} className={"ct-row orphan" + (o.like ? " like" : "")}>
                 <span className={"ct-av t-" + ctTone(o.c.role)}>{ctInitials(o.c)}</span>
                 <div className="ct-who">
                   <b>
@@ -739,6 +1001,11 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                     )}
                   </b>
                   {o.c.name && o.c.company && <span>{o.c.company}</span>}
+                  {o.like && (
+                    <span className="ct-like">
+                      Looks like {ctLabel(o.like.card)}: {o.like.why.split(",")[0]}
+                    </span>
+                  )}
                 </div>
                 <CtRoles c={o.c} />
                 <div className="ct-reach">
@@ -747,8 +1014,13 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
                 </div>
                 {chips(o.projects)}
                 <span className="ct-acts">
+                  {o.like && (
+                    <button className="ct-btn" onClick={() => setMerge({ card: o.like.card, gone: o.c })} disabled={saving}>
+                      Same person
+                    </button>
+                  )}
                   <button className="ct-btn" onClick={() => addOrphans([o])} disabled={saving}>
-                    Add
+                    {o.like ? "Add as new" : "Add"}
                   </button>
                 </span>
               </div>
@@ -756,6 +1028,7 @@ function ContactsScreen({ directory, projects, busy, connected, onSave, onOpenPr
           </div>
         </section>
       )}
+      {merge && <ContactMerge card={merge.card} gone={merge.gone} dir={list} projects={projects} onMerge={join} onClose={() => setMerge(null)} />}
     </div>
   );
 }
@@ -880,6 +1153,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [add, setAdd] = useState(null); // { kind, expires, source } while adding a document
+  const [merge, setMerge] = useState(null); // v157: { gone } the window that joins another card to this one
   const say = (x) => {
     setMsg(x);
     if (x && !/^Couldn't/.test(x)) setTimeout(() => setMsg((m) => (m === x ? "" : m)), 3000);
@@ -896,7 +1170,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
       </div>
     );
   const { c, inDir } = res;
-  const isHim = (x) => (x.dirId && c.id && x.dirId === c.id) || ctMatch(x, c);
+  const isHim = (x) => ctIdIs(c, x.dirId) || ctMatch(x, c);
   const links = [];
   projects.forEach((p) => (p.links || []).forEach((l) => ctIs(l.who, c) && links.push({ ...l, p })));
   const onDeal = projects.filter((p) => p.contacts.some(isHim));
@@ -912,6 +1186,27 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
     pmFees = of("pmfee"),
     paidTo = of("paid"),
     pmPlans = of("pmplan");
+  // v157: what they lent or invested, as it stands today. open: money still to pay back
+  const loans = [...of("loan"), ...of("invest")]
+    .map((l) => {
+      const over = l.p.st === "sold" ? l.end || " " : "";
+      const dead = l.p.st === "dead";
+      if (l.t === "invest") {
+        const back = l.back || over;
+        const st = back ? `Paid back${back.trim() ? ` ${fmtDate(back)}` : ""}` : dead ? "The deal is dead" : l.date && l.date <= t ? `Money in ${fmtDate(l.date)}` : "Not in yet";
+        return { ...l, kind: "Investment", sub: l.rate > 0 ? `${finPctLabel(l.rate)} ${l.basis === "annual" ? "a year" : "flat"}` : "", open: !back && !dead && !!l.date && l.date <= t ? l.amount : 0, st, tone: back ? "ok" : "" };
+      }
+      const x = finPosition(l.L, [], l.dr, t);
+      const mat = l.L.maturity;
+      const late = !over && !dead && x.pastMaturity;
+      const st = over ? `Paid off at the sale${over.trim() ? `, ${fmtDate(over)}` : ""}` : dead ? "The deal is dead" : !x.started ? "Not closed yet" : late ? `Past due since ${fmtDate(mat)}` : mat ? `Due ${fmtDate(mat)}` : "No due date";
+      const terms = [l.L.start ? `From ${fmtDate(l.L.start)}` : "", l.L.rate > 0 ? `${finPctLabel(l.L.rate)} a year` : "", !over && !dead && x.started ? `${fmt(x.lenderPayoff)} to pay it off today` : ""];
+      return { ...l, kind: "Loan", amount: l.L.note, sub: terms.filter(Boolean).join(", "), open: over || dead ? 0 : x.principal, due: mat, late, st, tone: over ? "ok" : late ? "bad" : "" };
+    })
+    .sort((a, b) => (b.open > 0 ? 1 : 0) - (a.open > 0 ? 1 : 0) || String(b.L ? b.L.start : b.date).localeCompare(String(a.L ? a.L.start : a.date)));
+  const lent = loans.reduce((s, l) => s + l.open, 0);
+  const lateLoan = loans.find((l) => l.late);
+  const nextDue = loans.filter((l) => l.open > 0 && l.due).sort((a, b) => (a.due < b.due ? -1 : 1))[0];
   // a tagged document that is also an agreement or a bid read with AI shows once, as the agreement or bid
   const seen = new Set([...agreements, ...bids, ...invoices].map((l) => l.file).filter(Boolean));
   const dealDocs = of("doc").filter((l) => !l.file || !seen.has(l.file));
@@ -940,8 +1235,14 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
       setSaving(false);
     }
   };
-  const stamp = () => new Date().toISOString();
-  const patchMe = (fn) => (cur) => cur.map((x) => (x.id === c.id ? { ...fn(x), updatedAt: stamp() } : x));
+  const patchMe = (fn) => (cur) => ctPatchIn(cur, c, fn);
+  const like = !inDir ? ctTwin(c, dir) : null; // a project's person who looks like a card
+  const others = inDir ? dir.filter((x) => x.id !== c.id) : [];
+  const join = async (card, gone, pick) => {
+    await onSave((cur) => ctMergeIn(cur, card, gone, pick));
+    setMerge(null);
+    say(`${ctLabel(gone)} joined to ${ctLabel(card)}`);
+  };
   const saveDoc = async () => {
     const a = add;
     if (!a || !a.source) return;
@@ -972,7 +1273,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
     const x = p.contacts.find(isHim);
     if (x) return ctRoles(x).join(", ");
     const l = links.find((y) => y.p.fid === p.fid);
-    return l ? { waiver: "Lien waivers", payment: "Lien waivers", sub: "Lien waivers", agreement: "Agreement", bid: "Bid", doc: "Documents", invoice: "Invoices", pmfee: "Project manager", pmplan: "Project manager", paid: "Payments" }[l.t] : "";
+    return l ? { waiver: "Lien waivers", payment: "Lien waivers", sub: "Lien waivers", agreement: "Agreement", bid: "Bid", doc: "Documents", invoice: "Invoices", pmfee: "Project manager", pmplan: "Project manager", paid: "Payments", loan: "Lender", invest: "Investor" }[l.t] : "";
   };
   const proj = (p, tab) => (
     <button className="ct-proj" style={stageVars(p.st)} onClick={() => onOpenProject(p.fid, tab)} title={`Open ${p.address}`}>
@@ -982,6 +1283,15 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
   const tiles = [
     ["Projects", String(projs.length), projs.length ? cpProjHint(projs) : "None yet", "briefcase", "blue"],
     payments.length || subs.length || ledgerPaid.length || pmPlans.length ? ["Paid", fmt(paid), owed > 0 ? `${fmt(owed)} more to pay` : `${nPaid} payment${nPaid === 1 ? "" : "s"}`, "dollar", "green"] : null,
+    loans.length
+      ? [
+          loans.every((l) => l.t === "invest") ? "Invested" : "Loans",
+          fmt(lent || loans.reduce((s, l) => s + l.amount, 0)),
+          lateLoan ? `past due since ${fmtDate(lateLoan.due)}` : lent > 0 ? (nextDue ? `open, due ${fmtDate(nextDue.due)}` : "open now") : "all paid back",
+          "bank",
+          lateLoan ? "red" : lent > 0 ? "orange" : "green",
+        ]
+      : null,
     invoices.length ? ["Invoices", fmt(invTotal), `${invoices.length} logged`, "receipt", "teal"] : null,
     waivers.length ? ["Lien waivers", `${signed} of ${waivers.length}`, signed === waivers.length ? "All signed" : `${waivers.length - signed} not signed yet`, "shield", signed === waivers.length ? "green" : "amber"] : null,
     ["Documents", String(own.length), alert ? alert.text : own.length ? "Nothing expiring" : inDir ? "None yet" : "Add them to the team first", "file", alert && alert.bad ? "red" : alert ? "amber" : "violet"],
@@ -997,7 +1307,7 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
             title={`Edit ${ctLabel(c)}`}
             busy={saving}
             onCancel={() => setEditing(false)}
-            onSave={async (v) => (await run(patchMe((x) => ({ ...x, ...v })), `${ctLabel(v)} updated`)) && setEditing(false)}
+            onSave={async (v, e) => (!e || (await run(patchMe((x) => ctEdited(x, e)), `${ctLabel(v)} updated`))) && setEditing(false)}
           />
         ) : (
           <div className="cp-id">
@@ -1029,9 +1339,16 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
             </div>
             <div className="cp-acts">
               {inDir ? (
-                <button className="ct-btn" onClick={() => setEditing(true)} disabled={saving}>
-                  <Icon name="edit" size={13} /> Edit
-                </button>
+                <React.Fragment>
+                  <button className="ct-btn" onClick={() => setEditing(true)} disabled={saving}>
+                    <Icon name="edit" size={13} /> Edit
+                  </button>
+                  {others.length > 0 && (
+                    <button className="ct-btn" onClick={() => setMerge({})} disabled={saving} title="For a person or a company that is in the team's contacts twice">
+                      Merge with…
+                    </button>
+                  )}
+                </React.Fragment>
               ) : (
                 onAddToDir && (
                   <button className="ct-btn primary" onClick={() => onAddToDir(c)} disabled={!connected}>
@@ -1043,7 +1360,19 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
           </div>
         )}
         {!inDir && <div className="cp-note">On a project, but not in the team's contacts yet. Add them to keep documents like insurance certificates with them.</div>}
+        {like && (
+          <div className="ct-twin" role="status">
+            <Icon name="alert" size={15} stroke={2} />
+            <span>
+              This looks like <b>{ctPick(like.card, 60)}</b>, already in the team's contacts: {like.why}.{" "}
+              <button className="link-btn" onClick={() => setMerge({ card: like.card, gone: c })} disabled={!connected || saving}>
+                Same person, join them
+              </button>
+            </span>
+          </div>
+        )}
       </section>
+      {merge && <ContactMerge card={merge.card || c} gone={merge.gone} dir={dir} projects={projects} onMerge={join} onClose={() => setMerge(null)} />}
       <div className={"kpi-strip n" + tiles.length} role="list">
         {tiles.map(([k, v, h, icon, tone]) => (
           <div key={k} className={"kpi-tile t-" + tone} role="listitem">
@@ -1150,6 +1479,28 @@ function ContactPage({ ctKey, directory, projects, busy, connected, onSave, onUp
                 <span className="cp-stage" style={stageVars(p.st)}>
                   {(STAGES.find((s) => s.key === p.st) || {}).label || (p.st === "dead" ? "Dead" : "")}
                 </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {loans.length > 0 && (
+        <section className="dcard cp-sec" data-sec="loans">
+          <div className="dcard-h">
+            <span className="dp-ico t-orange">
+              <Icon name="bank" size={18} stroke={2} />
+            </span>
+            {loans.every((l) => l.t === "invest") ? "Investments" : "Loans"}
+            <span className="dcard-r">{lent > 0 ? `${fmt(lent)} open` : "Nothing open"}</span>
+          </div>
+          <div className="cp-rows">
+            {loans.map((l, i) => (
+              <div key={"n" + i} className="cp-row pay loan">
+                {proj(l.p, "overview")}
+                <span className="cp-kind">{l.kind}</span>
+                <span className="cp-sub">{l.sub}</span>
+                <b className="cp-amt">{fmt(l.amount)}</b>
+                <span className={"cp-st " + l.tone}>{l.st}</span>
               </div>
             ))}
           </div>
@@ -1315,16 +1666,28 @@ function dirChanges(a, b) {
   const out = [];
   const A = new Map((a || []).map((c) => [c.id, c]));
   const Bm = new Map((b || []).map((c) => [c.id, c]));
+  const merged = new Set(); // v157: a merge (and its undo) is one line, not a card removed and another one changed
   Bm.forEach((c, id) => {
-    if (!A.has(id)) out.push({ k: `ct:${id}`, op: "add", label: "Team contacts", desc: ctLabel(c), text: `Team contacts: added ${ctLabel(c)}` });
+    if (A.has(id)) return;
+    const k = [...A.values()].find((x) => ctIdIs(x, id));
+    if (k) merged.add(k.id);
+    out.push({ k: `ct:${id}${k ? ":merge" : ""}`, op: k ? "edit" : "add", label: "Team contacts", desc: ctLabel(c), text: `Team contacts: ${k ? `${ctLabel(c)} and ${ctLabel(k)} are two contacts again` : `added ${ctLabel(c)}`}` });
   });
   A.forEach((c, id) => {
-    if (!Bm.has(id)) out.push({ k: `ct:${id}`, op: "del", label: "Team contacts", desc: ctLabel(c), text: `Team contacts: removed ${ctLabel(c)}` });
+    if (Bm.has(id)) return;
+    const k = [...Bm.values()].find((x) => ctIdIs(x, id));
+    if (k) merged.add(k.id);
+    out.push({ k: `ct:${id}${k ? ":merge" : ""}`, op: k ? "edit" : "del", label: "Team contacts", desc: ctLabel(c), text: `Team contacts: ${k ? `merged ${ctLabel(c)} into ${ctLabel(k)}` : `removed ${ctLabel(c)}`}` });
   });
   Bm.forEach((c, id) => {
     const o = A.get(id);
-    if (!o || syncSame(o, c)) return;
+    if (!o || syncSame(o, c) || merged.has(id)) return;
     const who = ctLabel(c);
+    const joined = (c.aka || []).filter((x) => !(o.aka || []).some((y) => syncSame(x, y)));
+    if (joined.length && !(c.was || []).some((x) => !(o.was || []).includes(x))) {
+      const g = joined.find((x) => ctNorm(ctLabel(x)) !== ctNorm(ctLabel(o))) || joined[0];
+      return void out.push({ k: `ct:${id}:m`, op: "edit", label: "Team contacts", desc: who, text: `Team contacts: joined ${ctLabel(g)} to ${who}` });
+    }
     const f = Object.keys(CT_FIELD_LABEL).filter((k) => String(o[k] || "") !== String(c[k] || ""));
     if (f.length) out.push({ k: `ct:${id}:f`, op: "edit", label: who, desc: who, text: `${who}: ${f.map((k) => CT_FIELD_LABEL[k]).join(", ")} updated` });
     const od = new Map((o.docs || []).map((d) => [d.id, d]));
@@ -1365,7 +1728,7 @@ function acKind(r) {
   if (!r) return "other";
   if (r.kind === "edit" || r.kind === "clash") return "edit";
   if (!r.auto) return "note";
-  const t = String(r.text || "");
+  const t = String(r.text || "").replace(/^(Undone|Redone): /, "");
   if (/lien waiver/i.test(t)) return "liens";
   if (/^(Task|Milestone|Schedule)\b/i.test(t)) return "tasks";
   if (/^(Under contract|Closed on|Listed at|List price|Sold on|Marked dead|Moved back|Restored|Rehab start|Buyer contract|Accepted offer|Offer )/i.test(t)) return "stage";
@@ -1373,7 +1736,7 @@ function acKind(r) {
   if (/^(Read |Work package)|photo|document|uploaded/i.test(t)) return "docs";
   return "other";
 }
-function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenProject, onOpenContacts, project }) {
+function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenProject, onOpenContacts, project, cuts, onOpenLog }) {
   const [kind, setKind] = useState("all");
   const [note, setNote] = useState("");
   const [noteLink, setNoteLink] = useState("");
@@ -1574,6 +1937,17 @@ function ActivityScreen({ rows, names, me, busy, connected, onConnect, onOpenPro
             })}
           </div>
         ))}
+        {!project && period === "all" && shown.length <= limit &&
+          (cuts || [])
+            .filter((x) => proj === "all" || proj === x.fid)
+            .map((x) => (
+              <div key={x.fid} className="ac-cut">
+                {splitAddress(x.address)[0]} has {plural(x.n, "older entry").replace("entrys", "entries")} that {x.n === 1 ? "isn't" : "aren't"} listed here.{" "}
+                <button className="link-btn" onClick={() => onOpenLog(x.fid)}>
+                  Open its own Activity log
+                </button>
+              </div>
+            ))}
         {shown.length > limit && (
           <div className="ac-more">
             <button className="ct-btn" onClick={() => setLimit((n) => n + 150)}>

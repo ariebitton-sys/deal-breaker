@@ -72,6 +72,76 @@ async function shrinkImage(file, maxDim = 2000, quality = 0.85) {
     return file;
   }
 }
+// ---------- v157: when a photo or a video was taken ----------
+// Read from the file itself before it's made smaller: the smaller copy has none of the camera's details, so the Photo log
+// filed it under the day it was uploaded. In order: the camera's own date in the photo, a date in the file's name
+// (WhatsApp writes one there), a video's own date, and the day the file was saved. Local time, "2026-12-20T14:39".
+const dayTime = (d) => (d && !isNaN(d) ? `${isoOf(d)}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "");
+function exifTaken(buf) {
+  const b = new Uint8Array(buf);
+  let at = -1;
+  for (let i = 0; i < b.length - 20 && at < 0; i++)
+    if (b[i] === 0x45 && b[i + 1] === 0x78 && b[i + 2] === 0x69 && b[i + 3] === 0x66 && !b[i + 4] && !b[i + 5] && ((b[i + 6] === 0x49 && b[i + 7] === 0x49 && b[i + 8] === 0x2a) || (b[i + 6] === 0x4d && b[i + 7] === 0x4d && b[i + 9] === 0x2a))) at = i + 6;
+  if (at < 0) return "";
+  const v = new DataView(buf);
+  const le = b[at] === 0x49;
+  const tags = (off) => {
+    const o = {};
+    if (!(off > 0) || at + off + 2 > b.length) return o;
+    const n = v.getUint16(at + off, le);
+    for (let i = 0; i < n; i++) {
+      const p = at + off + 2 + i * 12;
+      if (p + 12 > b.length) break;
+      o[v.getUint16(p, le)] = v.getUint32(p + 8, le);
+    }
+    return o;
+  };
+  const text = (off) => (off > 0 && at + off + 19 <= b.length ? String.fromCharCode(...b.slice(at + off, at + off + 19)) : "");
+  const first = tags(v.getUint32(at + 4, le));
+  const more = first[0x8769] ? tags(first[0x8769]) : {};
+  for (const off of [more[0x9003], more[0x9004], first[0x0132]]) {
+    const m = text(off).match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
+    if (m && phOk(m[1], m[2], m[3])) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`;
+  }
+  return "";
+}
+function videoTaken(buf) {
+  const b = new Uint8Array(buf);
+  for (let i = 0; i < b.length - 20; i++) {
+    if (b[i] !== 0x6d || b[i + 1] !== 0x76 || b[i + 2] !== 0x68 || b[i + 3] !== 0x64) continue; // "mvhd"
+    const v = new DataView(buf);
+    const sec = b[i + 4] === 1 ? v.getUint32(i + 8) * 4294967296 + v.getUint32(i + 12) : v.getUint32(i + 8);
+    const d = new Date((sec - 2082844800) * 1000); // counted from 1904
+    return sec > 0 && d.getFullYear() >= 2010 && d.getTime() < Date.now() + 86400000 ? dayTime(d) : "";
+  }
+  return "";
+}
+async function takenOf(file) {
+  const vid = /^video\//.test((file && file.type) || "");
+  const read = async (a, b) => {
+    try {
+      return await file.slice(a, b).arrayBuffer();
+    } catch (e) {
+      return null;
+    }
+  };
+  if (!vid) {
+    const head = await read(0, 524288);
+    const x = head ? exifTaken(head) : "";
+    if (x) return x;
+  }
+  const named = photoNameDate(file && file.name);
+  if (named) return named;
+  if (vid) {
+    for (const [a, b] of [[0, 262144], [Math.max(0, file.size - 2097152), file.size]]) {
+      const part = await read(a, b);
+      const x = part ? videoTaken(part) : "";
+      if (x) return x;
+    }
+  }
+  return file && file.lastModified > 0 ? dayTime(new Date(file.lastModified)) : "";
+}
+
 // a file under a name that says what it is (camera photos come as image.jpg / IMG_1234.jpg)
 const renamed = (file, base) => {
   const ext = ((file.name || "").match(/\.[a-z0-9]+$/i) || [file.type === "application/pdf" ? ".pdf" : ".jpg"])[0];
@@ -88,6 +158,35 @@ const renamed = (file, base) => {
 };
 // a camera or gallery photo's own name says nothing (image.jpg, IMG_2041.jpg, PXL_…, 20261201_…): those get one that does
 const cameraNamed = (f) => /^image\//.test((f && f.type) || "") && /^(image|img|photo|pxl|dsc|screenshot|\d{6,}|\d{8}_)/i.test((f && f.name) || "image");
+// v157: files sent together that didn't all get there: how many did, which didn't and why, and a button that sends those
+// again. It stays until it's closed (one line that the next message replaced said only the last thing that happened)
+function UploadFail({ f, onRetry, onClose }) {
+  if (!f || !f.bad.length) return null;
+  const names = f.bad.map((x) => x.name);
+  const why = [...new Set(f.bad.map((x) => x.err).filter(Boolean))];
+  return (
+    <div className="upf no-print" role="alert">
+      <Icon name="alert" size={18} stroke={2} />
+      <div>
+        <b>
+          {f.ok ? `${f.ok} of ${f.n} files uploaded` : f.n === 1 ? "The file wasn't uploaded" : `None of the ${f.n} files were uploaded`}
+          {f.where ? ` to ${f.where}` : ""}
+        </b>
+        <span>
+          Not uploaded: {names.slice(0, 4).join(", ")}
+          {names.length > 4 ? ` and ${names.length - 4} more` : ""}
+          {why.length === 1 ? `. ${why[0].charAt(0).toUpperCase() + why[0].slice(1)}` : ""}.
+        </span>
+      </div>
+      <button className="ct-btn primary" onClick={onRetry}>
+        Try again
+      </button>
+      <button className="upf-x" onClick={onClose} aria-label="Close" title="Close">
+        <Icon name="x" size={15} />
+      </button>
+    </div>
+  );
+}
 const QA_STAGE_ORDER = { rehab: 0, market: 1, contract: 2 };
 // the app opened from one of its shortcuts (?go=expense | tasks | contacts): read once, then a clean address
 const LAUNCH_GO = (() => {
@@ -168,8 +267,10 @@ function QuickAddSheet({ open, start, deals, deal, connected, onConnect, onPickD
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
   }, [open, busy]);
-  if (!open) return null;
   const close = () => !busy && onClose();
+  // Back does what the sheet's own arrow does: from a form to the choices (what was typed stays), and only then out
+  useBackClose(!!open, () => (!busy && !done && ["expense", "photos", "doc"].includes(step) ? setStep("menu") : close()));
+  if (!open) return null;
   const choose = (which, camera) => {
     target.current = which;
     const r = camera ? camRef.current : pickRef.current;
@@ -411,11 +512,16 @@ const STAGE_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On ma
 // ---------- Call and Text ----------
 // a US number saved without its country code ("(216) 555-0134") is dialed as +1, so a phone abroad (an Israeli SIM
 // next to a US line) still reaches it; numbers that already carry a + stay as they are
+// v157: a US number never starts with 0: that's an Israeli one ("054-123-4567"), dialed as +972. 972 is also Dallas, so
+// it's Israel only in a number longer than a US one
 const telNumber = (phone) => {
   const raw = String(phone || "").trim();
   if (!raw) return "";
   const d = raw.replace(/[^\d]/g, "");
-  if (/^\+/.test(raw)) return "+" + d;
+  if (/^\+/.test(raw)) return "+" + d.replace(/^9720/, "972");
+  if (/^00/.test(d)) return "+" + d.slice(2);
+  if (/^0/.test(d)) return d.length === 9 || d.length === 10 ? "+972" + d.slice(1) : d;
+  if (/^972/.test(d) && d.length > 10) return "+" + d.replace(/^9720/, "972");
   if (d.length === 10) return "+1" + d;
   if (d.length === 11 && d[0] === "1") return "+" + d;
   return d;

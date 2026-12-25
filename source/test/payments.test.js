@@ -59,7 +59,7 @@ const TITLE = { id: "t1", role: "Title company", name: "", company: "Chicago Tit
   await t.saveKey();
   await wait();
   assert(sc() && JSON.stringify(sc().roles || [sc().role]) === '["Project manager"]' && sc().dirId === "pm", "on the Project team as the project manager");
-  assert(saved().mgmt.pm && saved().mgmt.pm.fee === 6000, "the fee kept with the deal ($6,000)");
+  assert(!(saved().mgmt.pm || {}).fee, "opening Expenses writes nothing by itself (v157: the fee is worked out where it's read, on her page)");
 
   console.log("2. Paying her");
   const preset = (l) => [...panel().querySelectorAll(".pm-preset")].find((b) => b.textContent.startsWith(l));

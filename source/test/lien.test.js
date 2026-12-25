@@ -144,7 +144,7 @@ x = vr({ ...L, payments: L.payments.map((p) => (p.id === "p1" ? { ...p, through:
 assert(!x.ok && x.chDate && x.payment === "p2", "a sub's unconditional on payment 1, needed before payment 2: payment 1's Work through is what counts");
 
 console.log("2. The documents");
-const doc = lwDoc(L, R.find((r) => r.key === "up|el|p1"), { address: "4623 Carrollton Ave, Indianapolis, IN 46205", state: "IN" });
+const doc = lwDoc(L, R.find((r) => r.key === "up|el|p1"), { address: "4517 Marlowe Ave, Indianapolis, IN 46205", state: "IN" });
 assert(doc.title === "Unconditional Waiver and Release on Progress Payment" && doc.hash === sha256(JSON.stringify({ title: doc.title, notice: doc.notice, fields: doc.fields, paras: doc.paras })), "the title, and the fingerprint of exactly what is shown");
 const F = Object.fromEntries(doc.fields);
 assert(F.Owner === "Kappa Flips LLC" && F.Claimant === "Bright Electric" && F["Paid by"] === "Marco Construction LLC" && F.Payment === "$6,000" && F.State === "Indiana" && !("County and state" in F) && !Object.values(F).some((v) => /Marion|County/.test(v)) && F["Covers work through"] === "11/09/2026", "the fields: owner, claimant, paid by the contractor, $6,000, the state only (a county on file isn't printed), through 11/09/2026");
@@ -179,7 +179,7 @@ const txn = () => {
   return b;
 };
 const deal = {
-  address: "4623 Lien Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 300000, purchase: 140000, repairs: [], useRepairBuilder: false, manualRepair: 80000, pm: { type: "flat", val: 0 },
+  address: "4517 Lien Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 300000, purchase: 140000, repairs: [], useRepairBuilder: false, manualRepair: 80000, pm: { type: "flat", val: 0 },
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
   taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage: "rehab",
   mgmt: { closing: { date: day(-30), price: 140000 }, rehab: { startDate: day(-25) }, contacts: [{ role: "Contractor", name: "Marco Lopez", company: "Marco Construction LLC", phone: "", email: "m@example.com" }] },
@@ -190,7 +190,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Lien Ave, Indianapolis, IN 46205.json", deal);
+  const fid = drive.add("4517 Lien Ave, Indianapolis, IN 46205.json", deal);
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f", lienCfg } });
   const { doc: d, win, click, btn, setVal, settle, sleep, nav } = t;
   win.jspdf = { jsPDF: FakePdf };
@@ -229,7 +229,7 @@ const lienCfg = { url: N8N, key: KEY, owner: "Kappa Flips LLC", threshold: 1000,
   await sleep(80);
   await settle(14);
   await click(nav(/^Active projects/));
-  await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Lien Ave")));
+  await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Lien Ave")));
   await sleep(30);
   await settle(8);
   assert([...d.querySelectorAll(".ptabs button")].some((b) => b.textContent === "Lien waivers"), "a Lien waivers tab");

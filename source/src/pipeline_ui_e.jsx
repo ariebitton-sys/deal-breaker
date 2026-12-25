@@ -97,27 +97,64 @@ function Icon({ name, size = 16, stroke = 1.8, style }) {
   );
 }
 const btnPrimary = () => ({ ...bs(T.go, "#FFFFFF"), border: `1px solid ${T.go}`, display: "inline-flex", alignItems: "center", gap: 7 });
-// v155: while something covers the screen (the photos' slideshow), the phone's Back closes it and stays on the screen
+// v157 (the photos' slideshow since v155): what is open over the screen, a window or a panel, has an entry of its own in
+// the browser's history, so Back closes it and stays on the screen. `ov` is its number: they only grow, so Back closes the
+// one on top. An entry whose window closed another way is taken back, or taken over by the window or the screen that opened
+// in the same step (the App's own history effect does that one).
+// Going back is slow (the browser answers a moment later), so while our own step back is on its way (self) the App's
+// history waits for it (after): a deal opened from a window that closed was taken for the page to go back from.
+const OV = { seq: Date.now(), open: [], self: false, timer: null, safe: null, after: null, on: false };
+const ovAt = () => (window.history.state && window.history.state.ov) || 0;
+const ovPush = (o) => {
+  const s = window.history.state || {};
+  const left = s.ov && !OV.open.some((x) => x !== o && x.id === s.ov); // of one that isn't open any more
+  try {
+    window.history[left ? "replaceState" : "pushState"]({ ...s, ov: o.id }, "");
+  } catch (e) {}
+};
+const ovTidy = () => {
+  OV.timer = null;
+  if (OV.self || !ovAt() || OV.open.some((x) => x.id === ovAt())) return;
+  OV.self = true;
+  OV.safe = setTimeout(ovDone, 1500); // in case the browser never says it went back
+  window.history.back();
+};
+// our own step back is done: one that opened meanwhile gets its entry again, and another one left over goes too
+function ovDone() {
+  clearTimeout(OV.safe);
+  if (!OV.self) return;
+  OV.self = false;
+  const at = ovAt();
+  const top = OV.open[OV.open.length - 1];
+  if (top && at < top.id) ovPush(top);
+  else if (!top && at) ovTidy();
+  const then = OV.after;
+  OV.after = null;
+  if (then) then();
+}
+const ovPop = () => {
+  if (OV.self) return void setTimeout(ovDone, 0);
+  const at = ovAt();
+  const shut = OV.open.filter((x) => at < x.id).reverse();
+  shut.forEach((x) => x.close());
+  // one that can't close now (it's reading a document) stays, and so does its entry
+  if (shut.length) setTimeout(() => shut.filter((x) => OV.open.includes(x)).reverse().forEach(ovPush), 80);
+};
 function useBackClose(open, close) {
   const ref = useRef(close);
   ref.current = close;
   useEffect(() => {
-    if (!open) return;
-    try {
-      window.history.pushState({ ...(window.history.state || {}), ov: 1 }, "");
-    } catch (e) {
-      return;
+    if (!open || typeof window === "undefined" || !window.history) return;
+    if (!OV.on) {
+      OV.on = true;
+      window.addEventListener("popstate", ovPop);
     }
-    let back = false;
-    const h = () => {
-      back = true;
-      ref.current();
-    };
-    window.addEventListener("popstate", h);
+    const o = { id: ++OV.seq, close: () => ref.current() };
+    ovPush(o);
+    OV.open.push(o);
     return () => {
-      window.removeEventListener("popstate", h);
-      // closed another way: its entry goes too
-      if (!back && window.history.state && window.history.state.ov) window.history.back();
+      OV.open = OV.open.filter((x) => x !== o);
+      if (!OV.timer) OV.timer = setTimeout(ovTidy, 0);
     };
   }, [open]);
 }

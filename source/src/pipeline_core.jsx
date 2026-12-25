@@ -4,6 +4,19 @@
 
 // ---------- small utils ----------
 const pad2 = (n) => String(n).padStart(2, "0");
+// v157: the libraries sit next to the app (lib/), so it opens without the outside site they came from, and offline; that
+// site stands by for a page that doesn't have them
+function loadLib(own, cdn, ready, sorry) {
+  const get = (src) =>
+    new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => (ready() ? res(ready()) : rej(new Error(sorry)));
+      s.onerror = () => (s.remove(), rej(new Error(sorry)));
+      document.head.appendChild(s);
+    });
+  return ready() ? Promise.resolve(ready()) : get(own).catch(() => get(cdn));
+}
 const isoOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const todayISO = () => isoOf(new Date());
 // v153: the day a moment falls on here ("2026-12-24T22:30:00Z" is the 25th in Israel); a plain date stays as it is
@@ -128,6 +141,8 @@ const stageMeta = (k) => STAGES.find((s) => s.key === k) || DEAD_STAGE;
 const ACTIVE_STAGES = ["contract", "rehab", "market"];
 const DEAL_SOURCES = ["MLS", "Wholesaler", "Off-market / direct", "Agent", "Auction", "Facebook group", "Probate", "Other"];
 const OFFER_STATUSES = ["Sent", "Countered", "Accepted", "Rejected", "Withdrawn"];
+// v157: the buyer under contract now: not one from before the house was listed this time
+const buyerNow = (mg) => !!(mg && mg.buyer && mg.buyer.date) && !(mg.listing && mg.listing.date && mg.buyer.date < mg.listing.date);
 const DEAD_REASONS = [
   "Numbers don't work",
   "Offer rejected / outbid",
@@ -802,9 +817,7 @@ function summarizeDeal(d) {
     ld: mg.listing.date || undefined,
     lp: R0(num(mg.listing.price)) || undefined,
     olp: mg.listing.prices.length ? R0(num(mg.listing.prices[0].price)) : undefined,
-    bcd: mg.buyer.date || undefined,
-    bec: mg.buyer.expectedClosing || undefined,
-    bp: R0(num(mg.buyer.price)) || undefined,
+    ...(st !== "market" || buyerNow(mg) ? { bcd: mg.buyer.date || undefined, bec: mg.buyer.expectedClosing || undefined, bp: R0(num(mg.buyer.price)) || undefined } : {}),
     sd: mg.sale.date || undefined,
     sp: d.actualSale > 0 ? R0(d.actualSale) : undefined,
     ap: d.actualSale > 0 ? R0(d.actualSale - spent) : undefined,
@@ -964,6 +977,20 @@ function investorLost(auto, amount, log) {
 }
 
 // ---------- Google Drive: metadata + multipart update ----------
+// v157: what went wrong with Drive, in plain words (it said "Drive update: 403" or "Failed to fetch")
+function driveSays(e) {
+  const s = (e && e.status) || 0;
+  const m = String((e && e.message) || e || "");
+  if (!s && /failed to fetch|networkerror|load failed|network request|connection/i.test(m))
+    return typeof navigator !== "undefined" && navigator.onLine === false ? "there's no internet connection" : "Google Drive couldn't be reached";
+  if (!s || !/^(Drive|File upload)\b/.test(m)) return m || "Google Drive didn't answer";
+  if (s === 401) return "the Google sign-in ran out";
+  if (s === 403) return "Google Drive refused it (this account may not have permission to change the file)";
+  if (s === 404) return "the file is no longer in Drive";
+  if (s === 429) return "Google Drive is getting too many requests at the moment";
+  if (s >= 500) return "Google Drive isn't working properly right now";
+  return `Google Drive refused it (error ${s})`;
+}
 async function driveGetMeta(token, fileId) {
   const r = await fetch(
     `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${encodeURIComponent("id,name,modifiedTime,trashed,lastModifyingUser(displayName,emailAddress)")}`,
@@ -1984,7 +2011,34 @@ const analysisKey = (a) => (a.kind === "closing" ? `closing_${a.side}` : a.kind)
 const SYNC_SKIP = { savedAt: 1, savedBy: 1 };
 const syncSame = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const syncObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
-const syncIdList = (a) => Array.isArray(a) && a.every((x) => syncObj(x) && x.id != null && x.id !== "");
+// v157: lists whose records have no id, by the name of the list: what tells one record from another. (They were one
+// value: a quantity changed on one computer and a price on the other, in two lines of the rehab estimate, and one of
+// the two was thrown away.)
+const SYNC_KEYS = {
+  repairs: (x) => `${x.group || ""}|${x.label || ""}`,
+  files: (x) => x.driveFileId || x.url || x.name,
+  items: (x) => x.label || x.name,
+  prices: (x) => `${x.date || ""}|${x.price || ""}`,
+  stageHistory: (x) => x.ts || `${x.stage || ""}|${x.date || ""}`,
+};
+// one key for each record of a list (two records with the same key are told apart by their order), or null when the
+// list can only be taken as a whole
+function syncKeys(a, name) {
+  if (!Array.isArray(a) || !a.every(syncObj)) return null;
+  if (a.every((x) => x.id != null && x.id !== "")) return a.map((x) => String(x.id));
+  const f = SYNC_KEYS[name];
+  if (!f) return null;
+  const seen = {};
+  const keys = a.map((x) => {
+    const k = String(f(x) || "").trim();
+    seen[k] = (seen[k] || 0) + 1;
+    return k && k !== "|" ? (seen[k] > 1 ? `${k}#${seen[k]}` : k) : "";
+  });
+  return keys.every(Boolean) ? keys : null;
+}
+// a set of words (a contact's roles): what either side added stays, what either side took off goes
+const SYNC_SETS = { roles: 1, was: 1 };
+const syncWords = (a) => Array.isArray(a) && a.every((x) => typeof x === "string");
 // rec: inside a record of a list (a document, a contact, an expense). There a key one side removed is a deletion
 // (untagging a document removes its "who"); elsewhere in the deal a key one side lacks is no opinion (a file saved
 // by an older version of the app doesn't have the newer fields).
@@ -2020,37 +2074,49 @@ function syncMerge(base, mine, theirs, path, clashes, rec) {
     });
     return out;
   }
-  if (syncIdList(mine) && syncIdList(theirs) && (base === undefined || syncIdList(base))) {
-    const key = (x) => String(x.id);
-    const B = new Map((base || []).map((x) => [key(x), x]));
-    const M = new Map(mine.map((x) => [key(x), x]));
-    const out = [];
-    mine.forEach((m) => {
-      const k = key(m);
-      const t = theirs.find((x) => key(x) === k);
-      if (t) out.push(syncMerge(B.get(k), m, t, path.concat(k), clashes, true));
+  const list = path[path.length - 1];
+  const mk = syncKeys(mine, list),
+    tk = mk && syncKeys(theirs, list),
+    bk = tk && (base === undefined ? [] : syncKeys(base, list));
+  if (bk) {
+    const B = new Map(bk.map((k, i) => [k, base[i]]));
+    const T = new Map(tk.map((k, i) => [k, theirs[i]]));
+    const M = new Set(mk);
+    const out = [],
+      outK = [];
+    const put = (k, x, at) => (outK.splice(at, 0, k), out.splice(at, 0, x));
+    mine.forEach((m, i) => {
+      const k = mk[i];
+      if (T.has(k)) put(k, syncMerge(B.get(k), m, T.get(k), path.concat(k), clashes, true), out.length);
       else if (B.has(k) && syncSame(B.get(k), m)) return; // they removed it, I didn't change it
-      else out.push(m); // mine, or edited by me after they removed it
+      // an undo: what was changed by this step and removed since stays removed
+      else if (B.has(k) && clashes.undo) clashes.push({ path: path.concat(k), mine: m, theirs: undefined, base: B.get(k), gone: true });
+      else put(k, m, out.length); // mine, or edited by me after they removed it
     });
     // theirs that I don't have: new on their side (kept, next to where they put it), or removed by me (gone unless they edited it)
     theirs.forEach((t, i) => {
-      const k = key(t);
+      const k = tk[i];
       if (M.has(k)) return;
       if (B.has(k) && syncSame(B.get(k), t)) return;
+      if (B.has(k) && clashes.undo) clashes.push({ path: path.concat(k), mine: undefined, theirs: t, base: B.get(k) });
       let at = 0;
       for (let j = i - 1; j >= 0; j--) {
-        const p = out.findIndex((x) => key(x) === key(theirs[j]));
+        const p = outK.indexOf(tk[j]);
         if (p >= 0) {
           at = p + 1;
           break;
         }
       }
-      out.splice(at, 0, t);
+      put(k, t, at);
     });
     return out;
   }
+  if (SYNC_SETS[list] && syncWords(mine) && syncWords(theirs) && (base === undefined || syncWords(base))) {
+    const b = base || [];
+    return [...mine.filter((x) => theirs.includes(x) || !b.includes(x)), ...theirs.filter((x) => !mine.includes(x) && !b.includes(x))];
+  }
   clashes.push({ path, mine, theirs, base });
-  return mine;
+  return clashes.undo ? theirs : mine;
 }
 // the whole deal: merged data, and the clashes (same value changed on both sides) — ours kept
 function mergeDeal(base, mine, theirs) {
@@ -2194,6 +2260,110 @@ function logChanges(log, changes, who, now) {
   const entry = { id: session ? top.id : uid(), kind: "edit", ts: session ? top.ts : t, upd: t, by: who.email || "", text, changes: all.slice(0, 40), auto: true };
   return [entry, ...keep];
 }
+// ---------- v157: one action, one line ----------
+// What the app does in one step it tells in a line of its own ("Task done: …", "Under contract at …", "Contractor payment
+// 2 paid …"). The save then compared the deal before and after and told the same thing again. logTells: does this line
+// already tell this change? A rule names the line and what comes with it. rec: the ledger entry of an expense's change;
+// without it (an entry read back from the log) its description says which one it is.
+const LOG_STAGE_TELLS = [
+  [/^Under contract at /, ["stage", "uwBaseline", "m:contract", "m:offers"], ["emd"]],
+  [/^Closed on /, ["stage", "m:closing", "rehab"], ["purchase_price"]],
+  [/^Listed at /, ["stage", "m:listing", "m:buyer", "rehab"], []],
+  [/^Sold on /, ["stage", "actualSale", "m:sale"], ["sale"]],
+  [/^Marked dead/, ["stage"], []],
+  [/^Moved back from /, ["stage", "actualSale", "uwBaseline", "m:sale", "m:offers", "rehab"], ["sale", "stmt"]],
+  [/^Restored to /, ["stage"], []],
+];
+const logEntryKind = (c, rec) => {
+  if (rec) return rec.lwPay || rec.onBehalf ? "lw" : SALE_TAGS.includes(rec.tag) ? "sale" : /^stmt_/.test(rec.tag || "") ? "stmt" : rec.tag || "";
+  const d = c.desc || "";
+  if (/^Purchase price/.test(d)) return "purchase_price";
+  if (/^Earnest money/.test(d)) return "emd";
+  if (/^Project manager/.test(d)) return "pm_fee";
+  if (/^(Investor return|Interest on Kappa's loan|Internal rehab-loan interest|Lender interest \(purchase loan\))/.test(d)) return "sale";
+  return /(^|\s)payment \d+\b|\(paid directly for /.test(d) ? "lw" : "";
+};
+function logTells(line, c, rec) {
+  const un = /^(Undone|Redone): /.test(line);
+  const t = un ? line.replace(/^(Undone|Redone): /, "") : line;
+  const k = c.k || "";
+  const d = c.desc || "";
+  const what = String(c.text || "");
+  const named = (s) => !!s && t.includes(s);
+  const money = k.startsWith("actuals:") ? logEntryKind(c, rec) || "other" : "";
+  const after = (re) => t.replace(re, "");
+  if (/^Task (done|reopened|added): /.test(t)) {
+    if (!k.startsWith("cl:")) return false;
+    return after(/^Task \w+: /) === d || (typeof UT_CHECK !== "undefined" && named(UT_CHECK) && / (not )?done$/.test(what));
+  }
+  if (/^Milestone (done|reopened): /.test(t)) return k.startsWith("ms:") && after(/^Milestone \w+: /) === d;
+  const st = LOG_STAGE_TELLS.find(([re]) => re.test(t));
+  if (st) return st[1].includes(k) || (!!money && st[2].includes(money)) || (k.startsWith("ms:") && /stages marked done/.test(t) && / (not )?done$/.test(what));
+  if (/^Contractor payment \d+ (paid|marked unpaid|deleted)/.test(t)) {
+    if (money) return money === "lw";
+    if (!k.startsWith("lpay:") || /→/.test(what)) return false;
+    return un || (/ paid /.test(t) ? / paid \d/.test(what) : / deleted/.test(t) ? c.op === "del" : / edited$/.test(what));
+  }
+  if (/^Paid .+ directly to /.test(t)) return money === "lw" || (k.startsWith("lpay:") && / edited$/.test(what)) || (k.startsWith("lparty:") && named(d));
+  if (/^Project manager paid /.test(t)) return money === "pm_fee" || k === "m:pmPay";
+  if (/^Project manager payment terms /.test(t)) return k === "m:pmPay";
+  if (/^Project manager's fee: /.test(t)) return k === "pm";
+  if (/^(Wholesaler|Seller's agent|Owner \(seller\)|Project manager): /.test(t)) return k.startsWith("contacts:") && named(d);
+  if (/^From the team's contacts: /.test(t)) return /^(contacts|lparty):/.test(k) && c.op === "edit" && named(d);
+  if (/^Invoice logged: /.test(t)) return k === "m:analyses" || (c.op !== "del" && !!money && named(d.replace(/ \([^()]*\)$/, "")));
+  if (/^(Read (the|a) |Created \d+ milestones|Added \d+ payments)/.test(t))
+    return /^(ms|lpay|lparty):/.test(k) || ["m:analyses", "rehab", "liens"].includes(k) || (/rehab estimate set/.test(t) && /^(manualRepair|useRepairBuilder)$/.test(k));
+  if (/^Imported (purchase|sale) closing statement/.test(t)) return ["m:credits", "m:analyses", "m:closing"].includes(k) || money === "stmt";
+  if (/^Removed a duplicate ledger entry: /.test(t)) return c.op === "del" && !!money && named(d.replace(/ \([^()]*\)$/, ""));
+  if (/^Offer received: |^List price /.test(t)) return k === "m:listing";
+  if (/^Offer \w+: /.test(t)) return k === "m:offers";
+  if (/^(Accepted offer |Buyer contract cancelled)/.test(t)) return k === "m:buyer" || k === "m:listing";
+  if (/^(Draw #|Lender released )/.test(t)) return k === "m:draws";
+  if (/^Rehab start/.test(t)) return k === "rehab";
+  if (/^(Schedule: |Target completion set)/.test(t)) return k === "rehab" || (k.startsWith("ms:") && c.op !== "edit");
+  if (/^Lien waivers set up/.test(t)) return k === "liens" || (/^(lpay|lparty):/.test(k) && c.op === "add");
+  if (/^Lien waivers for /.test(t)) return k.startsWith("lparty:") && named(d);
+  if (/^(Lien waiver|Signed lien waiver)/.test(t)) return k === "liens";
+  if (/^Work package |: marked signed with the contractor$/.test(t)) return k === "liens" || k === "rehab";
+  if (/^Original (underwriting|plan) /.test(t)) return k === "uwBaseline";
+  if (/^Investor amount put back/.test(t)) return k === "investorAmount";
+  return false;
+}
+// the lines the app wrote since the last save, and this save's changes without what they tell
+const logLinesSince = (base, now) => {
+  const had = new Set((((base && base.mgmt) || {}).log || []).map((e) => e && e.id));
+  return (((now && now.mgmt) || {}).log || []).filter((e) => e && e.text && e.kind !== "edit" && e.kind !== "clash" && !had.has(e.id)).map((e) => String(e.text));
+};
+function logUntold(changes, base, now) {
+  const lines = logLinesSince(base, now);
+  if (!lines.length) return changes;
+  const recOf = (k) => {
+    const id = k.slice(8);
+    const of = (s) => ((s && s.actuals) || []).find((x) => x && String(x.id) === id);
+    return of(now) || of(base) || null;
+  };
+  return changes.filter((c) => !lines.some((t) => logTells(t, c, c.k.startsWith("actuals:") ? recOf(c.k) : null)));
+}
+// The log as it's shown: the entries saved before v157 told twice, so what a line of the same person at the same moment
+// already tells is left out of the changes beside it (the file keeps them)
+function logTidy(log) {
+  const said = (log || []).filter((e) => e && e.text && e.kind !== "edit" && e.kind !== "clash").map((e) => ({ at: Date.parse(e.ts), by: e.by || "", t: String(e.text) }));
+  if (!said.length) return log || [];
+  return log.flatMap((e) => {
+    if (!e || e.kind !== "edit" || !Array.isArray(e.changes) || !e.changes.length) return [e];
+    const from = Date.parse(e.ts) - 90000,
+      to = Date.parse(e.upd || e.ts) + 30000;
+    const lines = said.filter((x) => x.by === (e.by || "") && x.at >= from && x.at <= to);
+    if (!lines.length) return [e];
+    const left = e.changes.filter((c) => !lines.some((x) => logTells(x.t, c, null)));
+    if (left.length === e.changes.length) return [e];
+    if (!left.length) return [];
+    // an entry keeps 40 of its changes; the count goes on saying how many there were
+    const m = /, and (\d+) more changes?$/.exec(e.text || "");
+    const n = left.length + Math.max(0, (m ? Number(m[1]) + 1 : e.changes.length) - e.changes.length);
+    return [{ ...e, changes: left, text: n === 1 ? left[0].text : `${left[0].text}, and ${n - 1} more change${n === 2 ? "" : "s"}` }];
+  });
+}
 // who, for the log: a name from Drive when one is known, else the start of the email ("ofer@…" → "Ofer")
 const whoName = (email, names) => {
   const e = String(email || "").toLowerCase();
@@ -2212,6 +2382,12 @@ function syncClashEntry(clashes, by, me, names) {
     if (c.path.length === 1 && CH_FIELDS[k]) {
       const [label, f] = CH_FIELDS[k];
       return { k: "clash:" + k, text: `${label}: ${them} had ${f(c.theirs)}, ${us}'s ${f(c.mine)} kept` };
+    }
+    // v157: a line of the rehab estimate, by its name
+    if (k === "repairs" && c.path.length === 3) {
+      const line = String(c.path[1]).replace(/^[^|]*\|/, "").replace(/#\d+$/, "");
+      const f = (v) => (c.path[2] === "price" ? fmt(num(v)) : CH_PLAIN(v));
+      return { k: "clash:" + c.path.join("."), text: `${line} (${{ qty: "quantity", price: "price" }[c.path[2]] || c.path[2]}): ${them} had ${f(c.theirs)}, ${us}'s ${f(c.mine)} kept` };
     }
     const where = c.path.filter((x) => typeof x === "string" && !/^[a-z0-9]{8,}$/i.test(x) && !/^\d+$/.test(x)).join(" › ") || "a value";
     return { k: "clash:" + c.path.join("."), text: `${where}: ${them}'s and ${us}'s versions differed, ${us}'s kept` };

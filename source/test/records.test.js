@@ -11,15 +11,15 @@ const assert = (c, msg) => {
   const drive = makeDrive();
   const deal = (address, extra) => ({ address, sqft: 0, yearBuilt: 0, holdMonths: 4, arv: 200000, purchase: 100000, repairs: [], useRepairBuilder: false, manualRepair: 30000, stage: "analyzing", ...extra });
   const W98 = "3417 W 98th St, Cleveland, OH 44102";
-  const TIOGA = "635 Tioga Trl, Willoughby, OH 44094";
-  const CARR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const JUNIPER = "618 Juniper Trl, Willoughby, OH 44094";
+  const CARR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const AKRON = "100 Main St, Akron, OH 44308";
   const DET = "55 Elm St, Detroit, MI 48201";
   const PARK = "123 Park Ave, Cleveland, OH 44102";
   const UNIT = "77 Lake Ave Apt 4, Cleveland, OH 44102";
   const DUP = "88 Oak St, Cleveland, OH 44102";
   const fW = drive.add(W98 + ".json", deal(W98));
-  const fT = drive.add(TIOGA + ".json", deal(TIOGA, { sqft: 1000 }));
+  const fT = drive.add(JUNIPER + ".json", deal(JUNIPER, { sqft: 1000 }));
   const fC = drive.add(CARR + ".json", deal(CARR));
   drive.add(AKRON + ".json", deal(AKRON));
   drive.add(DET + ".json", deal(DET));
@@ -33,8 +33,8 @@ const assert = (c, msg) => {
   });
   const GEO = {
     "3417 W 98th": census("3417 W 98TH ST, CLEVELAND, OH, 44102", -81.7605, 41.4588, "Cuyahoga County", { preDirection: "W", streetName: "98TH", suffixType: "ST", zip: "44102" }),
-    "635 Tioga": census("635 TIOGA TRL, WILLOUGHBY, OH, 44094", -81.3906, 41.7032, "Lake County", { streetName: "TIOGA", suffixType: "TRL", zip: "44094" }),
-    "4623 Carrollton": census("4623 CARROLLTON AVE, INDIANAPOLIS, IN, 46205", -86.1419, 39.8393, "Marion County", { zip: "46205" }),
+    "618 Juniper": census("618 JUNIPER TRL, WILLOUGHBY, OH, 44094", -81.3874, 41.7061, "Lake County", { streetName: "JUNIPER", suffixType: "TRL", zip: "44094" }),
+    "4517 Marlowe": census("4517 MARLOWE AVE, INDIANAPOLIS, IN, 46205", -86.1402, 39.8337, "Marion County", { zip: "46205" }),
     "100 Main": census("100 MAIN ST, AKRON, OH, 44308", -81.519, 41.083, "Summit County", { streetName: "MAIN", suffixType: "ST", zip: "44308" }),
     "123 Park": census("123 PARK AVE, CLEVELAND, OH, 44102", -81.75, 41.46, "Cuyahoga County", { streetName: "PARK", suffixType: "AVE", zip: "44102" }),
     "77 Lake": census("77 LAKE AVE, CLEVELAND, OH, 44102", -81.74, 41.47, "Cuyahoga County", { streetName: "LAKE", suffixType: "AVE", zip: "44102" }),
@@ -43,8 +43,8 @@ const assert = (c, msg) => {
   };
   // v154: the Fiscal Officer's new parcel layer, one for the whole county, with the year built (max_age), garage and taxes
   const CUY = {
-    parcelpin: "01720091",
-    myplaceppn: "MDE3MjAwOTE=",
+    parcelpin: "01799091",
+    myplaceppn: "MDE3OTkwOTE=",
     parcel_addr: "3417",
     parcel_predir: "W",
     parcel_street: "98",
@@ -53,9 +53,9 @@ const assert = (c, msg) => {
     parcel_city: "CLEVELAND",
     parcel_zip: 44102,
     par_addr_all: "3417 W 98 ST, CLEVELAND, OH, 44102",
-    parcel_owner: "NEGRON, ARTIE",
+    parcel_owner: "SAMPLE, JORDAN",
     second_owner: null,
-    grantor: "WETTER JAMES P.",
+    grantor: "EXAMPLE TERRY P.",
     last_transfer_date: Date.UTC(2002, 0, 17, 12),
     last_sales_amount: 82500,
     mail_addr_street: "3417 W 98TH ST",
@@ -86,16 +86,16 @@ const assert = (c, msg) => {
     tax_abatement: "N",
   };
   const LAKE = {
-    PIN: "27-B-057-N-00-033-0",
-    A_HOUSENO: "635",
-    A_ST_NAME: "TIOGA",
+    PIN: "27-B-099-N-00-099-0",
+    A_HOUSENO: "618",
+    A_ST_NAME: "JUNIPER",
     A_ST_TYPE: "TRL",
     A_ZIPCODE: "44094",
-    G_FULLADDRESS: "635 TIOGA TRL",
+    G_FULLADDRESS: "618 JUNIPER TRL",
     G_FULLCITY: "WILLOUGHBY, OH 44094",
-    A_OWNER_NAME: "CREATIVE FINANCE 4 ALL LLC",
-    A_TAXP_NAME: "CREATIVE FINANCE 4 ALL LLC",
-    G_O_FLADDRESS: "6545 MARKET AVE N",
+    A_OWNER_NAME: "SAMPLE HOLDINGS 4 LLC",
+    A_TAXP_NAME: "SAMPLE HOLDINGS 4 LLC",
+    G_O_FLADDRESS: "100 MARKET AVE N",
     G_O_FLCITY: "CANTON, OH 44721",
     A_VAL_TOTAL: 107540,
     A_VAL_LAND: 27650,
@@ -104,21 +104,21 @@ const assert = (c, msg) => {
     A_YEAR_BUILT: 1946,
     A_SALE_DATE: Date.UTC(2026, 5, 3, 12),
     A_SALE_AMOUNT: 100000,
-    A_SELLER: "RANSOM KATHLEEN KELLEY",
+    A_SELLER: "EXAMPLE DANA KIM",
     A_ACRES: 0.101,
-    A_SUB_NAME: "ARROWHEAD BEACH ALLOTMENT",
+    A_SUB_NAME: "EXAMPLE BEACH ALLOTMENT",
     A_SUBLOT: "37",
     A_SCHL_DIST: "WILLOUGHBY-EASTLAKE CITY SD",
-    G_AUDITOR_LNK: "https://auditor.lakecountyohio.gov/Datalets/Datalet.aspx?UseSearch=no&pin=27B057N000330",
+    G_AUDITOR_LNK: "https://auditor.lakecountyohio.gov/Datalets/Datalet.aspx?UseSearch=no&pin=27B099N000990",
   };
   const INDY = {
     PARCEL_C: "1012345",
     STATEPARCELNUMBER: "49-07-31-111-004.000-101",
-    STNUMBER: "4623",
+    STNUMBER: "4517",
     PRE_DIR: null,
-    STREET_NAME: "CARROLLTON",
+    STREET_NAME: "MARLOWE",
     SUFFIX: "AVE",
-    FULL_STNAME: "CARROLLTON AVE",
+    FULL_STNAME: "MARLOWE AVE",
     CITY: "INDIANAPOLIS",
     STATE: "IN",
     ZIPCODE: "46205-2210",
@@ -159,7 +159,7 @@ const assert = (c, msg) => {
       if (/parcel_addr='88'/.test(where)) return answer([{ ...oak, parcelpin: "04000001", parcel_owner: "SIDE LOT", total_res_liv_area: 0, res_bldg_count: 0, max_age: 0, min_age: 0 }, { ...oak, parcelpin: "04000002", parcel_owner: "THE HOUSE" }]);
       return answer([]);
     }
-    if (/gis\.lakecountyohio\.gov/.test(u.href)) return /A_HOUSENO='635' AND UPPER\(A_ST_NAME\) LIKE 'TIOGA%'/.test(where) ? answer([LAKE]) : answer([]);
+    if (/gis\.lakecountyohio\.gov/.test(u.href)) return /A_HOUSENO='618' AND UPPER\(A_ST_NAME\) LIKE 'JUNIPER%'/.test(where) ? answer([LAKE]) : answer([]);
     if (/gis\.indy\.gov\/server\/rest\/services\/MapIndy\/MapIndyProperty\/MapServer\/10/.test(u.href)) return near ? answer([{ ...INDY, STNUMBER: "4625" }, INDY]) : answer([]);
     if (/OhioStatewidePacels_full_view/.test(u.href)) {
       if (/County='Cuyahoga' AND SitusAddressAll LIKE '88 %OAK%'/.test(where)) return answer([{ County: "Cuyahoga", LocalParcelID: "04000002", StateParcelID: "39035-04000002", StateLUC: "510: Res-Single Family", SitusAddressAll: "88 OAK ST  CLEVELAND 44102", MailAddressAll: " ", CAMADataSite: "https://myplace.cuyahogacounty.gov/" }]);
@@ -223,44 +223,44 @@ const assert = (c, msg) => {
   assert(calls.length === 1 && calls[0].host === "gis.cuyahogacounty.gov" && calls[0].via === "fetch" && /Parcel_Fabric_Taxparcels/.test(calls[0].path) && calls[0].where === "parcel_addr='3417' AND parcel_street LIKE '%98%'", "v154: the Fiscal Officer's new parcel layer, one for the whole county, by the address");
   await click(nav(/^Property data$/));
   assert(/Cuyahoga County Fiscal Officer/.test(pr().querySelector(".dcard-r").textContent), "the source and the date it was read");
-  assert(val("Owner") === "Negron, Artie" && val("Parcel ID") === "017-20-091" && val("Mail goes to the house") === "Yes", "the right parcel (W, not E 98th St, nor 198th): owner and parcel number");
+  assert(val("Owner") === "Sample, Jordan" && val("Parcel ID") === "017-99-091" && val("Mail goes to the house") === "Yes", "the right parcel (W, not E 98th St, nor 198th): owner and parcel number");
   assert(pr().querySelector(".pr-for").textContent === "The record of 3417 W 98 St, Cleveland, OH 44102" && !pr().querySelector(".rs-warn"), "v154: which house the record is of, at the top");
   assert(val("Living area") === "1,239 sq ft" && val("Rooms") === "6" && val("Lot") === "4,800 sq ft" && val("Type") === "1-Family Platted Lot", "the house as the county keeps it");
-  assert(val("County value 2025") === "$122,900 (land $24,100)" && val("01/17/2002") === "$82,500, from Wetter James P.", "value and the last sale with the seller");
+  assert(val("County value 2025") === "$122,900 (land $24,100)" && val("01/17/2002") === "$82,500, from Example Terry P.", "value and the last sale with the seller");
   assert(val("Year built") === "1910" && val("Stories") === "2.5" && val("Garage") === "Detached, 2 cars" && val("School district") === "Cleveland CSD", "v154: and what the old layer didn't have: the year, stories, garage, school district");
   assert(val("Tax, a year") === "$2,410" && val("Taxes not paid yet") === "$720" && !prRow("Foreclosure"), "v154: the year's tax and what is owed on it");
   assert(t.field("Square feet").value === "1,239" && t.field("Year built").value === "1910", "an empty size and year built filled in");
-  assert(pr().querySelector(".pr-foot a").getAttribute("href") === "https://myplace.cuyahogacounty.gov/MDE3MjAwOTE=?city=OTk=&searchBy=UGFyY2Vs", "a link to the parcel's own page on MyPlace");
+  assert(pr().querySelector(".pr-foot a").getAttribute("href") === "https://myplace.cuyahogacounty.gov/MDE3OTkwOTE=?city=OTk=&searchBy=UGFyY2Vs", "a link to the parcel's own page on MyPlace");
   await sleep(1700);
   await wait(10);
   const sw = saved(fW);
-  assert(sw.mgmt.records && sw.mgmt.records.parcel === "017-20-091" && sw.mgmt.records.for === W98 && sw.sqft === 1239, "kept with the deal (saved by itself)");
+  assert(sw.mgmt.records && sw.mgmt.records.parcel === "017-99-091" && sw.mgmt.records.for === W98 && sw.sqft === 1239, "kept with the deal (saved by itself)");
   cuyFail = true;
   await click(btn(/Refresh/, pr()));
   await wait(12);
-  assert(/Cuyahoga County's records didn't answer/.test(pr().textContent) && val("Owner") === "Negron, Artie", "no answer: says so, the kept record stays");
+  assert(/Cuyahoga County's records didn't answer/.test(pr().textContent) && val("Owner") === "Sample, Jordan", "no answer: says so, the kept record stays");
   cuyFail = false;
 
   console.log("2. Lake County: the answer through JSONP when the browser can't read it");
   const before = calls.length;
-  await openDeal("635 Tioga");
+  await openDeal("618 Juniper");
   await sleep(2700);
   await wait(12);
   const lk = calls.slice(before);
-  assert(lk.length === 2 && lk[0].via === "fetch" && lk[1].via === "jsonp" && /A_HOUSENO='635'/.test(lk[1].where), "a blocked request is read again as JSONP");
+  assert(lk.length === 2 && lk[0].via === "fetch" && lk[1].via === "jsonp" && /A_HOUSENO='618'/.test(lk[1].where), "a blocked request is read again as JSONP");
   await click(nav(/^Property data$/));
-  assert(val("Owner") === "Creative Finance 4 All LLC" && val("Year built") === "1946" && val("Last sale") === "" && val("06/03/2026") === "$100,000, from Ransom Kathleen Kelley", "owner, year built and the last sale");
-  assert(val("Subdivision") === "Arrowhead Beach Allotment sublot 37" && val("School district") === "Willoughby-Eastlake City SD" && val("Mail goes to the house") === "No", "subdivision, school district, an absentee owner");
+  assert(val("Owner") === "Sample Holdings 4 LLC" && val("Year built") === "1946" && val("Last sale") === "" && val("06/03/2026") === "$100,000, from Example Dana Kim", "owner, year built and the last sale");
+  assert(val("Subdivision") === "Example Beach Allotment sublot 37" && val("School district") === "Willoughby-Eastlake City SD" && val("Mail goes to the house") === "No", "subdivision, school district, an absentee owner");
   assert(t.field("Year built").value === "1946" && t.field("Square feet").value === "1,000", "an empty year built filled in, the deal's own size kept");
-  assert(/Lake County Auditor/.test(pr().querySelector(".pr-foot a").textContent) && /pin=27B057N000330/.test(pr().querySelector(".pr-foot a").getAttribute("href")), "Open on Lake County Auditor: the parcel's own page");
+  assert(/Lake County Auditor/.test(pr().querySelector(".pr-foot a").textContent) && /pin=27B099N000990/.test(pr().querySelector(".pr-foot a").getAttribute("href")), "Open on Lake County Auditor: the parcel's own page");
 
   console.log("3. Marion County: near the point when the address doesn't match their records");
   const b3 = calls.length;
-  await openDeal("4623 Carrollton");
+  await openDeal("4517 Marlowe");
   await sleep(2700);
   await wait(12);
   const mc = calls.slice(b3);
-  assert(mc.length === 2 && !mc[0].near && /STNUMBER='4623' AND STREET_NAME LIKE 'CARROLLTON%'/.test(mc[0].where) && mc[1].near, "by the address first, then near the geocoded point");
+  assert(mc.length === 2 && !mc[0].near && /STNUMBER='4517' AND STREET_NAME LIKE 'MARLOWE%'/.test(mc[0].where) && mc[1].near, "by the address first, then near the geocoded point");
   await click(nav(/^Property data$/));
   assert(val("Owner") === "Kappa Flips LLC" && val("Parcel ID") === "1012345" && val("County value") === "$154,300 (land $21,800)" && val("Lot") === "6,098 sq ft", "the parcel with the same house number (not the neighbor)");
   assert(/doesn't include the house's size or age|don't include the house's size or age/.test(pr().textContent), "says when the county's records have no size or age");

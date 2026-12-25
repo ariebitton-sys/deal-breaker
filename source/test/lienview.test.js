@@ -1,4 +1,4 @@
-// v110: the Lien waivers tab laid out for reading. Built on the case at 4623 Carrollton Ave (Dec 9): payment 1 of
+// v110: the Lien waivers tab laid out for reading. Built on the case at 4517 Marlowe Ave (Dec 9): payment 1 of
 // the house paid, its conditional waiver signed and its unconditional one sent; payment 2 due in a few days. The
 // setup folds into a line (with what's missing), a Do now card lists what the next payment needs, each payment is
 // one row with each waiver shown once (on the payment it covers), rows open for their details, and with two work
@@ -24,16 +24,16 @@ const pay = (id, pk, amount, o) => ({ id, pk, party: "yc", amount, note: "", pla
 const H = "ph",
   GA = "pg";
 const deal = (address, liens, extra) => ({
-  address, sqft: 1300, holdMonths: 5, arv: 375000, purchase: 145000, repairs: [], useRepairBuilder: false, manualRepair: 128000, pm: { type: "flat", val: 0 },
+  address, sqft: 1300, holdMonths: 5, arv: 337500, purchase: 130500, repairs: [], useRepairBuilder: false, manualRepair: 115200, pm: { type: "flat", val: 0 },
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
   taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage: "rehab",
   mgmt: {
-    closing: { date: day(-20), price: 145000 },
+    closing: { date: day(-20), price: 130500 },
     rehab: {
       startDate: day(-2), targetEnd: "", endDate: "", milestones: [], groups: [],
       packages: [
-        { id: H, name: "House renovation", kind: "work", status: "open", amount: 98000, who: { company: "Blue Door Remodels LLC" } },
-        { id: GA, name: "Detached garage", kind: "work", status: "open", amount: 25000, who: { company: "Blue Door Remodels LLC" }, after: H },
+        { id: H, name: "House renovation", kind: "work", status: "open", amount: 88200, who: { company: "Blue Door Remodels LLC" } },
+        { id: GA, name: "Detached garage", kind: "work", status: "open", amount: 22500, who: { company: "Blue Door Remodels LLC" }, after: H },
       ],
       ...(extra && extra.rehab),
     },
@@ -45,27 +45,27 @@ const deal = (address, liens, extra) => ({
 const yc = { id: "yc", role: "contractor", company: "Blue Door Remodels LLC", name: "Marco Fuentes", email: "yc@example.com", phone: "", trade: "General Contractor" };
 const signedAt = day(-3) + "T15:20:04.028Z",
   sentAt = day(0) + "T08:58:10.832Z";
-const carrollton = {
+const marlowe = {
   owner: "", threshold: 1000, signer: null, parties: [yc],
   payments: [
-    pay("h1", H, 11000, { note: "Mobilization, protection, and selective demolition", planned: day(-2), through: day(5), paidOn: day(-2) }),
-    pay("h2", H, 11000, { note: "Structural support, framing, subfloor work, and rough trades", planned: day(5), through: day(12) }),
-    pay("h3", H, 11000, { note: "Windows, siding, exterior openings, and utility work", planned: day(19) }),
-    pay("h4", H, 65000, { note: "Final house payment upon completion of closeout conditions", planned: day(60), final: true }),
-    pay("g1", GA, 8500, { note: "Site preparation, slab and foundation", planned: day(70) }),
-    pay("g2", GA, 16500, { note: "Framing, roofing and doors", planned: day(80), final: true }),
+    pay("h1", H, 9900, { note: "Mobilization, protection, and selective demolition", planned: day(-2), through: day(5), paidOn: day(-2) }),
+    pay("h2", H, 9900, { note: "Structural support, framing, subfloor work, and rough trades", planned: day(5), through: day(12) }),
+    pay("h3", H, 9900, { note: "Windows, siding, exterior openings, and utility work", planned: day(19) }),
+    pay("h4", H, 58500, { note: "Final house payment upon completion of closeout conditions", planned: day(60), final: true }),
+    pay("g1", GA, 7650, { note: "Site preparation, slab and foundation", planned: day(70) }),
+    pay("g2", GA, 14850, { note: "Framing, roofing and doors", planned: day(80), final: true }),
   ],
   waivers: [
-    { id: "w1", key: "cp|yc|h1", kind: "cp", party: "yc", payment: "h1", about: "h1", amount: 11000, through: day(5), pk: H, status: "complete", via: "esign", sentAt: day(-3) + "T10:16:12Z", signedAt, signer: { name: "Marco Fuentes", title: "Owner" }, file: { driveFileId: "x1", name: "w1.pdf" } },
-    { id: "w2", key: "up|yc|h1", kind: "up", party: "yc", payment: "h1", about: "h1", amount: 11000, through: day(5), pk: H, status: "sent", via: "esign", token: "tok2", sentAt },
+    { id: "w1", key: "cp|yc|h1", kind: "cp", party: "yc", payment: "h1", about: "h1", amount: 9900, through: day(5), pk: H, status: "complete", via: "esign", sentAt: day(-3) + "T10:16:12Z", signedAt, signer: { name: "Marco Fuentes", title: "Owner" }, file: { driveFileId: "x1", name: "w1.pdf" } },
+    { id: "w2", key: "up|yc|h1", kind: "up", party: "yc", payment: "h1", about: "h1", amount: 9900, through: day(5), pk: H, status: "sent", via: "esign", token: "tok2", sentAt },
   ],
 };
 // a deal whose next payment is weeks away and nothing is paid yet
-const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie Bitton", email: "arie@kappainv.com" }, parties: [yc], payments: [pay("q1", H, 9000, { planned: day(30) }), pay("q2", H, 9000, { planned: day(44), final: true })], waivers: [] };
+const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie Bitton", email: "arie@kappainv.com" }, parties: [yc], payments: [pay("q1", H, 8100, { planned: day(30) }), pay("q2", H, 8100, { planned: day(44), final: true })], waivers: [] };
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Carrollton Ave, Indianapolis, IN 46205.json", deal("4623 Carrollton Ave, Indianapolis, IN 46205", carrollton));
+  const fid = drive.add("4517 Marlowe Ave, Indianapolis, IN 46205.json", deal("4517 Marlowe Ave, Indianapolis, IN 46205", marlowe));
   drive.add("88 Later St, Indianapolis, IN 46205.json", deal("88 Later St, Indianapolis, IN 46205", later));
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f", lienCfg: { url: N8N, key: "k" } } });
   const { doc: d, win, click, btn, settle, sleep, nav } = t;
@@ -96,7 +96,7 @@ const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie
   await settle(14);
 
   console.log("1. The setup: one line, with what's missing");
-  await open("4623 Carrollton Ave");
+  await open("4517 Marlowe Ave");
   const sum = LW().querySelector(".lw-sum");
   assert(sum && /Contractor\s*Blue Door Remodels LLC/.test(sum.textContent) && /E-signature\s*on/.test(sum.textContent), "the setup in a line: the contractor, e-signature on");
   assert(/Owner of record missing: the waivers say “the Owner”/.test(sum.textContent) && /Sent by: not set/.test(sum.textContent), "what's missing is flagged: the owner LLC, who sends");
@@ -108,7 +108,7 @@ const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie
 
   console.log("2. Do now: what payment 2 needs");
   const cards = [...LW().querySelectorAll(".lw-now")];
-  assert(cards.length === 1 && /Do now · House renovation/.test(cards[0].textContent) && /Before payment 2/.test(cards[0].textContent) && /in 5 days/.test(cards[0].textContent) && /\$11,000/.test(cards[0].textContent) && /0 of 2 signed/.test(cards[0].textContent), "one card: before payment 2 of the house, in 5 days, $11,000, 0 of 2 signed");
+  assert(cards.length === 1 && /Do now · House renovation/.test(cards[0].textContent) && /Before payment 2/.test(cards[0].textContent) && /in 5 days/.test(cards[0].textContent) && /\$9,900/.test(cards[0].textContent) && /0 of 2 signed/.test(cards[0].textContent), "one card: before payment 2 of the house, in 5 days, $9,900, 0 of 2 signed");
   const items = [...cards[0].querySelectorAll(".lw-now-w")];
   assert(items.length === 2 && items[0].dataset.key === "cp|yc|h2" && /Conditional · payment 2 · through/.test(items[0].textContent) && /Not requested/.test(items[0].textContent) && btn("Send", items[0]), "its conditional waiver on payment 2: not requested, Send");
   assert(items[1].dataset.key === "up|yc|h1" && /Unconditional · payment 1/.test(items[1].textContent) && /Waiting since/.test(items[1].textContent) && btn("Remind", items[1]), "the unconditional one on payment 1: waiting, Remind");
@@ -117,7 +117,7 @@ const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie
   await sleep(20);
   await settle(6);
   const req = calls.find((c) => c.action === "request");
-  assert(req && req.kind === "cp" && req.amount === 11000 && /^Conditional lien waiver to sign: 4623 Carrollton Ave, \$11,000 \(payment 2\)$/.test(req.subject), "Send: the conditional waiver for payment 2 goes out");
+  assert(req && req.kind === "cp" && req.amount === 9900 && /^Conditional lien waiver to sign: 4517 Marlowe Ave, \$9,900 \(payment 2\)$/.test(req.subject), "Send: the conditional waiver for payment 2 goes out");
   assert(/Waiting since/.test(LW().querySelector('.lw-now-w[data-key="cp|yc|h2"]').textContent) && /Waiting since/.test(k1("h2")), "waiting now, on the card and on payment 2's row");
 
   console.log("3. One row per payment, each waiver once");
@@ -130,7 +130,7 @@ const later = { owner: "Kappa Flips LLC", threshold: 1000, signer: { name: "Arie
   assert(LW().querySelectorAll('.lw-w[data-key="up|yc|h1"]').length === 1 && row("h1").querySelector('.lw-w[data-key="up|yc|h1"]') && !row("h2").querySelector('.lw-w[data-key="up|yc|h1"]'), "the unconditional waiver on payment 1 shows once, under payment 1");
   assert(/Also needed before paying it: Blue Door Remodels LLC's unconditional waiver on payment 1, waiting since/.test(row("h2").textContent), "payment 2 says it needs it too");
   const bar = [...LW().querySelectorAll('.lw-grp[data-pk="ph"] .lw-prog-bar > span')];
-  assert(bar.length === 4 && bar[0].className === "paid" && bar[1].className === "next" && /\$11,000 of \$98,000 paid · 1 of 4 payments/.test(LW().querySelector('.lw-grp[data-pk="ph"] .lw-prog').textContent), "the progress bar: 1 of 4 paid, the next one marked");
+  assert(bar.length === 4 && bar[0].className === "paid" && bar[1].className === "next" && /\$9,900 of \$88,200 paid · 1 of 4 payments/.test(LW().querySelector('.lw-grp[data-pk="ph"] .lw-prog').textContent), "the progress bar: 1 of 4 paid, the next one marked");
 
   console.log("4. A row opens for its details");
   const sumBtn = row("h3").querySelector(".lw-pay-sum");

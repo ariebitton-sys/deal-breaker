@@ -43,7 +43,7 @@ const LW_DATE_TIPS = {
     "The last day of work this payment covers. It's printed on the waiver: the contractor gives up the right to put a claim (lien) on the house for work done up to this date. Usually the day that stage was finished. Change it after sending and the waiver must be sent again. Left empty, the payment date is used.",
   paidOn: "The day you actually paid, which may differ from the planned date. The payment, and its line in Expenses, are recorded on this date.",
 };
-const LW_JSPDF = "https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js";
+const LW_JSPDF = ["lib/jspdf-2.5.2.umd.min.js", "https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js"];
 const LW_SIGN_PAGE = "https://ariebitton-sys.github.io/deal-breaker/sign.html";
 const LW_SIGN_HOST = "ariebitton.app.n8n.cloud"; // v153: the only host the signing page takes documents from (sign.html)
 const lwEmpty = () => ({ owner: "", threshold: LW_THRESHOLD, signer: null, parties: [], payments: [], waivers: [] });
@@ -170,7 +170,7 @@ function lwSyncParties(parties, dir, before, after) {
   if (!Array.isArray(parties) || !parties.length) return null;
   let changed = false;
   const out = parties.map((p) => {
-    let d = (p.dirId && (dir || []).find((x) => x.id === p.dirId)) || null;
+    let d = ctCard(dir, p.dirId);
     if (!d && after) {
       const i = (before || []).findIndex((c, k) => after[k] && after[k] !== c && lwSameEmail(c.email, p.email) && ctSame(c, p));
       if (i >= 0) d = { id: after[i].dirId || "", email: after[i].email, phone: after[i].phone };
@@ -184,7 +184,7 @@ function lwSyncParties(parties, dir, before, after) {
   return changed ? out : null;
 }
 // the party's card in the team's contacts: the one it's linked to, else the one that is surely the same
-const lwCardOf = (p, dir) => (p && ((p.dirId && (dir || []).find((x) => x.id === p.dirId)) || (dir || []).find((x) => ctSame(x, p)))) || null;
+const lwCardOf = (p, dir) => (p && (ctCard(dir, p.dirId) || (dir || []).find((x) => ctAll(x).some((y) => ctSame(y, p))))) || null;
 function lwToken() {
   const a = new Uint8Array(20);
   try {
@@ -306,7 +306,7 @@ function lwPartyForPayee(L, who) {
 }
 
 // the contractor payments an expense paid directly to a supplier can be credited to: those not paid yet (and the one
-// it's on), "Blue Door Remodels LLC · payment 2 (12/14): $11,000"
+// it's on), "Blue Door Remodels LLC · payment 2 (12/14): $9,900"
 function lwCreditChoices(mg, cur) {
   if (!(mg && mg.liens)) return [];
   const L = lwResolve(lwOf(mg), mg, todayISO());
@@ -459,7 +459,7 @@ const lwPayNeeds = (V, p) => {
 };
 
 // ---------- the document ----------
-// v115: "$2,919.17 to Clear View Windows (Windows: order 16004)"
+// v115: "$2,740.55 to Clear View Windows (Windows: order 16004)"
 const dTxt = (dl) => dl.map((d) => `${fmt2(d.part)} to ${d.who || "a supplier"}${d.label ? ` (${d.label})` : ""}`).join(", ");
 // Kappa's own wording (Indiana and Ohio have no statutory form): have an attorney or the title company review it.
 function lwDoc(L, r, ctx) {
@@ -536,14 +536,7 @@ function lwDoc(L, r, ctx) {
 
 // ---------- the PDF ----------
 function lwLoadPdf() {
-  if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
-  return new Promise((res, rej) => {
-    const s = document.createElement("script");
-    s.src = LW_JSPDF;
-    s.onload = () => (window.jspdf && window.jspdf.jsPDF ? res(window.jspdf.jsPDF) : rej(new Error("the PDF maker didn't load")));
-    s.onerror = () => rej(new Error("the PDF maker didn't load"));
-    document.head.appendChild(s);
-  });
+  return loadLib(LW_JSPDF[0], LW_JSPDF[1], () => window.jspdf && window.jspdf.jsPDF, "the PDF maker didn't load");
 }
 // o: { claimant {company,name,title,at,sig,email,ip,ua} | null, claimantCompany, ref, esign, logo (data URL; Kappa's logo by default) }
 function lwPdfBuild(JsPDF, doc, o) {

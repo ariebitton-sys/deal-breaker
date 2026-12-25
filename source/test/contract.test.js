@@ -39,7 +39,7 @@ const AI = {
   contact_name: "Marco Lopez",
   email: "m@example.com",
   phone: "317-555-0101",
-  property_address: "4623 Lien Ave, Indianapolis, IN 46205",
+  property_address: "4517 Lien Ave, Indianapolis, IN 46205",
   document_date: "2026-11-20",
   signed: true,
   signed_by: "Arie Bitton",
@@ -101,7 +101,7 @@ assert(tk.some((x) => x.id === "lw-pay-q1" && x.due === due && x.dueSet), "a tas
 assert(G.lwLocked({ waivers: [{ payment: "p1", status: "sent" }] }, { id: "p1" }) && G.lwLocked({ waivers: [] }, { id: "p2", paidOn: day(-1) }) && !G.lwLocked({ waivers: [{ payment: "p1", status: "void" }] }, { id: "p1" }), "a payment paid, or with waivers sent, is locked; a cancelled waiver doesn't lock it");
 
 console.log("3. Dropping it on Expenses & Documents");
-assert(G.guessDocKind("Construction Agreement - 4623 Lien.pdf", "rehab") === "contract" && G.guessDocKind("Draw schedule.pdf", "contract") === "contract", "a construction agreement or a draw schedule: read as the contractor agreement");
+assert(G.guessDocKind("Construction Agreement - 4517 Lien.pdf", "rehab") === "contract" && G.guessDocKind("Draw schedule.pdf", "contract") === "contract", "a construction agreement or a draw schedule: read as the contractor agreement");
 assert(G.guessDocKind("Purchase Agreement.pdf", "contract") !== "contract" && G.guessDocKind("Construction Agreement.pdf", "analyzing") !== "contract", "a purchase agreement isn't; and not before the deal is under contract");
 assert(G.docKindsFor("rehab").some(([k]) => k === "contract") && !G.docKindsFor("analyzing").some(([k]) => k === "contract"), "offered from Under contract on");
 assert(G.analysisKey({ kind: "contract" }) === "contract" && G.ANALYSIS_LABEL.contract === "Contractor agreement" && G.analysisKey({ kind: "closing", side: "buy" }) === "closing_buy" && G.analysisKey({ kind: "sow" }) === "sow", "saved readings: the agreement has its own label; statements and SOWs as before");
@@ -113,7 +113,7 @@ const txn = () => {
   return b;
 };
 const deal = {
-  address: "4623 Lien Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 300000, purchase: 140000, repairs: [], useRepairBuilder: false, manualRepair: 40000, pm: { type: "flat", val: 0 },
+  address: "4517 Lien Ave, Indianapolis, IN 46205", sqft: 1300, holdMonths: 5, arv: 300000, purchase: 140000, repairs: [], useRepairBuilder: false, manualRepair: 40000, pm: { type: "flat", val: 0 },
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
   taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage: "rehab",
   mgmt: {
@@ -133,7 +133,7 @@ const deal = {
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Lien Ave, Indianapolis, IN 46205.json", deal);
+  const fid = drive.add("4517 Lien Ave, Indianapolis, IN 46205.json", deal);
   const anthropic = async () => ({ ok: true, status: 200, json: async () => ({ content: [{ type: "text", text: JSON.stringify(AI) }], stop_reason: "end_turn" }) });
   const t = await boot({ drive, anthropic, settings: { clientId: "c", folderId: "f", anthropicKey: "sk-ant-test", lienCfg: { owner: "Kappa Flips LLC", threshold: 1000 } } });
   const { doc: d, click, btn, modal, setVal, settle, sleep, nav } = t;
@@ -146,7 +146,7 @@ const deal = {
   await sleep(80);
   await settle(14);
   await click(nav(/^Active projects/));
-  await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Lien Ave")));
+  await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Lien Ave")));
   await sleep(30);
   await settle(8);
   await click(nav(/^Lien waivers/));
@@ -155,7 +155,7 @@ const deal = {
   let md = modal();
   assert(/Read a contractor's SOW, bid or agreement/.test(md.textContent) && /Contractor agreement/.test(md.textContent), "the window asks for the document");
   const finput = md.querySelector('input[type="file"]');
-  Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "Construction Agreement 4623.pdf", { type: "application/pdf" })], configurable: true });
+  Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "Construction Agreement 4517.pdf", { type: "application/pdf" })], configurable: true });
   finput.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
   await click(btn("Read the document", md));
@@ -203,7 +203,7 @@ const deal = {
   const an = (s.mgmt.analyses || []).find((a) => a.kind === "contract");
   assert(an && an.appliedAt && an.result.v === 2 && an.result.packages[0].payments.length === 4, "the reading is saved on the deal, applied");
   assert((s.mgmt.log || []).some((l) => /Read the contractor agreement from Marco Construction LLC \(signed\): Construction agreement signed \$40,000 \(4 payments\)/.test(l.text)), "the activity log says so");
-  assert(Object.values(drive.files).some((f) => f.name === "Construction Agreement 4623.pdf"), "the agreement is kept with the deal's documents");
+  assert(Object.values(drive.files).some((f) => f.name === "Construction Agreement 4517.pdf"), "the agreement is kept with the deal's documents");
 
   console.log("6. Changing your mind on the tab");
   await setVal(pay(2).querySelector('[aria-label="Planned for"]'), "");

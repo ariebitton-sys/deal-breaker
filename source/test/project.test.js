@@ -107,7 +107,7 @@ const ck = (id, label, x) => ({ id, label, done: false, ...(x || {}) });
   const grp = (k) => doc.querySelector(".pt-grp." + k);
   assert(/Permits pulled/.test(grp("overdue").textContent) && /Before photos taken/.test(grp("today").textContent) && /Locks changed/.test(grp("upcoming").textContent) && /Contractor agreement signed/.test(grp("none").textContent), "all open tasks: overdue, due today, upcoming, no due date");
   const lists = [...doc.querySelectorAll(".pt-li")].map((b) => b.textContent);
-  assert(lists[0] === "All open tasks5" && lists.some((l) => /^Under contractDone$/.test(l)) && lists.some((l) => /^Rehab5$/.test(l)) && lists.some((l) => /^On market1$/.test(l)) && lists.some((l) => /^Rehab schedule2$/.test(l)), "the lists: Under contract done, Rehab 5, On market 1, the rehab schedule 2 to go");
+  assert(lists[0] === "All open tasks5" && lists.some((l) => /^Under contractDone$/.test(l)) && lists.some((l) => /^Rehab5$/.test(l)) && lists.some((l) => /^On market1 later$/.test(l)) && lists.some((l) => /^Rehab schedule2 later$/.test(l)), "the lists add up to all open (v157): Under contract done, Rehab 5; On market 1 later, the rehab schedule 2 later");
   await click(btn(/^Rehab5/, doc.querySelector(".pt-lists")));
   const pnl = () => doc.querySelector(".pt-panel");
   const add = pnl().querySelector(".pt-add");

@@ -11,7 +11,7 @@ const assert = (c, msg) => {
 (async () => {
   const drive = makeDrive();
   const deal = (address, extra) => ({ address, sqft: 0, yearBuilt: 0, holdMonths: 5, arv: 230000, purchase: 100000, repairs: [], useRepairBuilder: false, manualRepair: 40000, stage: "analyzing", ...extra });
-  const CARR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const CARR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const OAK = "12 Oak St, Indianapolis, IN 46205";
   const ELM = "77 Elm Ave, Cleveland, OH 44102";
   const fC = drive.add(CARR + ".json", deal(CARR));
@@ -24,7 +24,7 @@ const assert = (c, msg) => {
     at: "2026-12-13T12:00:00.000Z",
     cost: 0.0142,
     data: {
-      matched_address: "4623 Carrollton Ave, Indianapolis, IN 46205",
+      matched_address: "4517 Marlowe Ave, Indianapolis, IN 46205",
       facts,
       conflicts: ["Zillow lists 3 bedrooms; Redfin lists 4."],
       neighborhood: {
@@ -37,8 +37,8 @@ const assert = (c, msg) => {
       ...(extra && extra.matched_address ? { matched_address: extra.matched_address } : {}),
     },
     sources: [
-      { id: 1, url: "https://www.zillow.com/homedetails/4623-Carrollton-Ave/1_zpid/", title: "4623 Carrollton Ave | Zillow" },
-      { id: 2, url: "https://www.redfin.com/IN/Indianapolis/4623-Carrollton-Ave-46205/home/1", title: "4623 Carrollton Ave | Redfin" },
+      { id: 1, url: "https://www.zillow.com/homedetails/4517-Marlowe-Ave/1_zpid/", title: "4517 Marlowe Ave | Zillow" },
+      { id: 2, url: "https://www.redfin.com/IN/Indianapolis/4517-Marlowe-Ave-46205/home/1", title: "4517 Marlowe Ave | Redfin" },
       { id: 3, url: "javascript:alert(1)", title: "bad" },
     ],
   });
@@ -90,7 +90,7 @@ const assert = (c, msg) => {
   console.log("2. Signed in: the research runs by itself, once, and is kept with the deal");
   await click(btn("Connect Google"));
   await wait(12);
-  await openDeal("4623 Carrollton");
+  await openDeal("4517 Marlowe");
   await sleep(1800);
   await wait(12);
   assert(calls.length === 1 && calls[0].address === CARR && /^tok\d+$/.test(calls[0].googleToken), "one call to n8n with the address and the Google sign-in (Perplexity's key stays in n8n)");
@@ -153,7 +153,7 @@ const assert = (c, msg) => {
   await wait(12);
   assert(calls.length === b5 + 1 && calls[b5].address === OAK, "Search the web runs it");
   assert(/These details are for 14 Oak St/.test(card().textContent), "a warning when the sources describe another house number");
-  await openDeal("4623 Carrollton");
+  await openDeal("4517 Marlowe");
   await sleep(1800);
   await wait();
   assert(calls.length === b5 + 1, "the researched deal isn't searched again");

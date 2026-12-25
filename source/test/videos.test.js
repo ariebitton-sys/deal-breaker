@@ -12,7 +12,7 @@ const assert = (c, msg) => {
 
 (async () => {
   const drive = makeDrive();
-  const ADDR = "4623 Carrollton Ave, Indianapolis, IN 46205";
+  const ADDR = "4517 Marlowe Ave, Indianapolis, IN 46205";
   const txn = () => {
     const b = {};
     ["escrow", "recording", "realtor", "transfer", "warranty", "staging", "marketing", "misc"].forEach((k) => (b[k] = { on: false, val: 0 }));
@@ -25,7 +25,7 @@ const assert = (c, msg) => {
     photosUrl: "https://drive.google.com/drive/folders/PICS",
     mgmt: { closing: { date: "2026-11-20", price: 145000 }, rehab: { startDate: "2026-12-07", targetEnd: "2027-03-01" }, log: [] },
   });
-  // Carrollton's folder as it is: "Pics and videos" with photos, and a Videos subfolder of WhatsApp videos
+  // Marlowe's folder as it is: "Pics and videos" with photos, and a Videos subfolder of WhatsApp videos
   const FOLDER = "application/vnd.google-apps.folder";
   const tree = {
     PICS: [
@@ -99,7 +99,7 @@ const assert = (c, msg) => {
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
   await wait(12);
   await click(nav(/^Active projects/));
-  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton")));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Marlowe")));
   await wait();
 
   console.log("1. Videos listed with the photos");
@@ -176,7 +176,7 @@ const assert = (c, msg) => {
   fileIn.dispatchEvent(new win.Event("change", { bubbles: true }));
   await wait(12);
   const small = Object.values(drive.files).find((f) => /video\/mp4/.test(f.mimeType || ""));
-  assert(small && /^4623 Carrollton Ave - \d{4}-\d{2}-\d{2} \d{4}\.mp4$/.test(small.name) && small.parents[0] === "PICS", "a small video: sent in one request, named for the house and the time, into the photos folder");
+  assert(small && /^4517 Marlowe Ave - \d{4}-\d{2}-\d{2} \d{4}\.mp4$/.test(small.name) && small.parents[0] === "PICS", "a small video: sent in one request, named for the house and the time, into the photos folder");
   const big = new win.File([new Uint8Array(4200000)], "IMG_5521.MOV", { type: "video/quicktime" });
   Object.defineProperty(fileIn, "files", { value: [big], configurable: true });
   fileIn.dispatchEvent(new win.Event("change", { bubbles: true }));
@@ -186,7 +186,7 @@ const assert = (c, msg) => {
   assert(label && /50%/.test(label.textContent), "a big one goes in a resumable session, with its progress: " + (label && label.textContent.trim()));
   await sleep(150);
   await wait(10);
-  assert(ups.length === 1 && ups[0].md.mimeType === "video/quicktime" && ups[0].md.parents[0] === "PICS" && /^4623 Carrollton Ave - .*\.MOV$/.test(ups[0].md.name) && ups[0].headers["X-Upload-Content-Length"] === "4200000", "the session: the video's type, size and name, into the photos folder");
+  assert(ups.length === 1 && ups[0].md.mimeType === "video/quicktime" && ups[0].md.parents[0] === "PICS" && /^4517 Marlowe Ave - .*\.MOV$/.test(ups[0].md.name) && ups[0].headers["X-Upload-Content-Length"] === "4200000", "the session: the video's type, size and name, into the photos folder");
   assert(puts.length === 1 && puts[0].m === "PUT" && /upload_id=S1/.test(puts[0].url) && puts[0].size === 4200000, "the video itself sent to the session");
   assert(/Add photos and videos/.test(doc.querySelector(".phl").textContent), "done: the button is back");
 

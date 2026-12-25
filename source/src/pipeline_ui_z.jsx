@@ -15,11 +15,29 @@ function undoKeyOf(s) {
   return JSON.stringify({ ...s, savedAt: undefined, savedBy: undefined, investorAmount: s.investorAuto ? null : s.investorAmount });
 }
 // the deal after taking one step back (from = the step's after, to = its before) or forward again (the other way),
-// on top of what's there now
-function undoApply(from, to, cur) {
-  const { data } = mergeDeal(from, to, cur);
-  if (!data || !cur || !cur.mgmt || !data.mgmt) return data;
-  return { ...data, mgmt: { ...data.mgmt, log: cur.mgmt.log || [] } };
+// on top of what's there now. v157: kept = what was changed again since, by anyone: it stays as it is now (Undo used to
+// wipe the other person's newer value)
+function undoMerge(from, to, cur) {
+  const kept = [];
+  kept.undo = true;
+  const data = syncMerge(from, to, cur, [], kept);
+  if (!data || !cur || !cur.mgmt || !data.mgmt) return { data, kept: [...kept] };
+  return { data: { ...data, mgmt: { ...data.mgmt, log: cur.mgmt.log || [] } }, kept: kept.filter((c) => !(c.path[0] === "mgmt" && c.path[1] === "log") && !SYNC_SKIP[c.path[0]]) };
+}
+const undoApply = (from, to, cur) => undoMerge(from, to, cur).data;
+// what stayed, in words: the fields' own names, and the records' (an expense, a task)
+function undoKeptText(kept) {
+  const name = (c) => {
+    const k = c.path[0];
+    if (CH_FIELDS[k]) return CH_FIELDS[k][0];
+    const rec = [c.theirs, c.mine, c.base].find(syncObj);
+    if (c.path.length > 1 && rec && chName(rec) !== "an item") return chName(rec);
+    if (k === "actuals") return "an expense";
+    if (k === "mgmt") return { checklists: "a task", contacts: "a contact", rehab: "the rehab schedule", docs: "a document" }[c.path[1]] || CH_MGMT[c.path[1]] || "another detail";
+    return CH_SECTIONS[k] || "another detail";
+  };
+  const l = [...new Set(kept.map(name))];
+  return l.length > 2 ? `${l[0]} and ${l.length - 1} more` : l.join(" and ");
 }
 // a step in plain words, for the button's tip and the note after Undo
 function undoLabel(before, after) {
@@ -30,10 +48,15 @@ function undoLabel(before, after) {
   if (!ch.length) return "";
   return ch.length === 1 ? ch[0].text : `${ch[0].text}, and ${ch.length - 1} more`;
 }
-// a list of records with ids (team contacts): one step back or forward, on top of the list as it is now
+// a list of records with ids (team contacts), or another deal's details: one step back or forward, on top of what's
+// there now, with the same rule
 function undoList(from, to, cur) {
-  return syncMerge(from, to, cur || [], [], [], false);
+  const kept = [];
+  kept.undo = true;
+  return syncMerge(from, to, cur || [], [], kept, false);
 }
+// v157: the lines an action wrote in the log, for the line that says it was undone (3 at most)
+const undoLines = (before, after) => logLinesSince({ mgmt: before }, { mgmt: after }).filter((t) => !/^(Undone|Redone): /.test(t)).slice(0, 3);
 const undoClip = (s, n = 90) => (String(s || "").length > n ? String(s).slice(0, n - 1) + "…" : String(s || ""));
 
 // the two buttons in the top bar

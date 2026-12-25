@@ -314,6 +314,7 @@ function FinancingWindow({ L, investors, draws, spend, today, payoffDate, setFin
   const at = finPosition(L, investors, draws, payoffDate || today, spend);
   const [rel, setRel] = useState({ date: today, amount: "" });
   const [fee, setFee] = useState({ label: "", amount: "", paid: false });
+  useBackClose(true, onClose);
   useEffect(() => {
     const k = (e) => (e.key === "Escape" ? onClose() : null);
     document.addEventListener("keydown", k);

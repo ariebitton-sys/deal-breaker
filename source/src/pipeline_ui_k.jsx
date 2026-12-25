@@ -180,6 +180,7 @@ function PositionWindow({ uw, sellingAt, defaultPrice, actuals, mgmt, m, stage, 
   const today = todayISO();
   const P = positionToday({ actuals, mgmt, uw, m, stage, today });
   const [price, setPrice] = useState(() => Math.round(defaultPrice || 0));
+  useBackClose(true, onClose);
   useEffect(() => {
     const k = (e) => (e.key === "Escape" ? onClose() : null);
     document.addEventListener("keydown", k);

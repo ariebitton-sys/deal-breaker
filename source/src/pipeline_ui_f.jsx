@@ -258,7 +258,25 @@ function Sidebar({ logo, view, filter, onFilter, counts, project, projectMenu, o
   );
 }
 // Sticky header: Back, breadcrumb with the property switcher, search, account; the deal's tabs below.
-function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs, bell, onMenu, undo }) {
+// v157: the deals' folder couldn't be read: that's said on every dashboard, with when what's on screen was read. (It said
+// "No deals in Drive yet", as if they were gone.)
+function ListNote({ state, have, onRetry }) {
+  if (!state || !state.err || (state.quiet && state.n < 2 && have)) return null;
+  const at = state.at ? new Date(state.at) : null;
+  const time = at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "";
+  return (
+    <div className="list-note no-print" role="alert">
+      <Icon name="alert" size={18} stroke={2} />
+      <span>
+        <b>The deals couldn't be read: {state.err}.</b> {have && time ? `What you see here was read at ${time}. ` : ""}It tries again by itself.
+      </span>
+      <button onClick={onRetry} disabled={state.busy} className="link-btn">
+        {state.busy ? "Trying…" : "Try again now"}
+      </button>
+    </div>
+  );
+}
+function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs, bell, onMenu, undo, unsaved }) {
   const [open, setOpen] = useState(null); // "search" | "switch" | null
   const initials = (userEmail || "")
     .split("@")[0]
@@ -322,6 +340,12 @@ function TopBar({ crumbs, connected, userEmail, onConnect, finder, onBack, tabs,
           ))}
         </nav>
         <div className="tb-right">
+          {/* v157: a deal whose last changes aren't in Drive says so on every other screen too, with the way back to it */}
+          {unsaved && (
+            <button className="tb-unsaved" onClick={unsaved.go} title={`${unsaved.name}: ${unsaved.why}. Press to open it`}>
+              <Icon name="alert" size={15} stroke={2} /> <span className="bt-l">{unsaved.name}</span> <b>not saved</b>
+            </button>
+          )}
           {undo && <UndoButtons h={undo} />}
           <div className="tb-sw">
             <button
@@ -643,7 +667,7 @@ function CapitalSplit({ cap, total, rows }) {
   );
 }
 
-function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasClientId, teamSetup, userEmail, onRetrySetup, invited, onConnect, onOpenSettings, onOpen, onNew, onRefresh }) {
+function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasClientId, teamSetup, userEmail, onRetrySetup, invited, onConnect, onOpenSettings, onOpen, onNew, onRefresh, listState }) {
   const filter = normDash(rawFilter);
   const meta = DASH_META[filter];
   const [q, setQ] = useState("");
@@ -748,6 +772,25 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
                   Enter settings by hand
                 </button>
               </div>
+            </React.Fragment>
+          )}
+        </div>
+      </React.Fragment>
+    );
+
+  // v157: nothing was read yet: the numbers would all say zero
+  if (!files.length && listState && (listState.err || !listState.at))
+    return (
+      <React.Fragment>
+        <DashHead title={meta.title} sub={fmtDay(today, true)} />
+        <div className="pf-empty pf-setup">
+          <h2>{listState.err ? "The deals couldn't be read" : "Reading the deals from Google Drive…"}</h2>
+          {listState.err && (
+            <React.Fragment>
+              <p>{listState.err.charAt(0).toUpperCase() + listState.err.slice(1)}. They're safe in Drive, and the app tries again by itself.</p>
+              <button onClick={onRefresh} disabled={listState.busy} style={btnPrimary()}>
+                {listState.busy ? "Trying…" : "Try again now"}
+              </button>
             </React.Fragment>
           )}
         </div>
@@ -1303,7 +1346,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       const dom = daysBetween(s.ld, today);
       return (
         <div className="dt-two">
-          <span>{s.bcd ? "Sale pending" : dom != null ? `${dom} days listed` : "Listed"}</span>
+          <span>{s.bcd ? "Sale pending" : dom != null && dom >= 0 ? `${dom} days listed` : "Listed"}</span>
           <em>{s.bcd ? (s.bec ? `closing ${fmtDateShort(s.bec)}` : "") : s.ld ? `since ${fmtDateShort(s.ld)}` : ""}</em>
         </div>
       );
@@ -1628,10 +1671,11 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
     ];
   }
   if (stage === "market") {
-    const dom = daysBetween(mgmt.listing.date, mgmt.buyer.date || today);
+    const pend = buyerNow(mgmt);
+    const dom = daysBetween(mgmt.listing.date, pend ? mgmt.buyer.date : today);
     const lp = num(mgmt.listing.price);
     return [
-      ["Days on market", dom == null ? "—" : String(dom), dom > 60 ? T.red : dom > 30 ? T.amber : T.violet, mgmt.buyer.date ? "sale pending" : "", "stage:market"],
+      ["Days on market", dom == null || dom < 0 ? "—" : String(dom), dom > 60 ? T.red : dom > 30 ? T.amber : T.violet, pend ? "sale pending" : "", "stage:market"],
       ["List price", fmt(lp), T.txt, mgmt.listing.prices.length > 1 ? `original ${fmt(num(mgmt.listing.prices[0].price))}` : "", "stage:market"],
       // v151: the forecast, as at every other stage (it was the Flip analysis at the list price, a third number)
       fcTile("forecast"),

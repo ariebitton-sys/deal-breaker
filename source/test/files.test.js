@@ -158,9 +158,9 @@ const money = (s) => Number(String(s).replace(/[^\d.-]/g, "").replace(/^-$/, "")
   assert(!/not found/.test(legend()), "Try again finds it");
   assert(doc.querySelector(".dmap .dmap-box") && !rows().length, "Map replaces the table");
   assert(t.geoCalls.filter((u) => /geocoding\.geo\.census\.gov/.test(u)).length === 2, "each address looked up once more only when it was missed (Census geocoder)");
-  assert(markers.length === 2 && markers.every((x) => Array.isArray(x.c) && x.c[0] === 39.8393), "one pin per deal, at the geocoded spot");
+  assert(markers.length === 2 && markers.every((x) => Array.isArray(x.c) && x.c[0] === 39.8337), "one pin per deal, at the geocoded spot");
   assert(new Set(markers.map((x) => x.o.fillColor)).size === 2 && /Rehab/.test(doc.querySelector(".dmap-legend").textContent) && /Sold/.test(doc.querySelector(".dmap-legend").textContent), "pins in their stage's color, with a legend");
-  assert(JSON.parse(t.win.localStorage.getItem("kappa_geo_v1"))[W98][0] === 39.8393, "coordinates kept in the browser");
+  assert(JSON.parse(t.win.localStorage.getItem("kappa_geo_v1"))[W98][0] === 39.8337, "coordinates kept in the browser");
   const pin = markers.find((x) => x.tip === "3417 W 98th St");
   assert(pin && /Rehab/.test(pin.pop.textContent), "a pin's popup: the street and its stage");
   await click(pin.pop.querySelector("button"));

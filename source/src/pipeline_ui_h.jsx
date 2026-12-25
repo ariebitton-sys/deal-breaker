@@ -463,6 +463,7 @@ function DriveDocView({ f }) {
 
 // ---------- slide-over: the document next to the lines it produced ----------
 function DocViewer({ view, onClose, onOpenAnalysis, entryTools }) {
+  useBackClose(true, onClose);
   const [fi, setFi] = useState(0);
   const [link, setLink] = useState(null); // { url, name } while adding a link
   const fileRef = useRef(null);
@@ -721,7 +722,7 @@ function EntryRow({ a, src, child, itemsOpen, toks, onOpen, onDelete, onToggleIt
 // (payee) so it adds up on the person's contact page. An invoice's vendor counts there by itself.
 function PayeeSelect({ a, people, onPatch }) {
   const deal = (people && people.deal) || [];
-  const dir = ((people && people.dir) || []).filter((x) => !deal.some((c) => (c.dirId && c.dirId === x.id) || ctMatch(c, x)));
+  const dir = ((people && people.dir) || []).filter((x) => !deal.some((c) => ctIdIs(x, c.dirId) || ctMatch(c, x)));
   const opts = [...deal.map((c) => ["d:" + c.id, c, `${ctPick(c, 30)} (${ctRoles(c)[0]}${ctRoles(c).length > 1 ? " +" : ""})`]), ...dir.map((c) => ["x:" + c.id, { ...c, dirId: c.id }, ctPick(c)])];
   const cur = a.payee && (a.payee.name || a.payee.company || a.payee.email) ? opts.find(([, c]) => ctIs(a.payee, c) || (a.payee.dirId && a.payee.dirId === c.dirId)) : null;
   const v = cur ? cur[0] : a.payee && (a.payee.name || a.payee.company) ? "keep" : "";
@@ -783,6 +784,7 @@ function ExpenseWindow({ a, group, src, budgetLines, focusItem, onPatch, onDelet
     commit();
     onClose();
   };
+  useBackClose(!!(group || a), close);
   useEffect(() => {
     const k = (e) => {
       if (e.key !== "Escape") return;

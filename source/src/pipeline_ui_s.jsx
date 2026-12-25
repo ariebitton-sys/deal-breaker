@@ -42,7 +42,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
   const title = LEAD_TITLE[role];
   const cur = contacts.find((c) => ctHas(c, role) && (c.name || c.company));
   const dirList = (directory && directory.contacts) || [];
-  const inDir = (c) => dirList.some((x) => (c.dirId && c.dirId === x.id) || ctMatch(c, x));
+  const inDir = (c) => dirList.some((x) => ctIdIs(x, c.dirId) || ctMatch(c, x));
   const ownerName = records && !records.none && records.owner && records.owner.names && records.owner.names[0];
   const blank = { name: "", company: "", phone: "", email: "", toDir: !seller };
   const label = (c) => (c.name && c.company ? `${c.name}, ${c.company}` : ctLabel(c));
@@ -64,11 +64,11 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
     const x = dirList.find((y) => y.id === id);
     if (!x) return;
     const c = { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id };
-    upd("contacts", ctOnDeal(contacts, c, role));
+    upd("contacts", ctOnDeal(contacts, c, role, x));
     addLog(`${title}: ${label(c)}`);
   };
   // the team's contacts to pick from: this role first, then everyone else
-  const others = dirList.filter((x) => !contacts.some((c) => ((c.dirId && c.dirId === x.id) || ctMatch(c, x)) && ctHas(c, role))).sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
+  const others = dirList.filter((x) => !contacts.some((c) => (ctIdIs(x, c.dirId) || ctMatch(c, x)) && ctHas(c, role))).sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
   // v106: everyone under their main role, the ones who also do this job under it first
   const groupOf = (x) => (ctHas(x, role) ? role : ctRoles(x)[0]);
   const groups = [role, ...CONTACT_ROLES.filter((r) => r !== role)].filter((r) => others.some((x) => groupOf(x) === r));
@@ -350,15 +350,25 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
   const ckItems = (ck) => (mgmt.checklists && mgmt.checklists[ck]) || [];
   const openN = (k) => open.filter((t) => t.ck === k).length;
   const hasSched = GT_STAGES.includes(stage) && (mgmt.rehab.milestones || []).length > 0;
+  // v157: n is what's on the board now, so the lists add up to "All open tasks"; wait: not ticked, and not due to be worked
+  // on yet. A stage that's over is closed: what wasn't ticked in it is off the board
   const lists = [
     ...PT_LISTS.map(([k, l]) => {
       const items = ckItems(k);
-      return { k, l, n: items.filter((i) => !i.done).length, total: items.length, later: stageIdx(k) > reachedIdx };
+      const left = items.filter((i) => !i.done).length;
+      const n = openN(k);
+      const later = stageIdx(k) > reachedIdx;
+      const past = !later && k !== curCk;
+      return { k, l, n, wait: past ? 0 : left - n, all: items.length > 0 && left === 0, past, later };
     }),
-    hasSched && { k: "sched", l: "Rehab schedule", n: (mgmt.rehab.milestones || []).filter((x) => x.status !== "done").length, total: mgmt.rehab.milestones.length },
-    openN("pm") > 0 && { k: "pm", l: "Project manager", n: openN("pm"), total: openN("pm") },
-    openN("liens") > 0 && { k: "liens", l: "Lien waivers", n: openN("liens"), total: openN("liens") },
-    openN("insur") > 0 && { k: "insur", l: "Contractor's insurance", n: openN("insur"), total: openN("insur") },
+    hasSched &&
+      (() => {
+        const left = mgmt.rehab.milestones.filter((x) => x.status !== "done").length;
+        return { k: "sched", l: "Rehab schedule", n: openN("sched"), wait: Math.max(0, left - openN("sched")), all: left === 0 };
+      })(),
+    openN("pm") > 0 && { k: "pm", l: "Project manager", n: openN("pm") },
+    openN("liens") > 0 && { k: "liens", l: "Lien waivers", n: openN("liens") },
+    openN("insur") > 0 && { k: "insur", l: "Contractor's insurance", n: openN("insur") },
   ].filter(Boolean);
   const teamOpts = (team || []).map((e) => [e, whoName(e, names)]);
   const whoSel = (value, onChange, label) => (
@@ -380,7 +390,7 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
     ["upcoming", "Upcoming", sorted.filter((t) => t.due && t.due > today)],
     ["none", "No due date", sorted.filter((t) => !t.due)],
   ];
-  const editable = (t) => !t.pm && t.ck !== "liens" && t.ck !== "sched" && t.ck !== "insur";
+  const editable = (t) => !t.pm && !t.uts && t.ck !== "liens" && t.ck !== "sched" && t.ck !== "insur";
   const openRow = (t) => (
     <div key={t.ck + ":" + t.id} className="pt-row" data-task={t.ck + ":" + t.id}>
       {t.pm || t.ck === "liens" ? (
@@ -401,6 +411,7 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
             {t.pm ? "Project manager" : TASK_CK_LABEL[t.ck] || ""}
             {t.ut ? " · Utilities" : ""}
           </button>
+          {t.uts && <span>{`${plural(t.uts.length, "task")} still open from the purchase: ticking this ticks ${t.uts.length === 1 ? "it" : "them"}`}</span>}
           {taskDueSays({ ...t, dueSet: t.dueSet || !editable(t) }, today) && <span className={"tk-due " + taskDueState(t, today)}>{taskDueLabel(t, today)}</span>}
         </span>
       </div>
@@ -425,6 +436,9 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
     return (
       <React.Fragment>
         {later && <div className="pt-note">These tasks reach the task board when the deal is {stageMeta(ck).label.toLowerCase()}.</div>}
+        {!later && ck !== curCk && items.some((i) => !i.done) && (
+          <div className="pt-note">This stage is over. Of what wasn't ticked, only the utilities and the tasks you added stay on the task board.</div>
+        )}
         {items.length === 0 && <div className="pt-empty">No tasks on this list.</div>}
         {items.map((i) => {
           const g = !i.done && !later ? taskGate(i, ck, mgmt, stage, today) : null;
@@ -529,9 +543,17 @@ function ProjectTasks({ stage, mgmt, open, done, team, names, onToggle, onDue, o
           <div className="pt-lists-h">Task lists</div>
           {lists.map((x) => (
             <button key={x.k} className={"pt-li" + (sel === x.k ? " on" : "") + (x.later ? " later" : "")} onClick={() => setList(x.k)} aria-pressed={sel === x.k}>
-              <Icon name={x.total > 0 && x.n === 0 ? "check" : "list"} size={15} />
-              <span>{x.l}</span>
-              {x.total > 0 && x.n === 0 ? <em className="all-done">Done</em> : <em>{x.n}</em>}
+              <Icon name={x.all ? "check" : "list"} size={15} />
+              <span>
+                {x.l}
+                {x.wait > 0 && (
+                  <i title={x.later ? "They come up at that stage" : "Not ticked, and not due to be worked on yet"}>
+                    {x.n > 0 ? "+" : ""}
+                    {x.wait} later
+                  </i>
+                )}
+              </span>
+              {x.all ? <em className="all-done">Done</em> : x.n > 0 ? <em>{x.n}</em> : x.past ? <i>Closed</i> : x.wait > 0 ? null : <em>0</em>}
             </button>
           ))}
         </nav>

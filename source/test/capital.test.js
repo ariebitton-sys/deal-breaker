@@ -47,7 +47,7 @@ const lenderDeal = base({
 });
 // a Kappa internal loan: everything is Kappa's
 const kappaDeal = base({
-  address: "4623 Kappa Ave, Indianapolis, IN 46205", stage: "rehab",
+  address: "4517 Kappa Ave, Indianapolis, IN 46205", stage: "rehab",
   actuals: [{ id: 1, cat: "Acquisition", label: "Purchase", amount: 50000, date: day(-30) }],
   mgmt: { closing: { date: day(-30), price: 50000 }, rehab: { startDate: day(-25) }, financing: { lender: { kind: "kappa", name: "Kappa internal loan", rate: 0.18, dayCount: "365", fees: [] } } },
 });
@@ -65,7 +65,7 @@ assert(derived.cl === 80000 && derived.cln === undefined, "no lender entered: th
 (async () => {
   const drive = makeDrive();
   drive.add("635 Fund Trl, Willoughby, OH 44094.json", lenderDeal);
-  drive.add("4623 Kappa Ave, Indianapolis, IN 46205.json", kappaDeal);
+  drive.add("4517 Kappa Ave, Indianapolis, IN 46205.json", kappaDeal);
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   const { doc, click, btn, settle, sleep, nav } = t;
   console.log("2. The Capital deployed tile");
@@ -81,7 +81,7 @@ assert(derived.cl === 80000 && derived.cln === undefined, "no lender entered: th
   assert(loans.length === 1 && /^Lima One \$91K · 635 Fund Trl$/.test(loans[0]), "each lender with its amount and project: " + loans.join(" | "));
   const tip = split.getAttribute("title");
   assert(tip.startsWith("Investors $30,000 (18%) · External loans $90,867 (53%) · Kappa $50,000 (29%)\nLima One: $90,867 (635 Fund Trl)"), "the tooltip: the totals with percentages, then each lender");
-  assert(/635 Fund Trl: \$120,867\. Investors \$30,000, external loan \$90,867 \(Lima One\), Kappa \$0/.test(tip) && /4623 Kappa Ave: \$50,000\. Investors \$0, Kappa \$50,000/.test(tip), "and each project");
+  assert(/635 Fund Trl: \$120,867\. Investors \$30,000, external loan \$90,867 \(Lima One\), Kappa \$0/.test(tip) && /4517 Kappa Ave: \$50,000\. Investors \$0, Kappa \$50,000/.test(tip), "and each project");
   const bars = split.querySelectorAll(".cap-bar i");
   assert(bars.length === 3, "a bar in three parts: investors, external loans, Kappa");
   await click(nav(/^Active projects/));

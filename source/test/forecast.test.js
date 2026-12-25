@@ -26,7 +26,7 @@ const sell = txn();
 sell.realtor = { on: true, val: 5, type: "pct" };
 const close = day(-30);
 const deal = {
-  address: "4623 Forecast Ave, Cleveland, OH 44102", sqft: 1400, holdMonths: 7, arv: 425000, yearBuilt: 1920, purchase: 132675, repairs: [], useRepairBuilder: false, manualRepair: 100000,
+  address: "4517 Forecast Ave, Cleveland, OH 44102", sqft: 1400, holdMonths: 7, arv: 425000, yearBuilt: 1920, purchase: 132675, repairs: [], useRepairBuilder: false, manualRepair: 100000,
   pm: { type: "flat", val: 10000 },
   loanOnPurchasePct: 1, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAmount: 0, investorAuto: false, investorRate: 0.1,
   analysisDate: day(-60), taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0,
@@ -39,7 +39,7 @@ const deal = {
   ],
   mgmt: { closing: { date: close, price: 132675 }, rehab: { startDate: day(-28) } },
 };
-const lead = deal.address.replace("4623 Forecast Ave", "9 Lead St");
+const lead = deal.address.replace("4517 Forecast Ave", "9 Lead St");
 const r = 0.16;
 // the app's model, by hand
 const saleDate = addM(close, 7);
@@ -56,7 +56,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Forecast Ave, Cleveland, OH 44102.json", deal);
+  const fid = drive.add("4517 Forecast Ave, Cleveland, OH 44102.json", deal);
   drive.add("9 Lead St, Cleveland, OH 44102.json", { ...deal, address: lead, stage: "analyzing", actuals: [], mgmt: {} });
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   const { doc, click, btn, setVal, settle, sleep, nav } = t;
@@ -76,7 +76,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   await sleep(40);
   await settle(10);
   await click(nav(/^Active projects/));
-  await click([...doc.querySelectorAll("tr.dt-row")].find((x) => x.textContent.includes("4623 Forecast Ave")));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((x) => x.textContent.includes("4517 Forecast Ave")));
   await sleep(30);
   await settle(10);
   // v95: the Overview's "Budget used" number (was the Accounting card's rehab budget)
@@ -144,7 +144,7 @@ const profitOf = ({ price, rehab, pm, extra }) => {
   await sleep(1700);
   await settle(6);
   await click(nav(/^Active projects/));
-  const row = [...doc.querySelectorAll("tr.dt-row")].find((x) => x.textContent.includes("4623 Forecast Ave"));
+  const row = [...doc.querySelectorAll("tr.dt-row")].find((x) => x.textContent.includes("4517 Forecast Ave"));
   assert(row && /\$20K \/ \$15K/.test(row.textContent), "the Active projects dashboard: $20K / $15K");
   await click(row);
   await sleep(30);

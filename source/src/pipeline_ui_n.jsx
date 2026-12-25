@@ -722,6 +722,7 @@ function GanttTab({ mgmt, setMgmt, actuals, addLog, userEmail, address, stage, t
     setPanel(null);
   };
 
+  useBackClose(phone && !!panel, () => setPanel(null)); // on a phone the panel covers the chart
   // ---------- keyboard: undo / redo, Escape ----------
   useEffect(() => {
     const k = (e) => {

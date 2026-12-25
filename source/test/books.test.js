@@ -123,7 +123,7 @@ const day = (n) => {
   const drive = makeDrive();
   const fid = drive.add("12 Test Ave, Indianapolis, IN 46205.json", deal);
   const nid = drive.add("77 New Rd, Indianapolis, IN 46201.json", fresh);
-  const invoice = { document_type: "Invoice", vendor: "DK Renovations", invoice_number: "1042", date: day(-2), total: 8000.5, description: "Roof, draw 2", category: "rehab", property_address: "10076 Sherman Rd, Chesterland, OH", payment_status: "due" };
+  const invoice = { document_type: "Invoice", vendor: "DK Renovations", invoice_number: "1042", date: day(-2), total: 8000.5, description: "Roof, draw 2", category: "rehab", property_address: "1400 Alder Rd, Mentor, OH", payment_status: "due" };
   const scope = {
     document_type: "Bid", property_address: "12 Test Ave", contractor: "DK Renovations", contact_name: "Dan Kowalski", email: "dan@example.com", phone: "", document_date: day(-30), signed: false, signed_by: "", signed_date: "", start_date: day(14), completion_date: "", total: 41000, payment_terms: "",
     packages: [
@@ -235,7 +235,7 @@ const day = (n) => {
   };
   await drop("DK invoice 1042.pdf");
   let md = modal();
-  assert(/The invoice is for 10076 Sherman Rd, Chesterland, OH, and this deal is 12 Test Ave/.test(md.textContent), "an invoice for another house: said in red");
+  assert(/The invoice is for 1400 Alder Rd, Mentor, OH, and this deal is 12 Test Ave/.test(md.textContent), "an invoice for another house: said in red");
   assert(md.querySelector(".inv-paid .on").textContent === "Not paid yet" && [...md.querySelectorAll("input")].some((i) => i.value === "1042"), "money is still owed on it: Not paid yet is chosen; its number is filled in");
   await click(btn("Add to ledger", md));
   await sleep(60);

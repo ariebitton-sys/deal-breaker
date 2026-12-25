@@ -10,7 +10,7 @@ const TASK_INDEX_KEY = "kappa_task_index_v1";
 const TASK_SEEN_KEY = "kappa_tasks_seen_v1";
 const TASK_CKS = ["contract", "rehab", "market"];
 const TASK_CK_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On market", pm: "Project manager", sched: "Rehab schedule", liens: "Lien waivers", insur: "Contractor's insurance" };
-const TASK_INDEX_V = 5; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to; v153: the dates follow what happened, and waivers still out. Older entries are read again
+const TASK_INDEX_V = 6; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to; v153: the dates follow what happened, and waivers still out; v157: one utilities check on the market. Older entries are read again
 const TASK_STAGES = ["contract", "rehab", "market", "sold"];
 const readTaskIndex = () => {
   try {
@@ -85,6 +85,16 @@ function withStandardTasks(mg, st) {
   return { ...mg, std: { ...(mg.std || {}), insurance: 1 }, checklists: { ...mg.checklists, rehab: [{ id: STD_INSURANCE.id, label: STD_INSURANCE.label, done: false }, ...rehab] } };
 }
 
+// v157: a house on the market has had its services for months, and the tasks to start them "from the closing date" that no
+// one ticked stayed on the board for good. They become one check, and ticking it ticks them all (uts: their ids).
+const UT_CHECK = "Check that the utilities are in the LLC's name";
+const UT_WORDS = ["electric", "gas", "water", "sewer", "trash"];
+function utilityCheck(left, at) {
+  if (!left.length) return [];
+  const say = UT_WORDS.filter((w) => left.some((x) => new RegExp("\\b" + w + "\\b", "i").test(x.label)));
+  return [{ ...left[0], id: "uts", uts: left.map((x) => ({ ck: x.ck, id: x.id })), ut: "check", label: UT_CHECK + (say.length ? ` (${say.join(", ")})` : ""), note: "", url: "", custom: false, who: "", due: "", dueSet: false, at }];
+}
+
 // The open (and recently done) tasks of one deal: { st, open: [...], done: [...] }
 function dealTasks(d, today) {
   const t = today || todayISO();
@@ -156,7 +166,9 @@ function dealTasks(d, today) {
       open.push({ ...base, due, dueSet: !!i.due, at });
     });
   });
-  return { st, open: [...open, ...pmTasks, ...sched.open, ...lwTasks(mg, st, t, d.actuals)], done: [...done, ...sched.done] };
+  const old = cur === "market" ? open.filter((x) => x.ut && x.carried) : [];
+  const board = old.length ? [...open.filter((x) => !old.includes(x)), ...utilityCheck(old, entered("market"))] : open;
+  return { st, open: [...board, ...pmTasks, ...sched.open, ...lwTasks(mg, st, t, d.actuals)], done: [...done, ...sched.done] };
 }
 // v153: the contractors on a deal under way, for their insurance: whoever its unpaid payments go to (Lien waivers), with
 // the next of them, and its contacts in that role while the rehab runs
@@ -255,6 +267,8 @@ const sortTasks = (a, b) => (a.due || "9999") < (b.due || "9999") ? -1 : (a.due 
 function TaskBell({ tasks, seenAt, onSeen, onOpenTask, onOpenAll }) {
   const [open, setOpen] = useState(false);
   const [since, setSince] = useState(seenAt);
+  const phone = usePhone();
+  useBackClose(open && phone, () => (setOpen(false), onSeen()));
   const today = todayISO();
   const fresh = tasks.filter((t) => t.at && t.at > seenAt);
   const overdue = tasks.filter((t) => taskDueState(t, today) === "overdue");
@@ -302,6 +316,7 @@ function TaskBell({ tasks, seenAt, onSeen, onOpenTask, onOpenAll }) {
     </button>
   );
   const newOnes = tasks.filter((t) => t.at && t.at > since).sort((a, b) => ((a.at || "") < (b.at || "") ? 1 : -1));
+  const newOnly = newOnes.filter((t) => !overdue.includes(t));
   const count = fresh.length;
   return (
     <div className="bell-wrap">
@@ -323,11 +338,12 @@ function TaskBell({ tasks, seenAt, onSeen, onOpenTask, onOpenAll }) {
           </div>
           <div className="bell-body">
             {newOnes.length === 0 && overdue.length === 0 && soon.length === 0 && <div className="bell-empty">You're up to date. No new or overdue tasks.</div>}
-            {newOnes.length > 0 && (
+            {/* v157: one that is new and late too is said once, under Overdue */}
+            {newOnly.length > 0 && (
               <div className="bell-sec">
                 <div className="bell-k">New tasks</div>
-                {newOnes.slice(0, 8).map((t) => row(t, "new"))}
-                {newOnes.length > 8 && <div className="bell-more">{newOnes.length - 8} more on the Tasks screen</div>}
+                {newOnly.slice(0, 8).map((t) => row(t, "new"))}
+                {newOnly.length > 8 && <div className="bell-more">{newOnly.length - 8} more on the Tasks screen</div>}
               </div>
             )}
             {overdue.length > 0 && (
@@ -537,8 +553,14 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
                         </React.Fragment>
                       ) : (
                         <React.Fragment>
-                          {TASK_CK_LABEL[t.ck]} checklist{t.carried ? ", still open from that stage" : ""}
-                          {t.ut ? " · Utilities" : ""}
+                          {t.uts ? (
+                            `Utilities · ${plural(t.uts.length, "task")} still open from the purchase: ticking this ticks ${t.uts.length === 1 ? "it" : "them"}`
+                          ) : (
+                            <React.Fragment>
+                              {TASK_CK_LABEL[t.ck]} checklist{t.carried ? ", still open from that stage" : ""}
+                              {t.ut ? " · Utilities" : ""}
+                            </React.Fragment>
+                          )}
                           {t.who ? ` · for ${/@/.test(t.who) ? whoName(t.who) : t.who}` : ""}
                           {t.note ? ` · ${t.note}` : ""}
                         </React.Fragment>
@@ -546,7 +568,7 @@ function TasksScreen({ tasks, done, files, busy, onSeen, onToggle, onDue, onAdd,
                     </span>
                   </div>
                   <span className={"tk-due " + ds}>{taskDueLabel(t, today)}</span>
-                  {t.pm || t.ck === "sched" || t.ck === "liens" || t.ck === "insur" ? (
+                  {t.pm || t.uts || t.ck === "sched" || t.ck === "liens" || t.ck === "insur" ? (
                     <span />
                   ) : t.dueSet || dueEdit === t.key ? (
                     <input

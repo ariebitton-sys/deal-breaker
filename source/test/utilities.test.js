@@ -12,7 +12,7 @@ const txn = () => {
   return b;
 };
 const deal = {
-  address: "4623 Carrollton Ave, Indianapolis, IN 46205",
+  address: "4517 Marlowe Ave, Indianapolis, IN 46205",
   sqft: 1400, holdMonths: 4, arv: 330000, yearBuilt: 1925, purchase: 210000,
   repairs: [], useRepairBuilder: false, manualRepair: 45000,
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.12, intRateRehab: 0.16, points: 0,
@@ -29,7 +29,7 @@ async function openDeal(t) {
   await t.click(t.btn("Connect Google", t.doc.querySelector(".pf-empty")));
   await t.sleep(30);
   await t.settle(10);
-  await t.click([...t.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Carrollton Ave")));
+  await t.click([...t.doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Marlowe Ave")));
   await t.sleep(20);
   await t.settle(10);
   await t.click(t.nav(/^Property data$/)); // v95: the utilities are on Property data (were on the overview)
@@ -48,7 +48,7 @@ async function healthText(t) {
   {
     const t = await boot({ drive: makeDrive(), settings: {} });
     const p = t.win.parseCityState;
-    const a = p("4623 Carrollton Ave, Indianapolis, IN 46205");
+    const a = p("4517 Marlowe Ave, Indianapolis, IN 46205");
     assert(a.city === "Indianapolis" && a.state === "IN", "city and state from 'street, city, ST zip'");
     const b = p("1234 Elm St, Cleveland OH 44102");
     assert(b.city === "Cleveland" && b.state === "OH", "city and state from 'street, city ST zip'");
@@ -56,17 +56,17 @@ async function healthText(t) {
     assert(c.city === "Lakewood" && c.state === "OH", "full state name");
   }
 
-  console.log("2. Find utilities for 4623 Carrollton Ave (maps answer)");
+  console.log("2. Find utilities for 4517 Marlowe Ave (maps answer)");
   const drive = makeDrive();
-  const fid = drive.add("4623 Carrollton Ave, Indianapolis, IN 46205.json", deal);
+  const fid = drive.add("4517 Marlowe Ave, Indianapolis, IN 46205.json", deal);
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   await openDeal(t);
   assert(utilCard(t) && /Find utilities/.test(utilCard(t).textContent), "Property data offers Find utilities");
   await t.click(t.btn("Find utilities", utilCard(t)));
   await t.sleep(40);
   await t.settle(10);
-  assert(t.geoCalls.some((u) => /geocoding\.geo\.census\.gov\/geocoder\/geographies\/onelineaddress\?address=4623%20Carrollton%20Ave/.test(u) && /format=jsonp/.test(u)), "Census geocoder called with JSONP");
-  assert(t.geoCalls.some((u) => /Electric_Retail_Service_Territories_HIFLD\/FeatureServer\/0\/query\?geometry=-86.1419,39.8393/.test(u)), "electric territory queried at the property's point");
+  assert(t.geoCalls.some((u) => /geocoding\.geo\.census\.gov\/geocoder\/geographies\/onelineaddress\?address=4517%20Marlowe%20Ave/.test(u) && /format=jsonp/.test(u)), "Census geocoder called with JSONP");
+  assert(t.geoCalls.some((u) => /Electric_Retail_Service_Territories_HIFLD\/FeatureServer\/0\/query\?geometry=-86.1402,39.8337/.test(u)), "electric territory queried at the property's point");
   assert(t.geoCalls.some((u) => /Water_System_Boundaries/.test(u)) && t.geoCalls.some((u) => /SolidWaste/.test(u)), "water and Indianapolis trash maps queried");
   assert(/AES Indiana/.test(row(t, "Electric").textContent) && /Service-area map, verify/.test(row(t, "Electric").textContent), "electric: AES Indiana from the map");
   assert(/Citizens Energy Group/.test(row(t, "Gas").textContent) && /Citizens Energy Group/.test(row(t, "Water").textContent), "gas and water: Citizens Energy Group");
@@ -77,7 +77,7 @@ async function healthText(t) {
   const startLink = row(t, "Gas").querySelector("a");
   assert(startLink && startLink.href === "https://www.citizensenergygroup.com/My-Account/Start-Stop-Transfer?Type=Start", "Citizens start link");
   assert(/Added 4 tasks to Under contract and 2 to On market/.test(utilCard(t).textContent), "tasks added message");
-  assert(/Matched 4623 CARROLLTON AVE, INDIANAPOLIS, IN, 46205, Indianapolis, Marion County/.test(utilCard(t).textContent), "matched address shown");
+  assert(/Matched 4517 MARLOWE AVE, INDIANAPOLIS, IN, 46205, Indianapolis, Marion County/.test(utilCard(t).textContent), "matched address shown");
   assert(/utility tasks? still open before closing/.test(await healthText(t)), "closing in 5 days with open utility tasks → health warning");
 
   console.log("3. Tasks on the Under contract checklist");
@@ -125,7 +125,7 @@ async function healthText(t) {
 
   console.log("6. Services down: city rules from the typed address");
   const drive2 = makeDrive();
-  drive2.add("4623 Carrollton Ave, Indianapolis, IN 46205.json", { ...deal, stage: "analyzing", mgmt: {} });
+  drive2.add("4517 Marlowe Ave, Indianapolis, IN 46205.json", { ...deal, stage: "analyzing", mgmt: {} });
   const t2 = await boot({ drive: drive2, settings: { clientId: "c", folderId: "f" }, geo: { census: new Error("down"), layers: {} } });
   await openDeal(t2);
   await t2.click(t2.btn("Find utilities", utilCard(t2)));
@@ -244,7 +244,7 @@ async function healthText(t) {
       result: {
         addressMatches: [
           {
-            matchedAddress: "635 TIOGA BLVD, WILLOUGHBY, OH, 44094",
+            matchedAddress: "618 JUNIPER BLVD, WILLOUGHBY, OH, 44094",
             coordinates: { x: -81.4065, y: 41.6398 },
             addressComponents: { city: "WILLOUGHBY", state: "OH", zip: "44094" },
             geographies: { "Incorporated Places": [{ NAME: "Willoughby city", BASENAME: "Willoughby" }], Counties: [{ NAME: "Lake County", BASENAME: "Lake" }] },
@@ -258,7 +258,7 @@ async function healthText(t) {
     },
   };
   const t5 = await boot({ drive: makeDrive(), settings: {}, geo: WIL_GEO });
-  const wil = await t5.win.findUtilities("635 Tioga Blvd, Willoughby, OH 44094");
+  const wil = await t5.win.findUtilities("618 Juniper Blvd, Willoughby, OH 44094");
   const wb = (type) => wil.items.find((x) => x.type === type);
   assert(t5.geoCalls.some((u) => /PUCO_Electric_Service_Areas\/MapServer\/0\/query\?geometry=-81.4065,41.6398/.test(u)), "PUCO electric map queried for an Ohio address");
   assert(t5.geoCalls.some((u) => /eedgis\.pnnl\.gov/.test(u)) && t5.geoCalls.some((u) => /utility_rates\/v3\.json\?api_key=DEMO_KEY&lat=41.6398&lon=-81.4065/.test(u)), "second national copy and NREL asked in parallel");
@@ -281,7 +281,7 @@ async function healthText(t) {
   console.log("10. Indianapolis with the national map down: NREL names the electric company");
   const NREL_GEO = { census: require("./harness").GEO_FIXTURE.census, layers: { nrel: "Indianapolis Power & Light Co", "services.arcgis.com/Water_System_Boundaries": [{ PWS_Name: "CITIZENS WATER" }] } };
   const t6 = await boot({ drive: makeDrive(), settings: {}, geo: NREL_GEO });
-  const ind = await t6.win.findUtilities("4623 Carrollton Ave, Indianapolis, IN 46205");
+  const ind = await t6.win.findUtilities("4517 Marlowe Ave, Indianapolis, IN 46205");
   const iel = ind.items.find((x) => x.type === "electric");
   assert(iel.id === "aes-indiana" && iel.via === "NREL", "electric: AES Indiana from NREL data");
   assert(!t6.geoCalls.some((u) => /PUCO/.test(u)), "no PUCO query outside Ohio");

@@ -30,7 +30,7 @@ function cardRows(s, today) {
   if (st === "market") {
     const dom = daysBetween(s.ld, today);
     return [
-      ["On market", dom != null ? `${dom} day${dom === 1 ? "" : "s"}` : "—", dom > 60 ? T.red : dom > 30 ? T.amber : null],
+      ["On market", dom != null && dom >= 0 ? `${dom} day${dom === 1 ? "" : "s"}` : "—", dom > 60 ? T.red : dom > 30 ? T.amber : null],
       ["List price", s.olp && s.olp !== s.lp ? `${fmt(s.lp)} (was ${fmtK(s.olp)})` : fmt(s.lp)],
       ...(s.bcd ? [["Sale pending", s.bec ? `closing ${fmtDateShort(s.bec)}` : "under contract", T.green]] : []),
       profitRow(s),

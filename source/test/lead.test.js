@@ -8,7 +8,7 @@ const assert = (c, msg) => {
 
 (async () => {
   const drive = makeDrive();
-  const A = "1330 N Oakland Ave, Indianapolis, IN 46201";
+  const A = "1330 N Sample Ave, Indianapolis, IN 46201";
   const fa = drive.add(A + ".json", {
     address: A,
     sqft: 1560,
@@ -21,7 +21,7 @@ const assert = (c, msg) => {
     manualRepair: 40000,
     stage: "analyzing",
     mgmt: {
-      records: { for: A, at: "2026-12-08T08:00:00.000Z", source: "Marion County Assessor (MapIndy)", parcel: "1012345", owner: { names: ["Creative Finance 4 All LLC"], type: "", mailing: "6545 Market Ave N, Canton, OH 44721" }, assessments: [], taxes: [], sales: [], features: {} },
+      records: { for: A, at: "2026-12-08T08:00:00.000Z", source: "Marion County Assessor (MapIndy)", parcel: "1012345", owner: { names: ["Sample Holdings 4 LLC"], type: "", mailing: "100 Market Ave N, Canton, OH 44721" }, assessments: [], taxes: [], sales: [], features: {} },
     },
   });
   const JOE = { id: "w1", role: "Wholesaler", name: "Joe Rivera", company: "Indy Deals LLC", phone: "317-555-0111", email: "joe@indydeals.com", docs: [] };
@@ -42,7 +42,7 @@ const assert = (c, msg) => {
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
   await wait(12);
   await t.dash(/^Properties/);
-  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => /1330 N Oakland/.test(r.textContent)));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => /1330 N Sample/.test(r.textContent)));
   await wait();
   await click(nav(/^Property data$/));
 
@@ -75,8 +75,8 @@ const assert = (c, msg) => {
   console.log("3. Direct from the owner: kept with the deal");
   await source("Off-market / direct");
   assert(/^Owner \(seller\)/.test(person().textContent) && /kept with this deal, not in the team's contacts unless you add them/.test(person().textContent), "the owner: kept with the deal");
-  await click(btn(/Use the owner on record: Creative Finance 4 All LLC/, person()));
-  assert(inp("Company").value === "Creative Finance 4 All LLC" && inp("Name").value === "" && !person().querySelector(".ld-chk input").checked, "the owner on record, as a company (an LLC); not to the team's contacts unless ticked");
+  await click(btn(/Use the owner on record: Sample Holdings 4 LLC/, person()));
+  assert(inp("Company").value === "Sample Holdings 4 LLC" && inp("Name").value === "" && !person().querySelector(".ld-chk input").checked, "the owner on record, as a company (an LLC); not to the team's contacts unless ticked");
   await setVal(inp("Name"), "Dana Brooks");
   await setVal(inp("Phone"), "330-555-0199");
   await click(btn(/Save owner \(seller\)/, person()));
@@ -99,7 +99,7 @@ const assert = (c, msg) => {
   await wait();
   assert(!/Dana Brooks/.test(doc.querySelector(".ct").textContent), "the owner isn't offered to the team's contacts");
   await t.dash(/^Properties/);
-  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => /1330 N Oakland/.test(r.textContent)));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => /1330 N Sample/.test(r.textContent)));
   await wait();
   await click(nav(/^Property data$/));
   await click(btn(/Add to contacts/, person()));

@@ -181,9 +181,9 @@ assert(G.draftClean({ state: { ...blank, savedAt: "x", savedBy: "y" }, baseline:
   };
   // a deal in rehab, its forecast far below the plan, with Kappa as the lender
   const rehab = bought({ closing: { date: day(-60), price: 75000 }, rehab: { startDate: day(-50), targetEnd: day(60) }, scenarios: scen, financing: { lender: { kind: "kappa", name: "Kappa internal loan", rate: 0.16, dayCount: "365", fees: [] }, investors: [{ id: "i", name: "A", amount: 15000, date: day(-60), rate: 0.09, basis: "flat", paidBack: "" }] } }, [...stmt.slice(0, 2).map((a) => ({ ...a, date: day(-60) })), { id: 9, cat: "Rehab / Construction", label: "Framing", amount: 20000, date: day(-30) }]);
-  rehab.address = "4623 Number Ave, Indianapolis, IN 46205";
+  rehab.address = "4517 Number Ave, Indianapolis, IN 46205";
   rehab.uwBaseline = base(rehab);
-  const fid = drive.add("4623 Number Ave, Indianapolis, IN 46205.json", rehab);
+  const fid = drive.add("4517 Number Ave, Indianapolis, IN 46205.json", rehab);
   const lead = plan({ address: "9 Email Ct, Whiteland, IN 46184", mgmt: { source: "Wholesaler", found: { sent: day(-3), due: day(1), showing: "Lockbox" } } });
   drive.add("9 Email Ct, Whiteland, IN 46184.json", lead);
   const losing = plan({ address: "5 Losing St, Akron, OH 44301", arv: 105000 });
@@ -206,9 +206,9 @@ assert(G.draftClean({ state: { ...blank, savedAt: "x", savedBy: "y" }, baseline:
 
   console.log("9. The same number on every screen");
   await click(btn("Connect Google", doc.querySelector(".pf-empty")));
-  await until(() => row(/4623 Number/) && tile("Forecast profit") && val("Forecast profit") === wantF);
+  await until(() => row(/4517 Number/) && tile("Forecast profit") && val("Forecast profit") === wantF);
   assert(val("Forecast profit") === wantF && tile("Forecast profit").textContent.includes(`below the ${wantP} plan`), `the Overview's Forecast profit is the Forecast tab's, ${wantF}, against the ${wantP} plan`);
-  assert(row(/4623 Number/).textContent.includes(wantF) && row(/4623 Number/).textContent.includes(`plan ${wantP}`), "the table: the forecast, with the plan under it");
+  assert(row(/4517 Number/).textContent.includes(wantF) && row(/4517 Number/).textContent.includes(`plan ${wantP}`), "the table: the forecast, with the plan under it");
   assert(new RegExp(`No sales yet this year, \\$[\\d,]+ in ${lastYear}`).test(tile("Realized in").textContent), "Realized: last year's sales stay beside a year with none yet");
   assert([...doc.querySelectorAll(".cu-row")].some((x) => /Offers due/.test(x.textContent) && /9 Email Ct/.test(x.textContent)) && [...doc.querySelectorAll(".att-row")].some((x) => /Offers due tomorrow/.test(x.textContent)), "an email's deadline: on Coming up, and a warning");
   const leadP = [lead, losing].map((d) => G.calcDeal(G.inputsFromState(d)).netProfit),
@@ -221,9 +221,9 @@ assert(G.draftClean({ state: { ...blank, savedAt: "x", savedBy: "y" }, baseline:
   const search = doc.querySelector(".pf-search input");
   await setVal(search, "unfinished");
   await t.dash(/^Active projects/);
-  assert(doc.querySelector(".pf-search input").value === "" && row(/4623 Number/), "a search doesn't follow to another dashboard");
-  assert(row(/4623 Number/).textContent.includes(wantF), "Active projects: the same profit");
-  await click(row(/4623 Number/));
+  assert(doc.querySelector(".pf-search input").value === "" && row(/4517 Number/), "a search doesn't follow to another dashboard");
+  assert(row(/4517 Number/).textContent.includes(wantF), "Active projects: the same profit");
+  await click(row(/4517 Number/));
   await until(() => doc.querySelector(".ov-now"));
   assert(val("Forecast profit") === wantF && /\(forecast, plan \$75,000\)/.test(tile("Budget used").textContent), "the project's Overview, and whose budget the rehab is measured against");
   await click(ptab("Flip analysis"));
@@ -250,7 +250,7 @@ assert(G.draftClean({ state: { ...blank, savedAt: "x", savedBy: "y" }, baseline:
   assert(val("Forecast profit") === want2, `a partner raised the price: coming back to the window shows ${want2}, with no Refresh`);
 
   console.log("11. Selling it, with Kappa as the lender");
-  await click(row(/4623 Number/));
+  await click(row(/4517 Number/));
   await until(() => doc.querySelector(".ov-now"));
   await click(btn("List on market"));
   await click(btn("Move to on market"));

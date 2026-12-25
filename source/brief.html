@@ -542,13 +542,15 @@ h2{margin:0;font-size:clamp(26px,2.9vw,36px);line-height:1.15;font-weight:700}
     if (mq.addEventListener) mq.addEventListener("change", go);
     else if (mq.addListener) mq.addListener(go);
   }
+  // v157: the map's library from this site, not from an outside one (the whole address: the page has another one too)
+  var LIB = "https://ariebitton-sys.github.io/deal-breaker/lib/leaflet-1.9.4/";
   function showMap(g) {
     var css = document.createElement("link");
     css.rel = "stylesheet";
-    css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    css.href = LIB + "leaflet.css";
     document.head.appendChild(css);
     var s = document.createElement("script");
-    s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    s.src = LIB + "leaflet.js";
     s.onload = function () {
       try {
         var L = window.L;

@@ -651,7 +651,7 @@ function CompChecks({ g }) {
   );
 }
 
-function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploadDoc, openAttachment, connected, uploading, onGo }) {
+function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploadDocs, openAttachment, connected, uploading, onGo }) {
   const [edit, setEdit] = useState(null); // "new" or a comp's id
   const [open, setOpen] = useState(null); // the comp whose checks are open
   const [drag, setDrag] = useState(false);
@@ -744,7 +744,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   const taken = (c) => comps.find((x) => x.id !== edit && slTwice(x, c)) || null;
   const take = async (list) => {
     if (!connected || uploading) return;
-    for (const f of Array.from(list || [])) await onUploadDoc(f, "Comps");
+    await onUploadDocs(Array.from(list || []), () => "Comps");
   };
   const saveComp = (c) => {
     upd("comps", edit === "new" ? [...kept, { ...c, id: uid() }] : kept.map((x) => (x.id === edit ? { ...cmpComp(x), ...c } : x)));

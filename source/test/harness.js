@@ -128,14 +128,14 @@ function makeDrive() {
   return Object.assign(api, { files, bins, folders, made, addBinary, add, handle, calls, rejected, touch: (id, by) => ((files[id].modifiedTime = tick()), (files[id].lastModifyingUser = { displayName: by || "Partner", emailAddress: "partner@kappainv.com" })) });
 }
 
-// Default answers from the free map services, for a property at 4623 Carrollton Ave, Indianapolis.
+// Default answers from the free map services, for a property at 4517 Marlowe Ave, Indianapolis.
 const GEO_FIXTURE = {
   census: {
     result: {
       addressMatches: [
         {
-          matchedAddress: "4623 CARROLLTON AVE, INDIANAPOLIS, IN, 46205",
-          coordinates: { x: -86.1419, y: 39.8393 },
+          matchedAddress: "4517 MARLOWE AVE, INDIANAPOLIS, IN, 46205",
+          coordinates: { x: -86.1402, y: 39.8337 },
           addressComponents: { city: "INDIANAPOLIS", state: "IN", zip: "46205" },
           geographies: { "Incorporated Places": [{ NAME: "Indianapolis city (balance)", BASENAME: "Indianapolis" }], Counties: [{ NAME: "Marion County", BASENAME: "Marion" }] },
         },
@@ -155,8 +155,8 @@ async function boot({ drive, settings, anthropic, localStorageInit, geo, gisInit
   const geoCalls = [];
   let html = fs.readFileSync(path.join(__dirname, "../../index.html"), "utf8");
   html = html
-    .replace('<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>', () => "<script>" + REACT + "</script>")
-    .replace('<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>', () => "<script>" + REACTDOM + "</script>")
+    .replace('<script src="lib/react-18.3.1.min.js"></script>', () => "<script>" + REACT + "</script>")
+    .replace('<script src="lib/react-dom-18.3.1.min.js"></script>', () => "<script>" + REACTDOM + "</script>")
     .replace('<script src="https://accounts.google.com/gsi/client" async></script>', "");
   const errors = [];
   const anthropicCalls = [];

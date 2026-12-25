@@ -21,7 +21,7 @@ const txn = () => {
   return b;
 };
 const deal = {
-  address: "4623 Kappa Ave, Cleveland, OH 44102", sqft: 1400, holdMonths: 5, arv: 425000, yearBuilt: 1920, purchase: 132675, repairs: [], useRepairBuilder: false, manualRepair: 100000,
+  address: "4517 Kappa Ave, Cleveland, OH 44102", sqft: 1400, holdMonths: 5, arv: 425000, yearBuilt: 1920, purchase: 132675, repairs: [], useRepairBuilder: false, manualRepair: 100000,
   loanOnPurchasePct: 1, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAmount: 15000, investorAuto: false, investorRate: 0.1,
   analysisDate: day(-30), taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0,
   buyTxn: txn(), sellTxn: txn(), actualSale: 0, stage: "rehab", uwBaseline: null, rehabFunding: "internal", purchaseLender: "kappa", drawCount: 1, drawMonths: 3, drawFee: 0,
@@ -38,7 +38,7 @@ const iOf = (amt, days) => (amt * rate * days) / 365;
 
 (async () => {
   const drive = makeDrive();
-  const fid = drive.add("4623 Kappa Ave, Cleveland, OH 44102.json", deal);
+  const fid = drive.add("4517 Kappa Ave, Cleveland, OH 44102.json", deal);
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   const { doc, click, btn, setVal, settle, sleep, nav } = t;
   const saved = () => JSON.parse(drive.files[fid].content);
@@ -55,7 +55,7 @@ const iOf = (amt, days) => (amt * rate * days) / 365;
   await sleep(40);
   await settle(10);
   await click(nav(/^Active projects/));
-  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4623 Kappa Ave")));
+  await click([...doc.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("4517 Kappa Ave")));
   await sleep(30);
   await settle(10);
   await click(nav(/^Expenses/)); // v95: the Financing card is in the Expenses rail

@@ -19,7 +19,8 @@ const writeLedgerIndex = (idx) => {
 };
 // one deal's ledger, compact: [id, label, category, amount, date, tag, items | null, file count, 1 when not paid yet
 // (v153), invoice number (v153)]. v: entries from before are read again
-const LEDGER_INDEX_V = 2;
+const LOG_INDEX_MAX = 500;
+const LEDGER_INDEX_V = 3; // v157: the loans, for the lender's and the investors' contact pages
 const ledgerIndexEntry = (d, mt, fallbackName) => ({
   v: LEDGER_INDEX_V,
   mt,
@@ -41,8 +42,10 @@ const ledgerIndexEntry = (d, mt, fallbackName) => ({
   c: ((d.mgmt && d.mgmt.contacts) || []).filter((x) => x && (x.name || x.company)).map((x) => [x.role || "", x.name || "", x.company || "", x.phone || "", x.email || "", x.dirId || "", Array.isArray(x.roles) && x.roles.length > 1 ? x.roles : null]),
   // v83: what in the deal is with whom (lien waivers, payments, agreements, documents, invoices), for the contact screen
   k: contactLinksOf(d),
-  // v87: the deal's activity log (the latest 200), for the Activity screen
-  g: ((d.mgmt && d.mgmt.log) || []).slice(0, 200).map((e) => ({ id: e.id, ts: e.ts, upd: e.upd, by: e.by, text: e.text, kind: e.kind, auto: e.auto, changes: e.changes })),
+  // v87: the deal's activity log, for the Activity screen. v157: the latest 500 (it was 200, and nothing said the rest was
+  // left out): gx is how many more there are
+  gx: Math.max(0, ((d.mgmt && d.mgmt.log) || []).length - LOG_INDEX_MAX) || undefined,
+  g: ((d.mgmt && d.mgmt.log) || []).slice(0, LOG_INDEX_MAX).map((e) => ({ id: e.id, ts: e.ts, upd: e.upd, by: e.by, text: e.text, kind: e.kind, auto: e.auto, changes: e.changes })),
 });
 const COST_STAGES = [
   ["all", "All stages"],

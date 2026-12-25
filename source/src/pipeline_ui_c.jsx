@@ -148,16 +148,11 @@ function PmPayments({ mgmt, upd, actuals, pushActuals, fee, feeNote, addLog, onE
     const x = dirList.find((y) => y.id === id);
     if (!x) return;
     let next = pm ? ctOffDeal(contacts, pm.id, "Project manager") : contacts;
-    next = ctOnDeal(next, { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id }, "Project manager");
+    next = ctOnDeal(next, { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id }, "Project manager", x);
     upd("contacts", next);
     addLog(`Project manager: ${ctLabel(x)}${pm ? ` (was ${ctLabel(pm)})` : ""}`);
     setChoosing(false);
   };
-  // the fee as it stands, kept with the deal so the project manager's contact page can show what's left of it
-  useEffect(() => {
-    const f = Math.round((fee || 0) * 100) / 100;
-    if (f > 0 && num(mgmt.pm && mgmt.pm.fee) !== f) upd("pm", { ...(mgmt.pm || {}), fee: f });
-  }, [fee]);
   const plan = pmPlan(mgmt, actuals, fee, today);
   const list = (mgmt.pm && mgmt.pm.installments) || [];
   const [pay, setPay] = useState(null); // { id, date, amount }
@@ -440,6 +435,7 @@ function RehabSection({ mgmt, setMgmt, upd, m, uwBaseline, actuals, rehabFunding
         <TextIn label="Target completion" type="date" value={r.targetEnd} onChange={(v) => upd("rehab.targetEnd", v)} />
         <TextIn label="Actual completion" type="date" value={r.endDate} onChange={(v) => upd("rehab.endDate", v)} hint={r.endDate ? "" : "set when work is done"} />
       </div>
+      <DateNotes dates={stageDates(mgmt)} keys={["closing", "start", "target", "end"]} />
       {rc.waiting ? (
         <div className="rehab-wait">
           <div>
@@ -522,7 +518,8 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
   const fcm = fcCtx ? fcMain(fcCtx) : null;
   const profitAt = (price) => fcCompute({ ...fcm.sc, price, saleDate: fcm.f.saleDate }, fcCtx).profit;
   const atList = fcm && listPrice > 0 && Math.abs(listPrice - fcm.f.price) >= 1 ? profitAt(listPrice) : null;
-  const dom = daysBetween(L.date, B.date || today);
+  const pend = buyerNow(mgmt);
+  const dom = daysBetween(L.date, pend ? B.date : today);
   const changePrice = () => {
     if (!(np.price > 0)) return;
     const prices = L.prices.length ? L.prices : listPrice > 0 ? [{ date: L.date || today, price: listPrice }] : [];
@@ -549,7 +546,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
       </div>
       <div style={{ background: T.inputBg, borderRadius: 4, padding: "10px 14px", marginBottom: 10 }}>
         <MiniRow label="Current list price" value={fmt(listPrice)} strong />
-        <MiniRow label={`Days on market${B.date ? " (until contract)" : ""}`} value={dom != null ? String(dom) : "—"} color={dom > 60 ? T.red : dom > 30 ? T.amber : null} />
+        <MiniRow label={`Days on market${pend ? " (until contract)" : ""}`} value={dom != null && dom >= 0 ? String(dom) : "—"} color={dom > 60 ? T.red : dom > 30 ? T.amber : null} />
         {fcm && (
           <React.Fragment>
             <MiniRow
@@ -597,11 +594,11 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
             onChange={(e) => upd("listing.offers", L.offers.map((x) => (x.id === o.id ? { ...x, status: e.target.value } : x)))}
             style={{ ...inSt(), width: 112, padding: "4px 6px", fontSize: "calc(13px * var(--fs, 1))" }}
           >
-            {["Received", "Countered", "Accepted", "Rejected"].map((s) => (
+            {["Received", "Countered", "Accepted", "Rejected", "Fell through"].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
-          {!B.date && o.status !== "Rejected" && (
+          {!B.date && o.status !== "Rejected" && o.status !== "Fell through" && (
             <button onClick={() => acceptOffer(o)} style={smallBtn(`${T.green}1a`, T.green)}>
               Accept
             </button>
@@ -627,6 +624,8 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
           <button
             onClick={() => {
               upd("buyer", { date: "", price: 0, expectedClosing: "", financing: "", inspectionEnd: "" });
+              // v157: and the buyer's offer isn't the accepted one any more
+              if (acceptedOffer(L.offers)) upd("listing.offers", L.offers.map((x) => (x.status === "Accepted" ? { ...x, status: "Fell through" } : x)));
               addLog("Buyer contract cancelled — back on market");
             }}
             style={smallBtn(T.glass, T.red)}
@@ -642,6 +641,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
         <TextIn label="Expected closing" type="date" value={B.expectedClosing} onChange={(v) => upd("buyer.expectedClosing", v)} />
         <SelectIn label="Buyer financing" value={B.financing} onChange={(v) => upd("buyer.financing", v)} options={BUYER_FINANCING} placeholder="—" />
       </div>
+      <DateNotes dates={stageDates(mgmt)} keys={["list", "buyer", "buyerExpected"]} />
     </div>
   );
 }
@@ -678,6 +678,7 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
         <TextIn label="Sale closed on" type="date" value={mgmt.sale.date} onChange={(v) => upd("sale.date", v)} />
         <Field label="Final sale price (gross)" value={actualSale} onChange={setActualSale} prefix="$" step={1000} accent={T.green} />
       </div>
+      <DateNotes dates={stageDates(mgmt)} keys={["sale"]} />
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 4 }}>
           <thead>
@@ -781,7 +782,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
   };
   // v78: pick someone from the team's contacts; v106: under each of their roles, for the role they have on this deal
   // (someone already on it in another role gets this one added)
-  const onDealAs = (x, r) => contacts.some((c) => ((c.dirId && c.dirId === x.id) || ctMatch(c, x)) && ctHas(c, r));
+  const onDealAs = (x, r) => contacts.some((c) => (ctIdIs(x, c.dirId) || ctMatch(c, x)) && ctHas(c, r));
   const dir = ((directory && directory.contacts) || []).slice().sort((a, b) => ctLabel(a).localeCompare(ctLabel(b)));
   // v108: someone already on this project in a role shows there, greyed out, so it's clear why they can't be picked again
   const pickGroups = CONTACT_ROLES.map((r) => [r, dir.filter((x) => ctHas(x, r))]).filter(([, xs]) => xs.length);
@@ -790,7 +791,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
     const [id, r] = v.split("|");
     const x = dir.find((y) => y.id === id);
     if (!x) return;
-    upd("contacts", ctOnDeal(contacts, { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id }, r));
+    upd("contacts", ctOnDeal(contacts, { name: x.name || "", company: x.company || "", phone: x.phone || "", email: x.email || "", dirId: x.id }, r, x));
     setAdding(false);
   };
   return (
@@ -895,7 +896,7 @@ function ContactsPanel({ contacts, upd, directory, onDirAdd, onOpenDirectory, on
 // Files and links kept with the deal (Drive uploads or URLs). Lives under Expenses & Documents.
 // v96: on Documents, `docs` is one folder's (writes go to `allDocs`), each row can move to another folder, and
 // `extra` lists the files kept elsewhere (receipts on the ledger, signed lien waivers) to open from here
-function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact, folderOf, onMove, onRename, extra }) {
+function DocsPanel({ docs, allDocs, upd, onUploadDocs, folder, openAttachment, connected, uploading, contacts, parties, directory, onOpenContact, folderOf, onMove, onRename, extra }) {
   const fileRef = useRef(null);
   const [ren, setRen] = useState(null); // the file whose name is open for typing
   const nameOf = (f) =>
@@ -936,13 +937,9 @@ function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected,
       }),
     );
   };
-  const [link, setLink] = useState({ name: "", url: "" });
   const [adding, setAdding] = useState(false);
-  const addLink = () => {
-    if (!link.url.trim()) return;
-    const url = /^https?:\/\//i.test(link.url.trim()) ? link.url.trim() : "https://" + link.url.trim();
-    upd("docs", [...all, { id: uid(), type: "link", url, name: link.name.trim() || url.replace(/^https?:\/\//, "").slice(0, 40), date: todayISO() }]);
-    setLink({ name: "", url: "" });
+  const addLink = (x) => {
+    upd("docs", [...all, x]);
     setAdding(false);
   };
   return (
@@ -1020,26 +1017,18 @@ function DocsPanel({ docs, allDocs, upd, onUploadDoc, openAttachment, connected,
       <input
         ref={fileRef}
         type="file"
-        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
+        multiple
+        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv"
         style={{ display: "none" }}
         onChange={(e) => {
-          const fl = e.target.files && e.target.files[0];
-          if (fl) onUploadDoc(fl);
+          const list = Array.from(e.target.files || []);
           e.target.value = "";
+          if (list.length) onUploadDocs(list);
         }}
       />
       {adding ? (
-        <div style={{ marginTop: 10 }}>
-          <TextIn label="Link" value={link.url} onChange={(v) => setLink({ ...link, url: v })} placeholder="Drive / Docs / Dropbox URL" autoFocus />
-          <TextIn label="Name" value={link.name} onChange={(v) => setLink({ ...link, name: v })} placeholder="e.g. Purchase contract" onKeyDown={(e) => e.key === "Enter" && addLink()} />
-          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-            <button onClick={() => setAdding(false)} style={btnGhost()}>
-              Cancel
-            </button>
-            <button onClick={addLink} style={btnPrimary()}>
-              Add link
-            </button>
-          </div>
+        <div className="dsc-link in-list">
+          <DocLinkForm folder={folder} onAdd={addLink} onCancel={() => setAdding(false)} />
         </div>
       ) : (
         <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
@@ -1092,6 +1081,7 @@ function StagePanel(p) {
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
   }, []);
+  useBackClose(true, onClose); // v157: Back closes the panel (it left the deal)
   const c = mgmt.contract;
   const meta = key === "dead" ? DEAD_STAGE : stageMeta(key);
   const ck = { contract: "contract", rehab: "rehab", market: "market" }[key];
@@ -1137,6 +1127,7 @@ function StagePanel(p) {
               <Field label="Earnest money (EMD)" value={num(c.emd)} onChange={(v) => upd("contract.emd", v)} prefix="$" step={500} />
             </div>
           )}
+          {key === "contract" && <DateNotes dates={stageDates(mgmt)} keys={["contract", "inspection", "expected"]} />}
           {key === "rehab" && (
             <RehabSection
               mgmt={mgmt}

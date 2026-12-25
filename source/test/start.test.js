@@ -26,13 +26,13 @@ const day = (n) => {
 };
 const T0 = day(0);
 const CLOSED = day(-12);
-const OLD_LOG = [{ id: "l1", ts: "2026-11-19T12:17:42.567Z", by: "arie@kappainv.com", text: `Closed on ${G.fmtDate(CLOSED)} at $145,000 — rehab started`, auto: true }];
+const OLD_LOG = [{ id: "l1", ts: "2026-11-19T12:17:42.567Z", by: "arie@kappainv.com", text: `Closed on ${G.fmtDate(CLOSED)} at $130,500 — rehab started`, auto: true }];
 const MS = [
   { id: "m1", label: "Demo & site protection", status: "todo", dur: 5, group: "g1" },
   { id: "m2", label: "Structural, framing & subfloor", status: "todo", dur: 6, group: "g1" },
   { id: "m3", label: "Kitchen", status: "todo", dur: 8, group: "g1" },
 ];
-const legacy = () => ({ closing: { date: CLOSED, price: 145000 }, rehab: { startDate: CLOSED, targetEnd: "", endDate: "", milestones: MS.map((x) => ({ ...x })), groups: [{ id: "g1", label: "House" }] }, log: OLD_LOG.slice() });
+const legacy = () => ({ closing: { date: CLOSED, price: 130500 }, rehab: { startDate: CLOSED, targetEnd: "", endDate: "", milestones: MS.map((x) => ({ ...x })), groups: [{ id: "g1", label: "House" }] }, log: OLD_LOG.slice() });
 
 console.log("1. A start nobody chose");
 assert(G.rehabStartAuto(legacy()), "the start is the closing day and the log has the old 'Closed on … — rehab started': flagged");
@@ -46,7 +46,7 @@ mg = legacy();
 mg.rehab.milestones[0].status = "doing";
 assert(!G.rehabStartAuto(mg), "a milestone in progress: the work did start");
 mg = legacy();
-mg.log = [{ text: `Closed on ${G.fmtDate(CLOSED)} at $145,000, rehab started ${G.fmtDate(CLOSED)}` }];
+mg.log = [{ text: `Closed on ${G.fmtDate(CLOSED)} at $130,500, rehab started ${G.fmtDate(CLOSED)}` }];
 assert(!G.rehabStartAuto(mg), "today's closing ('Work has already started' ticked, with its date): not flagged");
 mg = legacy();
 mg.rehab.endDate = day(-1);
@@ -77,7 +77,7 @@ const txn = () => {
   return b;
 };
 const dealOf = (address, mgmt) => ({
-  address, sqft: 1300, holdMonths: 5, arv: 415000, purchase: 145000, repairs: [], useRepairBuilder: false, manualRepair: 128000, pm: { type: "flat", val: 0 },
+  address, sqft: 1300, holdMonths: 5, arv: 373500, purchase: 130500, repairs: [], useRepairBuilder: false, manualRepair: 115200, pm: { type: "flat", val: 0 },
   loanOnPurchasePct: 0.8, loanOnRehabPct: 1, intRatePurchase: 0.16, intRateRehab: 0.16, points: 0, investorAuto: true, investorRate: 0.09,
   taxAnnual: 0, insMonthly: 0, utilGas: 0, utilWater: 0, utilElec: 0, hoaMonthly: 0, miscHold: 0, buyTxn: txn(), sellTxn: txn(), actuals: [], stage: "rehab", mgmt,
 });
@@ -97,12 +97,12 @@ const withLiens = (m) => ({
 const AI = (start) => ({
   document_type: "Final construction scope and pricing with draw plans",
   contractor: "Blue Door Remodels LLC", contact_name: "", email: "yc@example.com", phone: "",
-  property_address: "4623 Start Ave, Indianapolis, IN 46205",
-  document_date: "", signed: false, signed_by: "", signed_date: "", total: 128000, start_date: start, completion_date: "",
-  payment_terms: "House renovation ($98,000) is paid in 12 weekly progress draws.",
+  property_address: "4517 Start Ave, Indianapolis, IN 46205",
+  document_date: "", signed: false, signed_by: "", signed_date: "", total: 115200, start_date: start, completion_date: "",
+  payment_terms: "House renovation ($88,200) is paid in 12 weekly progress draws.",
   packages: [
     {
-      name: "House renovation", kind: "work", in_document: "included", amount: 98000, start_date: "", completion_date: "", duration_weeks: 0, starts_after: "", sections: [], options: [],
+      name: "House renovation", kind: "work", in_document: "included", amount: 88200, start_date: "", completion_date: "", duration_weeks: 0, starts_after: "", sections: [], options: [],
       payments: [
         { covers: "House wk 1: Mobilization and demolition", amount: 8454.55, percent: 0, due: "stage", date: "", week: 0, stage: "Demo & site protection", trigger: "When demolition is complete", final: false },
         { covers: "House wk 2: Structural repairs", amount: 8454.55, percent: 0, due: "stage", date: "", week: 0, stage: "Structural, framing & subfloor", trigger: "When the structural work is complete", final: false },
@@ -113,7 +113,7 @@ const AI = (start) => ({
 
 (async () => {
   const drive = makeDrive();
-  const fA = drive.add("4623 Start Ave, Indianapolis, IN 46205.json", dealOf("4623 Start Ave, Indianapolis, IN 46205", withLiens(legacy())));
+  const fA = drive.add("4517 Start Ave, Indianapolis, IN 46205.json", dealOf("4517 Start Ave, Indianapolis, IN 46205", withLiens(legacy())));
   const fB = drive.add("12 Keep St, Cleveland, OH 44102.json", dealOf("12 Keep St, Cleveland, OH 44102", { ...legacy(), contacts: [] }));
   const otherStart = { ...legacy(), contacts: [], log: [] };
   otherStart.rehab.startDate = day(-3);
@@ -141,7 +141,7 @@ const AI = (start) => ({
   await click(btn("Connect Google", d.querySelector(".pf-empty")));
   await sleep(80);
   await settle(14);
-  await open("4623 Start Ave");
+  await open("4517 Start Ave");
   let fix = d.querySelector(".start-fix");
   assert(fix && /Has the rehab started\?/.test(fix.textContent) && fix.textContent.includes(G.fmtDate(CLOSED)) && /filled in automatically/.test(fix.textContent), "the project overview asks whether the rehab really started on the closing day");
   await click(nav(/^Lien waivers/));
@@ -182,7 +182,7 @@ const AI = (start) => ({
   await click(btn("Read SOW / contract", LW()));
   let md = modal();
   let finput = md.querySelector('input[type="file"]');
-  Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "4623-Start-Scope-and-Pricing.pdf", { type: "application/pdf" })], configurable: true });
+  Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "4517-Start-Scope-and-Pricing.pdf", { type: "application/pdf" })], configurable: true });
   finput.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
   await click(btn("Read the document", md));
@@ -207,7 +207,7 @@ const AI = (start) => ({
   await click(btn("Read SOW / contract", LW()));
   md = modal();
   finput = md.querySelector('input[type="file"]');
-  Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "4623-Start-Agreement-Signed.pdf", { type: "application/pdf" })], configurable: true });
+  Object.defineProperty(finput, "files", { value: [new t.win.File(["%PDF-1.4 fake"], "4517-Start-Agreement-Signed.pdf", { type: "application/pdf" })], configurable: true });
   finput.dispatchEvent(new t.win.Event("change", { bubbles: true }));
   await settle(4);
   await click(btn("Read the document", md));

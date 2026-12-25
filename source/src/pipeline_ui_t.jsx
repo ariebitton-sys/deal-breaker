@@ -8,7 +8,7 @@
 // A document's folder follows its kind (set when it was uploaded or read). Each folder has the kind a document
 // gets when it's moved there or uploaded into it.
 const DOC_FOLDERS = [
-  { k: "purchase", l: "Purchase", kind: "Purchase contract", re: /^(purchase|inspection report|title|appraisal|survey)/i },
+  { k: "purchase", l: "Purchase", kind: "Purchase contract", re: /^(purchase|inspection report|title|appraisal|survey|deed|assignment|earnest)/i },
   { k: "contracts", l: "Contracts and scope", kind: "Contractor agreement", re: /contractor agreement|scope of work|\bbid\b|proposal|estimate/i },
   { k: "invoices", l: "Invoices and receipts", kind: "Invoice", re: /^(invoice|receipt|bill)/i },
   { k: "permits", l: "Permits", kind: "Permit", re: /permit/i },
@@ -16,11 +16,13 @@ const DOC_FOLDERS = [
   { k: "liens", l: "Lien waivers", kind: "Lien waiver", re: /lien waiver/i },
   { k: "sale", l: "Sale", kind: "Sale closing statement", re: /^(sale|listing|disclosure|buyer)/i },
   { k: "utilities", l: "Utilities", kind: "Utility confirmation", re: /^utilit/i },
-  { k: "comps", l: "Comps", kind: "Comps", re: /^comps/i },
+  { k: "comps", l: "Comps", kind: "Comps", re: /^(comps|cma)\b/i },
   { k: "photos", l: "Site photos", kind: "Site photo", re: /photo/i },
   { k: "other", l: "Other", kind: "Other", re: /.*/ },
 ];
 const docFolderOf = (kind) => (DOC_FOLDERS.find((f) => f.re.test(String(kind || ""))) || DOC_FOLDERS[DOC_FOLDERS.length - 1]).k;
+// v157: a document with no kind (added before links and uploads got one) sits where its name says, not in Other
+const docFolderFor = (d) => docFolderOf((d && d.kind) || guessKindOf(d && d.name));
 const docFolder = (k) => DOC_FOLDERS.find((f) => f.k === k) || DOC_FOLDERS[DOC_FOLDERS.length - 1];
 // what a file looks like on its tile
 const docLook = (f) => {
@@ -37,7 +39,7 @@ const docLook = (f) => {
 // signed lien waivers (those two are kept where they belong and only shown here)
 function projectFiles(mgmt, actuals) {
   const out = [];
-  (mgmt.docs || []).forEach((d) => out.push({ ...d, folder: docFolderOf(d.kind), own: true }));
+  (mgmt.docs || []).forEach((d) => out.push({ ...d, folder: docFolderFor(d), own: true }));
   (actuals || []).forEach((a) =>
     (a.files || []).forEach((f, i) => {
       if (out.some((x) => x.driveFileId && x.driveFileId === f.driveFileId)) return;
@@ -113,7 +115,7 @@ function DocTile({ f, onOpen, onMove, onRemove, onRename }) {
     </div>
   );
 }
-function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAttachment, connected, uploading, directory, onOpenContact, onOpenAnalysis, onDeleteAnalysis, onRead, onGo, folder, setFolder }) {
+function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDocs, openAttachment, connected, uploading, directory, onOpenContact, onOpenAnalysis, onDeleteAnalysis, onRead, onGo, folder, setFolder }) {
   const sel = folder || "all";
   const [view, setView] = useState(() => {
     try {
@@ -128,7 +130,7 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
       localStorage.setItem("kappa_docs_view", v);
     } catch (e) {}
   };
-  const [link, setLink] = useState(null); // { name, url } while adding
+  const [link, setLink] = useState(false); // the Add link form is open
   const fileRef = useRef(null);
   const files = projectFiles(mgmt, actuals);
   const analyses = mgmt.analyses || [];
@@ -139,7 +141,7 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
     const to = docFolder(k);
     upd(
       "docs",
-      (mgmt.docs || []).map((d) => (d.id === f.id ? { ...d, kind: docFolderOf(d.kind) === k ? d.kind : to.kind } : d)),
+      (mgmt.docs || []).map((d) => (d.id === f.id ? { ...d, kind: d.kind && docFolderOf(d.kind) === k ? d.kind : to.kind } : d)),
     );
   };
   const remove = (f) => upd("docs", (mgmt.docs || []).filter((d) => d.id !== f.id));
@@ -147,12 +149,11 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
     if (f.own) upd("docs", (mgmt.docs || []).map((d) => (d.id === f.id ? { ...d, name } : d)));
     else if (setActuals) setActuals((prev) => prev.map((a) => (a.id === f.entry ? { ...a, files: (a.files || []).map((x, i) => (i === f.at ? { ...x, name } : x)) } : a)));
   };
-  const addLink = () => {
-    if (!link || !link.url.trim()) return;
-    const url = /^https?:\/\//i.test(link.url.trim()) ? link.url.trim() : "https://" + link.url.trim();
-    upd("docs", [...(mgmt.docs || []), { id: uid(), type: "link", url, name: link.name.trim() || url.replace(/^https?:\/\//, "").slice(0, 40), date: todayISO(), kind: target ? target.kind : "" }]);
-    setLink(null);
+  const addLink = (x) => {
+    upd("docs", [...(mgmt.docs || []), x]);
+    setLink(false);
   };
+  const kindFor = (fl) => (target ? target.kind : guessKindOf(fl.name));
   const tiles = (list) => (
     <div className="dgrid">
       {list.map((f) => (
@@ -170,7 +171,7 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
         sub="Every file of the project in its folder: purchase papers, contracts, invoices and receipts, permits, insurance, lien waivers and the sale."
         right={
           <div className="dsc-acts">
-            <button style={btnGhost()} onClick={() => setLink({ name: "", url: "" })}>
+            <button style={btnGhost()} onClick={() => setLink(true)}>
               <Icon name="link" size={14} /> Add link
             </button>
             <button style={btnPrimary()} disabled={!connected || uploading} onClick={() => fileRef.current && fileRef.current.click()} title={connected ? `Upload into ${target ? target.l : "the right folder by its type"}` : "Connect Google Drive first"}>
@@ -183,10 +184,10 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
               accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv"
               style={{ display: "none" }}
               aria-label="Choose files to upload"
-              onChange={async (e) => {
+              onChange={(e) => {
                 const list = Array.from(e.target.files || []);
                 e.target.value = "";
-                for (const fl of list) await onUploadDoc(fl, target ? target.kind : guessKindOf(fl.name));
+                if (list.length) onUploadDocs(list, kindFor);
               }}
             />
           </div>
@@ -194,16 +195,7 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
       />
       {link && (
         <section className="dcard dsc-link">
-          <TextIn label="Link" value={link.url} onChange={(v) => setLink({ ...link, url: v })} placeholder="Drive, Docs or Dropbox link" autoFocus />
-          <TextIn label="Name" value={link.name} onChange={(v) => setLink({ ...link, name: v })} placeholder="Purchase contract" onKeyDown={(e) => e.key === "Enter" && addLink()} />
-          <div className="dsc-link-acts">
-            <button style={btnGhost()} onClick={() => setLink(null)}>
-              Cancel
-            </button>
-            <button style={btnPrimary()} onClick={addLink}>
-              Add link{target ? ` to ${target.l}` : ""}
-            </button>
-          </div>
+          <DocLinkForm folder={target ? target.k : ""} onAdd={addLink} onCancel={() => setLink(false)} />
         </section>
       )}
       <div className="dsc-read">
@@ -272,10 +264,11 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
             </div>
           ) : view === "list" ? (
             <DocsPanel
-              docs={sel === "all" ? mgmt.docs || [] : (mgmt.docs || []).filter((d) => docFolderOf(d.kind) === sel)}
+              docs={sel === "all" ? mgmt.docs || [] : (mgmt.docs || []).filter((d) => docFolderFor(d) === sel)}
               allDocs={mgmt.docs || []}
               upd={upd}
-              onUploadDoc={(fl) => onUploadDoc(fl, target ? target.kind : guessKindOf(fl.name))}
+              onUploadDocs={(list) => onUploadDocs(list, kindFor)}
+              folder={target ? target.k : ""}
               openAttachment={openAttachment}
               connected={connected}
               uploading={uploading}
@@ -283,7 +276,7 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
               parties={(mgmt.liens && mgmt.liens.parties) || []}
               directory={directory}
               onOpenContact={onOpenContact}
-              folderOf={(d) => docFolderOf(d.kind)}
+              folderOf={docFolderFor}
               onMove={move}
               onRename={rename}
               extra={shown.filter((f) => !f.own)}
@@ -325,20 +318,73 @@ function DocumentsScreen({ mgmt, upd, actuals, setActuals, onUploadDoc, openAtta
     </div>
   );
 }
-// a file's kind from its name, for an upload into "All files"
+// a file's kind from its name, for an upload into "All files", and for a link
+// v157: the rules go from the particular to the general ("listing agreement" and "purchase agreement" before any other
+// agreement), whole words only, and with the papers that had a folder and went to Other
 function guessKindOf(name) {
-  const n = String(name || "").toLowerCase();
-  if (/invoice|receipt/.test(n)) return "Invoice";
-  if (/hud|settlement|closing|alta|\bcd\b/.test(n)) return /sale|seller/.test(n) ? "Sale closing statement" : "Purchase closing statement";
-  if (/sow|scope|bid|proposal|estimate/.test(n)) return "Scope of work";
-  if (/agreement|contract/.test(n)) return /purchase/.test(n) ? "Purchase contract" : "Contractor agreement";
-  if (/permit/.test(n)) return "Permit";
-  if (/insur|coi\b|certificate/.test(n)) return "Insurance certificate";
-  if (/inspection/.test(n)) return "Inspection report";
-  if (/waiver|lien/.test(n)) return "Lien waiver";
-  if (/comps|cma/.test(n)) return "Comps";
-  if (/\.(jpe?g|png|heic|webp)$/.test(n)) return "Site photo";
+  const file = String(name || "").toLowerCase();
+  const n = " " + file.replace(/\.[a-z0-9]{2,5}$/, "").replace(/[_\-.()\[\]]+/g, " ") + " ";
+  const has = (re) => re.test(n);
+  if (has(/earnest|\bemd\b/)) return "Earnest money receipt";
+  if (has(/invoice|receipt|\bbill\b|חשבונית|קבלה/)) return "Invoice";
+  if (has(/\bhud ?1?\b|settlement|closing|\balta\b|\bcd\b/)) return has(/\b(sale|seller|resale|sold)\b/) ? "Sale closing statement" : "Purchase closing statement";
+  if (has(/listing|exclusive right to sell/)) return "Listing agreement";
+  if (has(/disclosure/)) return "Disclosure";
+  if (has(/assignment/)) return "Assignment of contract";
+  if (has(/\bpermits?\b|certificate of occupancy/)) return "Permit";
+  if (has(/insur|\bcoi\b|\bbinder\b|certificate of liability|ביטוח/)) return "Insurance certificate";
+  if (has(/inspection/)) return "Inspection report";
+  if (has(/waiver/)) return "Lien waiver";
+  if (has(/\bcomps\b|\bcma\b/)) return "Comps";
+  if (has(/apprais/)) return "Appraisal";
+  if (has(/\btitle\b/)) return "Title";
+  if (has(/\bdeed\b/)) return "Deed";
+  if (has(/\bsurvey\b/)) return "Survey";
+  if (has(/\bliens?\b/)) return "Lien waiver";
+  if (has(/\b(sow|scope|bid|proposal|estimate|quote)\b|change order|הצעת מחיר/)) return "Scope of work";
+  if (has(/purchase|\boffer\b|counteroffer|\baddendum\b|\bpsa\b/)) return "Purchase contract";
+  if (has(/utilit|\bmeter\b/)) return "Utility confirmation";
+  if (has(/investment|investor|promissory|mortgage|\bloan\b/)) return "Other";
+  if (has(/agreement|contract/)) return "Contractor agreement";
+  if (/\.(jpe?g|png|heic|webp)$/.test(file)) return "Site photo";
   return "";
+}
+// v157: a link to add, in either view: it goes to the folder that's open, else where its name says; the list shows which,
+// and can be changed (one added in List view went to Other, wherever it was added)
+function DocLinkForm({ folder, onAdd, onCancel }) {
+  const [d, setD] = useState({ name: "", url: "", folder: folder || "" });
+  const to = d.folder || docFolderOf(guessKindOf(d.name));
+  const add = () => {
+    if (!d.url.trim()) return;
+    const url = /^https?:\/\//i.test(d.url.trim()) ? d.url.trim() : "https://" + d.url.trim();
+    const name = d.name.trim() || url.replace(/^https?:\/\//, "").slice(0, 40);
+    const guess = guessKindOf(name);
+    onAdd({ id: uid(), type: "link", url, name, date: todayISO(), kind: guess && docFolderOf(guess) === to ? guess : docFolder(to).kind });
+  };
+  return (
+    <React.Fragment>
+      <TextIn label="Link" value={d.url} onChange={(v) => setD({ ...d, url: v })} placeholder="Drive, Docs or Dropbox link" autoFocus />
+      <TextIn label="Name" value={d.name} onChange={(v) => setD({ ...d, name: v })} placeholder="Purchase contract" onKeyDown={(e) => e.key === "Enter" && add()} />
+      <label className="dsc-link-f">
+        <span>Folder</span>
+        <select value={to} onChange={(e) => setD({ ...d, folder: e.target.value })} aria-label="Folder for the link">
+          {DOC_FOLDERS.map((x) => (
+            <option key={x.k} value={x.k}>
+              {x.l}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="dsc-link-acts">
+        <button style={btnGhost()} onClick={onCancel}>
+          Cancel
+        </button>
+        <button style={btnPrimary()} onClick={add}>
+          Add link to {docFolder(to).l}
+        </button>
+      </div>
+    </React.Fragment>
+  );
 }
 
 // ---------- Photo log ----------
@@ -353,6 +399,7 @@ const phPad = (x) => String(x).padStart(2, "0");
 const photoNameDate = (name) => {
   const m = String(name || "").match(/(?:^|[\s_\-.(])(20\d{2})-?(\d{2})-?(\d{2})(?:\D{1,4}(\d{2})[.:\-]?(\d{2}))?/);
   if (!m || !phOk(m[1], m[2], m[3])) return "";
+  if (/-WA\d+/i.test(name)) return `${m[1]}-${m[2]}-${m[3]}T12:00`; // WhatsApp's own count, not a time
   const hm = m[4] != null && +m[4] < 24 && +m[5] < 60 ? `T${m[4]}:${m[5]}` : "T12:00";
   return `${m[1]}-${m[2]}-${m[3]}${hm}`;
 };
@@ -1150,19 +1197,18 @@ let leafletLoading = null;
 function loadLeaflet() {
   if (window.L && window.L.map) return Promise.resolve(window.L);
   if (leafletLoading) return leafletLoading;
-  leafletLoading = new Promise((res, rej) => {
+  const style = (href, next) => {
     const css = document.createElement("link");
     css.rel = "stylesheet";
-    css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    css.href = href;
+    if (next) css.onerror = () => (css.remove(), style(next));
     document.head.appendChild(css);
-    const s = document.createElement("script");
-    s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-    s.onload = () => (window.L ? res(window.L) : rej(new Error("The map didn't load")));
-    s.onerror = () => {
-      leafletLoading = null;
-      rej(new Error("The map couldn't load. Check the connection and try again."));
-    };
-    document.head.appendChild(s);
+  };
+  const at = "https://unpkg.com/leaflet@1.9.4/dist/";
+  style("lib/leaflet-1.9.4/leaflet.css", at + "leaflet.css");
+  leafletLoading = loadLib("lib/leaflet-1.9.4/leaflet.js", at + "leaflet.js", () => window.L && window.L.map && window.L, "The map couldn't load. Check the connection and try again.").catch((e) => {
+    leafletLoading = null;
+    throw e;
   });
   return leafletLoading;
 }

@@ -108,6 +108,7 @@ function Bar({ pct, color, h = 6, marker }) {
 }
 // stick: a long window's buttons stay in sight at its bottom while its content scrolls
 function Modal({ kicker, title, children, onClose, width = 480, footer, stick }) {
+  useBackClose(true, () => onClose && onClose());
   return (
     <div
       className="no-print mdl"
@@ -224,6 +225,74 @@ function stageActs(stage) {
   return { next: i < STAGES.length - 1 ? STAGES[i + 1] : null, prev: i > 0 ? STAGES[i - 1] : null, kill: stage !== "sold" };
 }
 
+// ---------- v157: dates that can't be ----------
+// Said in amber where they're typed (a stage's window and its own panel), and nothing is blocked: a date can be odd and
+// right. d: ISO days by name; keys: the ones on screen, so only what can be fixed there is said.
+const DATE_NAMES = {
+  contract: "the contract date",
+  inspection: "the end of the inspection period",
+  expected: "the expected closing",
+  closing: "the purchase closing",
+  start: "the rehab's start",
+  target: "the target completion",
+  end: "the rehab's completion",
+  list: "the list date",
+  buyer: "the buyer's contract",
+  buyerExpected: "the sale's expected closing",
+  sale: "the sale",
+};
+const DATE_ORDER = [
+  ["inspection", "contract"],
+  ["expected", "contract"],
+  ["closing", "contract"],
+  ["start", "closing"],
+  ["target", "start"],
+  ["target", "closing"],
+  ["end", "start"],
+  ["end", "closing"],
+  ["list", "closing"],
+  ["buyer", "list"],
+  ["buyerExpected", "buyer"],
+  ["sale", "buyer"],
+  ["sale", "list"],
+  ["sale", "closing"],
+];
+const DATE_DONE = ["contract", "closing", "start", "end", "sale"]; // what has happened can't be ahead
+const stageDates = (mg) => ({
+  contract: mg.contract.date, inspection: mg.contract.inspectionEnd, expected: mg.contract.expectedClosing, closing: mg.closing.date,
+  start: mg.rehab.startDate, target: mg.rehab.targetEnd, end: mg.rehab.endDate, list: mg.listing.date, buyer: mg.buyer.date, buyerExpected: mg.buyer.expectedClosing, sale: mg.sale.date,
+});
+function dateNotes(d, keys, today) {
+  const t = today || todayISO();
+  const ok = (k) => !!parseISO(d[k]);
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const out = [];
+  const said = {};
+  DATE_ORDER.forEach(([a, b]) => {
+    if (!ok(a) || !ok(b) || !(d[a] < d[b]) || !(keys.includes(a) || keys.includes(b)) || said[a]) return;
+    said[a] = 1; // one line for each date that's off
+    out.push(`${cap(DATE_NAMES[a])} (${fmtDate(d[a])}) is before ${DATE_NAMES[b]} (${fmtDate(d[b])}).`);
+  });
+  DATE_DONE.forEach((k) => keys.includes(k) && ok(k) && d[k] > t && out.push(`${cap(DATE_NAMES[k])} (${fmtDate(d[k])}) is in the future.`));
+  return out;
+}
+function DateNotes({ dates, keys }) {
+  const l = dateNotes(dates, keys);
+  if (!l.length) return null;
+  return (
+    <div className="date-notes" role="status">
+      <Icon name="alert" size={15} stroke={2} />
+      <div>
+        {l.map((x) => (
+          <span key={x}>{x}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+// the last offer of ours the seller accepted, and the buyer's offer we did
+const acceptedOffer = (offers) => (offers || []).filter((o) => o.status === "Accepted").pop() || null;
+
 // ---------- Stage transition modal ----------
 function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   const { mgmt, purchase, arv, holdMonths, m, actuals, stage, preview, rehabFunding, intRateRehab, intRatePurchase, inputs } = ctx;
@@ -237,31 +306,53 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   const loanAt = (date) => finPosition(saleL, saleInv, mgmt.draws, date, finSpend(actuals));
   const [f, setF] = useState(() => {
     switch (kind) {
-      case "contract":
+      // v157: every window opens with what the deal already has: moved back and forward again, a stage keeps its dates and
+      // prices (the rehab's start was erased, and its target replaced)
+      case "contract": {
+        // the price: the offer that was accepted, unless the deal was already under contract after it; else the analysis
+        const C = mgmt.contract;
+        const o = acceptedOffer(mgmt.offers);
+        const was = num(C.price) > 0 && !!C.date;
+        const byOffer = !!o && num(o.amount) > 0 && !(was && String(C.date) >= String(o.date || ""));
+        const date = (was && !byOffer && C.date) || t;
         return {
-          date: t,
-          price: purchase || 0,
-          expectedClosing: mgmt.contract.expectedClosing || addDaysISO(t, 30),
-          inspectionEnd: mgmt.contract.inspectionEnd || addDaysISO(t, 10),
-          emd: num(mgmt.contract.emd),
+          date,
+          price: byOffer ? num(o.amount) : was ? num(C.price) : purchase || 0,
+          offer: byOffer ? o : null,
+          was: was && !byOffer ? C.date : "",
+          expectedClosing: C.expectedClosing || addDaysISO(date, 30),
+          inspectionEnd: C.inspectionEnd || addDaysISO(date, 10),
+          emd: num(C.emd),
           updatePurchase: true,
           logEmd: !(ledgerEmd(actuals) > 0),
         };
+      }
       case "rehab": {
         const ec = mgmt.contract.expectedClosing;
-        const cd = ec && ec <= t ? ec : t;
+        const was = mgmt.closing.date;
+        const cd = was || (ec && ec <= t ? ec : t);
         return {
           closingDate: cd,
-          price: num(mgmt.contract.price) || purchase || 0,
-          started: false,
-          startDate: cd,
-          targetEnd: addMonthsISO(cd, Math.max(1, (holdMonths || 4) - 2)),
+          was,
+          price: (was && num(mgmt.closing.price)) || num(mgmt.contract.price) || purchase || 0,
+          started: !!mgmt.rehab.startDate,
+          startDate: mgmt.rehab.startDate || cd,
+          targetEnd: mgmt.rehab.targetEnd || addMonthsISO(cd, Math.max(1, (holdMonths || 4) - 2)),
           logPurchase: !hasTag("purchase_price"),
           readStmt: !hasTag("stmt_buy"),
         };
       }
       case "market":
-        return { listDate: t, listPrice: num(mgmt.listing.price) || arv || 0, agent: mgmt.listing.agent || "", rehabEnd: mgmt.rehab.endDate || t, rehabStart: mgmt.rehab.startDate || "" };
+        return {
+          listDate: mgmt.listing.date || t,
+          was: mgmt.listing.date,
+          listPrice: num(mgmt.listing.price) || arv || 0,
+          agent: mgmt.listing.agent || "",
+          rehabEnd: mgmt.rehab.endDate || t,
+          rehabStart: mgmt.rehab.startDate || "",
+          dropBuyer: !!mgmt.buyer.date,
+          doneStages: false,
+        };
       case "sold": {
         const be = mgmt.buyer.expectedClosing;
         const saleDate = be && be <= t ? be : t;
@@ -285,7 +376,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
       case "dead":
         return { reason: DEAD_REASONS[0], note: "" };
       case "back":
-        return { dropSale: true, dropStmt: false };
+        return { dropSale: true, dropStmt: false, dropEnd: true, fell: false };
       default:
         return {};
     }
@@ -316,6 +407,13 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
     cta = "Move to under contract";
     body = (
       <React.Fragment>
+        {f.offer ? (
+          <Note>
+            The price is the offer that was accepted{f.offer.date ? ` on ${fmtDate(f.offer.date)}` : ""}, {fmt(num(f.offer.amount))}.
+          </Note>
+        ) : f.was ? (
+          <Note>Filled in from the last time this deal was under contract, on {fmtDate(f.was)}. For a new contract, change the date and the price.</Note>
+        ) : null}
         <div className="field-grid-2" style={grid2}>
           <TextIn label="Contract date" type="date" value={f.date} onChange={set("date")} />
           <Field label="Contract price" value={f.price} onChange={set("price")} prefix="$" step={1000} accent={meta.color} />
@@ -323,6 +421,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           <TextIn label="Expected closing" type="date" value={f.expectedClosing} onChange={set("expectedClosing")} />
           <Field label="Earnest money (EMD)" value={f.emd} onChange={set("emd")} prefix="$" step={500} />
         </div>
+        <DateNotes dates={{ contract: f.date, inspection: f.inspectionEnd, expected: f.expectedClosing }} keys={["contract", "inspection", "expected"]} />
         {f.price !== purchase && (
           <CheckRow checked={f.updatePurchase} onChange={set("updatePurchase")}>
             Update the underwriting purchase price from {fmt(purchase)} to {fmt(f.price)}
@@ -352,6 +451,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           <TextIn label="Target completion" type="date" value={f.targetEnd} onChange={set("targetEnd")} />
           {f.started && <TextIn label="Rehab started on" type="date" value={f.startDate} onChange={set("startDate")} />}
         </div>
+        <DateNotes dates={{ contract: mgmt.contract.date, closing: f.closingDate, target: f.targetEnd, start: f.started ? f.startDate : "" }} keys={["closing", "target", "start"]} />
         <CheckRow checked={f.started} onChange={set("started")}>
           Work has already started
         </CheckRow>
@@ -377,7 +477,15 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
     valid = !!f.listDate && f.listPrice > 0;
     title = "List the property";
     cta = "Move to on market";
+    const left = (mgmt.rehab.milestones || []).filter((x) => x.status !== "done");
+    const B = mgmt.buyer;
     body = (
+      <React.Fragment>
+      {f.was && (
+        <Note>
+          This house was listed before, on {fmtDate(f.was)}{num(mgmt.listing.price) > 0 ? ` at ${fmt(num(mgmt.listing.price))}` : ""}. If this is a new listing, change the date: the days on the market count from it.
+        </Note>
+      )}
       <div className="field-grid-2" style={grid2}>
         <TextIn label="List date" type="date" value={f.listDate} onChange={set("listDate")} />
         <Field label="List price" value={f.listPrice} onChange={set("listPrice")} prefix="$" step={1000} accent={meta.color} />
@@ -387,6 +495,24 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
         <TextIn label="Rehab completed on" type="date" value={f.rehabEnd} onChange={set("rehabEnd")} />
         <TextIn label="Listing agent" value={f.agent} onChange={set("agent")} placeholder="Name / brokerage" />
       </div>
+      <DateNotes dates={{ closing: mgmt.closing.date, start: f.rehabStart, end: f.rehabEnd, list: f.listDate, buyer: f.dropBuyer ? "" : B.date }} keys={["list", "end", "start", "buyer"]} />
+      {B.date && (
+        <CheckRow checked={f.dropBuyer} onChange={set("dropBuyer")}>
+          Clear the earlier buyer (contract {fmtDate(B.date)}{num(B.price) > 0 ? `, ${fmt(num(B.price))}` : ""}): that sale didn't go through
+        </CheckRow>
+      )}
+      {left.length > 0 && (
+        <React.Fragment>
+          <Note tone={T.amber}>
+            {left.length} of {mgmt.rehab.milestones.length} rehab stages {left.length === 1 ? "isn't" : "aren't"} marked done: {left.slice(0, 4).map((x) => x.label || "a stage").join(", ")}
+            {left.length > 4 ? ` and ${left.length - 4} more` : ""}.
+          </Note>
+          <CheckRow checked={f.doneStages} onChange={set("doneStages")}>
+            The work is finished: mark {left.length === 1 ? "it" : "them"} done{f.rehabEnd ? ` on ${fmtDate(f.rehabEnd)}` : ""}
+          </CheckRow>
+        </React.Fragment>
+      )}
+      </React.Fragment>
     );
   } else if (kind === "sold") {
     valid = !!f.saleDate && f.salePrice > 0;
@@ -398,6 +524,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           <TextIn label="Sale closing date" type="date" value={f.saleDate} onChange={set("saleDate")} />
           <Field label="Final sale price (gross)" value={f.salePrice} onChange={set("salePrice")} prefix="$" step={1000} accent={meta.color} />
         </div>
+        <DateNotes dates={{ ...stageDates(mgmt), sale: f.saleDate }} keys={["sale"]} />
         <div style={subHead(T.violet)}>Financing costs not on the closing statement</div>
         {(m.investorInterest > 0 || f.investorAmt > 0) && (
           <CheckRow checked={f.addInvestor} onChange={set("addInvestor")} disabled={hasTag("investor_return")}>
@@ -482,6 +609,17 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
             Remove what the sale added to the ledger, so the next sale works it out again: {added.map((a) => `${entryTitle(a).title} ${fmt(amtOf(a))}`).join(", ")}
           </CheckRow>
         )}
+        {/* v157: what the later stage had said, that isn't so any more */}
+        {stage === "market" && mgmt.rehab.endDate && (
+          <CheckRow checked={f.dropEnd} onChange={set("dropEnd")}>
+            The rehab isn't finished: clear its completion date, {fmtDate(mgmt.rehab.endDate)}
+          </CheckRow>
+        )}
+        {stage === "contract" && acceptedOffer(mgmt.offers) && (
+          <CheckRow checked={f.fell} onChange={set("fell")}>
+            The contract fell through: the {fmt(num(acceptedOffer(mgmt.offers).amount))} offer stops being marked Accepted
+          </CheckRow>
+        )}
         {stmt.length > 0 && (
           <CheckRow checked={f.dropStmt} onChange={set("dropStmt")}>
             Remove the {stmt.length} {stmt.length === 1 ? "line" : "lines"} read from the sale closing statement too, {fmt(stmt.reduce((n, a) => n + amtOf(a), 0))}: only if that sale didn't go through
@@ -561,6 +699,8 @@ function ConflictModal({ conflict, onKeepBoth, onOpenTheirs, onClose }) {
           </React.Fragment>
         ) : null}
         {when ? ` on ${when}` : ""}.
+        {/* v157: the same house, with its address written another way */}
+        {conflict.typed && conflict.typed.toLowerCase() !== conflict.name.toLowerCase() ? ` It's the same house as “${conflict.typed.replace(/\.json$/, "")}”, written another way.` : ""}
       </p>
       <p style={{ fontSize: "calc(14.5px * var(--fs, 1))", lineHeight: 1.6, color: T.txtDim, margin: 0 }}>
         <b>Open the existing deal</b> leaves {conflict.saved ? "the change of address and anything typed after it" : "what you typed here"} unsaved. <b>Keep both</b> saves this one in its own file and marks the two on the lists. The existing deal isn't changed either way.
