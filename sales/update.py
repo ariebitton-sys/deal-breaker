@@ -374,10 +374,17 @@ def shapes(j, key):
 
 
 def structures(fips):
-    """the houses of a county in the National Structure Inventory, by map square"""
+    """the houses of a county in the National Structure Inventory, by map square; -1 houses when it didn't answer"""
     g = Grid(200)
     n = 0
-    for f in json.loads(fetch(NSI + fips, timeout=600))["features"]:
+    try:
+        got = json.loads(fetch(NSI + fips, timeout=600))["features"]
+    except Exception as e:
+        # the inventory is one source of house facts among others: without it the week's sales still go out, and
+        # the lots looked up without it aren't kept, so next week's run asks for them again
+        log("the national inventory didn't answer:", str(e)[:160])
+        return g, -1
+    for f in got:
         a = f["properties"]
         if str(a.get("occtype") or "").startswith("RES1") and (a.get("sqft") or 0) >= 300:
             x, y = (a["x"] - LON0) * KX, (a["y"] - LAT0) * KY
@@ -424,9 +431,12 @@ def read_cache():
     return {}
 
 
+REDO = set()  # lots looked up while a source didn't answer: used this week, asked again next week
+
+
 def write_cache(path, lots):
     with gzip.open(path, "wt") as f:
-        json.dump({"v": CACHE_V, "lots": lots}, f, separators=(",", ":"))
+        json.dump({"v": CACHE_V, "lots": {k: v for k, v in lots.items() if k not in REDO}}, f, separators=(",", ":"))
 
 
 def waters(c):
@@ -482,6 +492,8 @@ def place_lots(pins):
             if n1 + n2 > max(50, len(part) * 0.1):
                 raise RuntimeError(f"the maps of {name} County didn't answer for too many lots")
             for pin, (a, ring) in got.items():
+                if m < 0:
+                    REDO.add(pin)
                 size, mid = area_mid(ring)
                 b = box(ring)
                 wet = [(gap(ring, w[0]), w[1]) for w in water.near(b) if w[2][0] - 60 < b[2] and w[2][2] + 60 > b[0] and w[2][1] - 60 < b[3] and w[2][3] + 60 > b[1]]
