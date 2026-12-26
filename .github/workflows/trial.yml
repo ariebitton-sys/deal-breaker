@@ -1,0 +1,19 @@
+# A trial: the weekly sales script on this branch, counts only, nothing is published
+name: Sales trial
+on:
+  push:
+    branches: [sales-dev]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -sS -m 60 -o /dev/null -w "national inventory answered %{http_code}\n" "https://nsi.sec.usace.army.mil/nsiapi/structures?fips=18057" || true
+      - run: |
+          mkdir -p keep
+          git fetch -q --depth 1 origin sales-data && git show FETCH_HEAD:lots.json.gz > keep/lots.json.gz || true
+      - run: python3 -u sales/update.py out && du -sh out
+        env: { SALES_CACHE: keep/lots.json.gz }
