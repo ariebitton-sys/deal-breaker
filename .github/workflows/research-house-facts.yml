@@ -1,0 +1,51 @@
+# Run once, only on this branch: reads the state's public assessment tables and leaves the houses' facts, without names,
+# in the branch "research-house-facts-out". Nothing here touches the site.
+name: Research, house facts
+on:
+  push:
+    branches: [research-house-facts]
+permissions:
+  contents: write
+concurrency:
+  group: research-house-facts
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: The state's file
+        shell: bash
+        run: |
+          mkdir -p out
+          {
+            sudo mkdir -p /mnt/w && sudo chown "$USER" /mnt/w; df -h / /mnt
+            sudo apt-get -qq update && sudo apt-get -qq install -y gdal-bin > /dev/null; ogrinfo --version
+            UA="Mozilla/5.0 (house facts for ariebitton-sys/deal-breaker)"
+            S=IQCAKMVnGBCkT41rXrg2m3yoAa0J-yB650r1bK9O5Pe3g7c
+            for u in "https://ingov.sharepoint.com/:u:/s/IOT-GIO-Public/$S?e=so6vcV&download=1" "https://ingov.sharepoint.com/sites/IOT-GIO-Public/_layouts/15/download.aspx?share=$S" "https://ingov.sharepoint.com/sites/IOT-GIO-Public/Shared%20Documents/data-harvest/2025/realproperty/RealProperty_2025.gdb.zip"; do
+              curl -sSL --retry 3 -c /tmp/jar -b /tmp/jar -A "$UA" -o /mnt/w/rp.zip -w "%{http_code} %{content_type} %{size_download}\n" "$u" || true
+              if file /mnt/w/rp.zip | grep -q "Zip archive"; then break; fi
+              file /mnt/w/rp.zip
+            done
+            ls -la /mnt/w; cd /mnt/w && unzip -q rp.zip && rm rp.zip && du -sh /mnt/w && find /mnt/w -maxdepth 3 -name "*.gdb"
+          } 2>&1 | tee out/log.txt
+          test -n "$(find /mnt/w -maxdepth 3 -name '*.gdb')"
+      - name: The houses' facts
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -u research/facts.py "$(find /mnt/w -maxdepth 3 -name '*.gdb' | head -1)" out 2>&1 | tee -a out/log.txt
+          ls -la out | tee -a out/log.txt
+      - name: Keep the result
+        if: always()
+        working-directory: out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b research-house-facts-out
+          git config user.name "house-facts"
+          git config user.email "house-facts@users.noreply.github.com"
+          git add -A
+          git commit -qm "House facts from the state's 2025 tables, $(date -u +%F)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" research-house-facts-out
