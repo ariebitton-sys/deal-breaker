@@ -1,0 +1,95 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       145G   59G   86G  41% /
+/dev/root       145G   59G   86G  41% /
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+GDAL 3.12.2 "Chicoutimi", released 2026/02/03
+200 application/x-zip-compressed 828736341
+total 809324
+drwxr-xr-x 2 runner root        4096 Dec 27 14:23 .
+drwxr-xr-x 3 root   root        4096 Dec 27 14:22 ..
+-rw-r--r-- 1 runner runner 828736341 Dec 27 14:23 rp.zip
+3.8G	/mnt/w
+/mnt/w/RealProperty_2025.gdb
+tables: BUILDING, BUILDINGDETAIL, DWELLING, IMPROVE, LAND, PARCEL
+
+DWELLING: the lot's number is in PARCEL_NUMBER
+  kept: COUNTY_NUMBER, PARCEL_NUMBER, OCCUPANCY_CODE, STORY_CONFIGURATION_CODE, STORY_HEIGHT, PREDOMINANT_ROOFING_MATERIAL, HEATING_SYSTEM_CODE, CENTRAL_AIR_CONDITIONING, NUMBER_OF_FINISHED_ROOMS, ATTIC_CODE, ATTIC_BASE_AREA, ATTIC_FINISHED_LIVING_AREA, BASEMENT_CODE, BASEMENT_BASE_AREA, BASEMENT_FINISHED_LIVING_AREA, CRAWL_SPACE_CODE, CRAWL_SPACE_BASE_AREA, FLOORS_TOTAL_BASE_AREA, FLOORS_TOTAL_FINISHED_LIV_AREA, TOTAL_BEDROOMS, NUMBER_OF_FAMILY_ROOMS, NUMBER_OF_DINING_ROOMS, NUMBER_OF_FULL_BATHS, NUMBER_OF_HALF_BATHS, TOTAL_PLUMBING_FIXTURES, MASONRY_FIREPLACE_STACKS, MASONRY_FIREPLACE_OPENINGS, STEEL_FIREPLACE_STACKS, STEEL_FIREPLACE_OPENINGS, INTEGRAL_GARAGE, ATTACHED_GARAGE, ATTACHED_CARPORT, BASEMENT_GARAGE, GARAGE_CAPACITY_CARS, GARAGE_SQFT, IMPROVEMENT_INSTANCE_NUMBER, DWELLING_INSTANCE_NUMBER
+  left out: TOTAL_BASE_VALUE, ROW_TYPE_ADJUSTMENT, UNFINISHED_INTERIOR_VALUE_ADJ, EXTRA_LIVING_UNITS_VALUE_ADJ, REC_ROOM_VALUE_ADJ, LOFT_VALUE_ADJ, FIREPLACE_VALUE_ADJ, NO_HEATING_VALUE_ADJ, AIR_CONDITIONING_VALUE_ADJ, NO_ELECTRICAL_VALUE_ADJ, PLUMBING_VALUE_ADJ, GARAGE_VALUE_ADJ, EXTERIOR_FEATURES_VALUE_ADJ
+  rows: {'Hamilton': 124405, 'Hendricks': 63156, 'Johnson': 56285, 'Marion': 292706}
+  COUNTY_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('49', 292706), ('29', 124405), ('32', 63156), ('41', 56285)]
+  PARCEL_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. []
+  OCCUPANCY_CODE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '99%'} | e.g. [('1', 485435), ('6', 45873), ('0', 3047), ('2', 1406), ('4', 407), ('3', 319), ('5', 63), ('7', 2)]
+  STORY_CONFIGURATION_CODE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('1', 535621), ('3', 712), ('2', 219)]
+  STORY_HEIGHT: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '93%'} | e.g. [('10', 298219), ('20', 192887), ('0', 20500), ('15', 19792), ('30', 3153), ('25', 1702), ('18', 239), ('28', 47), ('40', 4)]
+  PREDOMINANT_ROOFING_MATERIAL: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '90%'} | e.g. [('1', 476951), ('0', 29438), ('3', 28519), ('2', 1136), ('4', 504), ('', 2), ('5', 2)]
+  HEATING_SYSTEM_CODE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '98%'} | e.g. [('1', 506634), ('3', 16893), ('0', 5157), ('2', 3616), ('4', 2865), ('8', 700), ('5', 645), ('6', 30), ('7', 10)]
+  CENTRAL_AIR_CONDITIONING: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('Y', 483229), ('N', 53305), ('', 18)]
+  NUMBER_OF_FINISHED_ROOMS: filled in {'Hamilton': '97%', 'Hendricks': '65%', 'Johnson': '94%', 'Marion': '77%'} | e.g. [('0', 97492), ('6', 96669), ('5', 82294), ('7', 75922), ('8', 67708), ('9', 37524), ('10', 28920), ('11', 19197), ('12', 10464)]
+  ATTIC_CODE: filled in {'Hamilton': '8%', 'Hendricks': '8%', 'Johnson': '6%', 'Marion': '8%'} | e.g. [('0', 494498), ('4', 27109), ('1', 14721), ('2', 136), ('3', 85), ('', 3)]
+  ATTIC_BASE_AREA: filled in {'Hamilton': '8%', 'Hendricks': '8%', 'Johnson': '6%', 'Marion': '8%'} | e.g. [('0', 4460), ('780', 19), ('448', 17), ('672', 16), ('720', 15), ('728', 14), ('840', 14), ('576', 10), ('896', 10)]
+  ATTIC_FINISHED_LIVING_AREA: filled in {'Hamilton': '5%', 'Hendricks': '6%', 'Johnson': '3%', 'Marion': '5%'} | e.g. [('0', 10896), ('780', 18), ('672', 18), ('720', 16), ('576', 15), ('480', 15), ('448', 11), ('840', 11), ('624', 9)]
+  BASEMENT_CODE: filled in {'Hamilton': '47%', 'Hendricks': '25%', 'Johnson': '26%', 'Marion': '39%'} | e.g. [('0', 333014), ('4', 106335), ('3', 44879), ('2', 39966), ('1', 12355), ('', 3)]
+  BASEMENT_BASE_AREA: filled in {'Hamilton': '47%', 'Hendricks': '25%', 'Johnson': '26%', 'Marion': '39%'} | e.g. [('0', 1515), ('448', 6), ('392', 6), ('640', 5), ('1008', 5), ('600', 5), ('192', 5), ('416', 5), ('672', 5)]
+  BASEMENT_FINISHED_LIVING_AREA: filled in {'Hamilton': '30%', 'Hendricks': '9%', 'Johnson': '10%', 'Marion': '6%'} | e.g. [('0', 5656), ('900', 16), ('1000', 12), ('800', 10), ('1200', 7), ('700', 7), ('1500', 5), ('1100', 5), ('2000', 5)]
+  CRAWL_SPACE_CODE: filled in {'Hamilton': '33%', 'Hendricks': '45%', 'Johnson': '42%', 'Marion': '39%'} | e.g. [('0', 328086), ('4', 108006), ('2', 39875), ('1', 39816), ('3', 20766), ('', 3)]
+  CRAWL_SPACE_BASE_AREA: filled in {'Hamilton': '35%', 'Hendricks': '45%', 'Johnson': '42%', 'Marion': '41%'} | e.g. [('0', 148), ('1040', 9), ('1032', 9), ('840', 7), ('1296', 7), ('1008', 7), ('1012', 7), ('1080', 6), ('884', 4)]
+  FLOORS_TOTAL_BASE_AREA: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('1152', 4), ('1680', 4), ('2400', 3), ('2280', 3), ('2128', 3), ('3024', 3), ('2660', 3), ('1716', 3), ('1824', 3)]
+  FLOORS_TOTAL_FINISHED_LIV_AREA: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('1792', 26), ('1512', 7), ('1936', 7), ('1920', 5), ('2128', 4), ('1620', 4), ('1152', 4), ('2400', 4), ('1568', 4)]
+  TOTAL_BEDROOMS: filled in {'Hamilton': '97%', 'Hendricks': '94%', 'Johnson': '95%', 'Marion': '81%'} | e.g. [('3', 254740), ('4', 112656), ('2', 79692), ('0', 65579), ('5', 14920), ('1', 6448), ('6', 1990), ('7', 281), ('8', 138)]
+  NUMBER_OF_FAMILY_ROOMS: filled in {'Hamilton': '31%', 'Hendricks': '27%', 'Johnson': '44%', 'Marion': '28%'} | e.g. [('0', 374122), ('1', 160358), ('2', 1886), ('3', 111), ('4', 58), ('5', 10), ('', 3), ('6', 3), ('7', 1)]
+  NUMBER_OF_DINING_ROOMS: filled in {'Hamilton': '25%', 'Hendricks': '18%', 'Johnson': '40%', 'Marion': '37%'} | e.g. [('0', 361662), ('1', 174585), ('2', 256), ('3', 21), ('4', 11), ('7', 6), ('', 3), ('5', 3), ('8', 2)]
+  NUMBER_OF_FULL_BATHS: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '52%'} | e.g. [('2', 189672), ('0', 141171), ('1', 136676), ('3', 49345), ('4', 14768), ('5', 3987), ('6', 705), ('7', 143), ('8', 39)]
+  NUMBER_OF_HALF_BATHS: filled in {'Hamilton': '66%', 'Hendricks': '50%', 'Johnson': '45%', 'Marion': '39%'} | e.g. [('0', 282505), ('1', 242285), ('2', 10926), ('3', 713), ('4', 80), ('5', 21), ('6', 4), ('8', 4), ('10', 4)]
+  TOTAL_PLUMBING_FIXTURES: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '67%'} | e.g. [('0', 95764), ('8', 90479), ('10', 71284), ('7', 51868), ('12', 42285), ('11', 38805), ('13', 28803), ('9', 28526), ('5', 19813)]
+  MASONRY_FIREPLACE_STACKS: filled in {'Hamilton': '21%', 'Hendricks': '25%', 'Johnson': '24%', 'Marion': '29%'} | e.g. [('0', 396130), ('1', 135103), ('2', 4822), ('3', 406), ('4', 50), ('31', 20), ('5', 10), ('', 3), ('6', 2)]
+  MASONRY_FIREPLACE_OPENINGS: filled in {'Hamilton': '21%', 'Hendricks': '25%', 'Johnson': '24%', 'Marion': '29%'} | e.g. [('0', 395486), ('1', 128446), ('2', 10777), ('3', 1377), ('4', 351), ('5', 61), ('6', 20), ('31', 20), ('7', 5)]
+  STEEL_FIREPLACE_STACKS: filled in {'Hamilton': '34%', 'Hendricks': '33%', 'Johnson': '17%', 'Marion': '12%'} | e.g. [('0', 429432), ('1', 106100), ('2', 894), ('3', 67), ('29', 29), ('4', 10), ('10', 10), ('13', 4), ('', 3)]
+  STEEL_FIREPLACE_OPENINGS: filled in {'Hamilton': '55%', 'Hendricks': '33%', 'Johnson': '28%', 'Marion': '16%'} | e.g. [('0', 385625), ('1', 146673), ('2', 3685), ('3', 401), ('4', 99), ('29', 29), ('5', 15), ('10', 10), ('6', 6)]
+  INTEGRAL_GARAGE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('N', 532979), ('Y', 3570), ('', 3)]
+  ATTACHED_GARAGE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('Y', 381875), ('N', 154674), ('', 3)]
+  ATTACHED_CARPORT: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('N', 530319), ('Y', 6230), ('', 3)]
+  BASEMENT_GARAGE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('N', 532833), ('Y', 3716), ('', 3)]
+  GARAGE_CAPACITY_CARS: filled in {'Hamilton': '5%', 'Hendricks': '88%', 'Johnson': '83%', 'Marion': '11%'} | e.g. [('0', 396004), ('2', 70881), ('3', 39941), ('4', 12736), ('1', 11644), ('5', 3508), ('6', 1057), ('7', 344), ('8', 187)]
+  GARAGE_SQFT: filled in {'Hamilton': '93%', 'Hendricks': '88%', 'Johnson': '83%', 'Marion': '60%'} | e.g. [('0', 1519), ('576', 61), ('400', 57), ('480', 32), ('462', 30), ('624', 27), ('600', 26), ('528', 25), ('720', 23)]
+  IMPROVEMENT_INSTANCE_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('001', 530116), ('002', 4464), ('003', 575), ('004', 248), ('005', 172), ('006', 126), ('007', 82), ('008', 72), ('009', 48)]
+  DWELLING_INSTANCE_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('001', 531524), ('002', 3745), ('003', 333), ('004', 149), ('005', 75), ('006', 62), ('007', 47), ('008', 40), ('010', 30)]
+
+IMPROVE: the lot's number is in PARCEL_NUMBER
+  kept: COUNTY_NUMBER, PARCEL_NUMBER, DWELLING_OR_BUILDING_NUMBER, IMPROVEMENT_INSTANCE_NUMBER, IMPROVEMENT_TYPE_CODE, STORY_HEIGHT_OR_HEIGHT, CONSTRUCTION_TYPE_CODE, YEAR_CONSTRUCTED, YEAR_REMODELED, EFFECTIVE_CONSTRUCTION_YEAR, GRADE, CONDITION_CODE, NEIGHBORHOOD_CODE, IMPROVEMENT_SIZE, PHYSICAL_DEPRECIATION_PCT, OBSOLESCENCE_DEPRECIATION_PCT, PERCENT_COMPLETE
+  left out: REPLACEMENT_COST, APPRAISED_VALUE, AV_IMPROVEMENTS_1_PERCENT_CAP, AV_IMPROVEMENTS_2_PERCENT_CAP, AV_IMPROVEMENTS_3_PERCENT_CAP
+  rows: {'Hamilton': 329698, 'Hendricks': 190004, 'Johnson': 169377, 'Marion': 592571}
+  COUNTY_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('49', 592571), ('29', 329698), ('32', 190004), ('41', 169377)]
+  PARCEL_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. []
+  DWELLING_OR_BUILDING_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('0000000000000000', 197576), ('0000000000000001', 128153), ('0000000000000002', 1271), ('0000000000000003', 485), ('0000000000000004', 318), ('0000000000000005', 240), ('0000000000000006', 186), ('0000000000000007', 151), ('0000000000000008', 131)]
+  IMPROVEMENT_INSTANCE_NUMBER: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('001', 569577), ('002', 398381), ('003', 131570), ('004', 55797), ('999', 44362), ('005', 26771), ('006', 14472), ('007', 8706), ('008', 5703)]
+  IMPROVEMENT_TYPE_CODE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('DWELL', 536145), ('ATGARAGE', 219299), ('UTLSHED', 166726), ('DETGAR', 104237), ('PAVING', 34792), ('POOL', 22275), ('CONCRPAT', 20539), ('T3AW', 16341), ('LEANTO', 15629)]
+  STORY_HEIGHT_OR_HEIGHT: filled in {'Hamilton': '11%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '74%'} | e.g. [('100', 488472), ('0', 447272), ('200', 132223), ('800', 85059), ('600', 23505), ('500', 20222), ('150', 17684), ('1000', 16603), ('400', 8978)]
+  CONSTRUCTION_TYPE_CODE: filled in {'Hamilton': '52%', 'Hendricks': '65%', 'Johnson': '63%', 'Marion': '77%'} | e.g. [('', 425258), ('1', 417791), ('7', 159611), ('91A', 91995), ('92', 69519), ('93', 19083), ('94', 18327), ('95', 16835), ('4', 14426)]
+  YEAR_CONSTRUCTED: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('0000', 161980), ('1999', 28364), ('1900', 27902), ('2000', 26799), ('1980', 24713), ('2002', 23812), ('2004', 23268), ('2003', 22589), ('2001', 22141)]
+  YEAR_REMODELED: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('0000', 1254141), ('2020', 2852), ('2019', 2640), ('2018', 2144), ('2021', 1924), ('2017', 1924), ('2015', 1639), ('2016', 1559), ('2022', 1520)]
+  EFFECTIVE_CONSTRUCTION_YEAR: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('0000', 159277), ('1980', 37276), ('2000', 32330), ('1998', 30715), ('1990', 30463), ('1999', 27813), ('1970', 27166), ('2005', 26628), ('2002', 25244)]
+  GRADE: filled in {'Hamilton': '62%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('C', 458887), ('D', 190513), ('', 125226), ('C+2', 103906), ('C+1', 101955), ('B', 51453), ('C-1', 44542), ('B-1', 41999), ('D+2', 40406)]
+  CONDITION_CODE: filled in {'Hamilton': '99%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('AV', 1074935), ('SV', 86516), ('F', 81992), ('G', 15882), ('P', 13012), ('VP', 3508), ('NV', 3320), ('', 1718), ('EX', 767)]
+  NEIGHBORHOOD_CODE: filled in {'Hamilton': '100%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('AV', 1134771), ('G', 67584), ('VG', 62005), ('EX', 11092), ('F', 5626), ('P', 572)]
+  IMPROVEMENT_SIZE: filled in {'Hamilton': '100%', 'Hendricks': '99%', 'Johnson': '98%', 'Marion': '96%'} | e.g. [('1', 30), ('120', 24), ('80', 20), ('0', 19), ('576', 18), ('192', 12), ('1200', 12), ('1440', 11), ('160', 11)]
+  PHYSICAL_DEPRECIATION_PCT: filled in {'Hamilton': '62%', 'Hendricks': '42%', 'Johnson': '6%', 'Marion': '99%'} | e.g. [('0', 401945), ('65', 89755), ('80', 62278), ('45', 56226), ('22', 55826), ('50', 47250), ('24', 46460), ('40', 40484), ('26', 36987)]
+  OBSOLESCENCE_DEPRECIATION_PCT: filled in {'Hamilton': '3%', 'Hendricks': '0%', 'Johnson': '1%', 'Marion': '3%'} | e.g. [('0', 1252811), ('50', 4802), ('10', 1921), ('20', 1704), ('25', 1666), ('75', 1309), ('30', 1246), ('15', 1167), ('40', 1069)]
+  PERCENT_COMPLETE: filled in {'Hamilton': '99%', 'Hendricks': '100%', 'Johnson': '100%', 'Marion': '100%'} | e.g. [('100', 1275714), ('0', 3385), ('56', 694), ('14', 398), ('35', 262), ('70', 198), ('62', 166), ('83', 135), ('40', 120)]
+total 25264
+drwxr-xr-x 2 runner runner     4096 Dec 27 14:24 .
+drwxr-xr-x 9 runner runner     4096 Dec 27 14:22 ..
+-rw-r--r-- 1 runner runner  9504701 Dec 27 14:24 dwelling.csv.gz
+-rw-r--r-- 1 runner runner 16337006 Dec 27 14:24 improve.csv.gz
+-rw-r--r-- 1 runner runner    14825 Dec 27 14:24 log.txt
