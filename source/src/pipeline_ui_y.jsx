@@ -486,10 +486,9 @@ function slRows({ list, h, homeAt, homeOn, roads, some, address, comps, k, month
       if (!s.sqft) c.newer = true;
       const x = { mi: s.mi, roads: !!roads, some, homeOn, between: roads ? cmpBetween(homeAt, s.at, roads) : [], on: roads ? cmpOnRoad(s.at, s.address, roads) : null };
       const g = cmpGrade(h, c, x);
-      // without a size and a year little was checked, so it goes after the ones that were
-      return { s: c, g, worth: slAt(c.price, c.sqft, size, k), rank: g.score - (c.sqft ? 0 : 30), mine };
+      return { s: c, g, worth: slAt(c.price, c.sqft, size, k), mine };
     })
-    .sort((a, b) => (a.g.v === "weak") - (b.g.v === "weak") || b.rank - a.rank || b.s.date.localeCompare(a.s.date));
+    .sort((a, b) => b.g.pct - a.g.pct || b.s.date.localeCompare(a.s.date));
 }
 // What a fixed-up house like this one sells for here. Most recorded sales weren't renovated, so the middle of them is too
 // low: the weekly task checked where houses that were bought, fixed and sold landed among the similar sales around them
@@ -497,7 +496,7 @@ function slRows({ list, h, homeAt, homeOn, roads, some, address, comps, k, month
 const SL_FIXED = [0.55, 0.75, 0.89];
 function slRange(rows, h, index, county) {
   // outside the rules only by its date: it counts when a year has too few sales and two are read
-  const fits = (g) => g.v !== "weak" || (g.items && g.items.some((i) => i.k === "date" && i.s === "bad") && !g.items.some((i) => i.k !== "date" && i.s === "bad") && g.score + 30 >= 55);
+  const fits = (g) => g.fits || (g.items && g.items.some((i) => i.k === "date" && i.s === "bad") && !g.items.some((i) => i.k !== "date" && i.s === "bad") && g.score + 30 >= 55);
   // the federal list can count a basement in the size, so there houses with one are compared only with houses with one
   const base = (s) => s.src !== 2 || !h.base || !s.base || (s.base === "none") === (h.base === "none");
   const v = rows
@@ -609,7 +608,7 @@ function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
             <thead>
               <tr>
                 <th>House</th>
-                <th>Match</th>
+                <th title={CMP_MEANS}>Match</th>
                 <th className="num">Distance</th>
                 <th className="num">Sold</th>
                 <th className="num">Size</th>
@@ -635,8 +634,9 @@ function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
                       )}
                     </td>
                     <td className="c-match">
-                      <button className={"cmp-v " + g.v} onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id} aria-label={`${CMP_V[g.v]} match, all checks of ${s.address}`}>
-                        {CMP_V[g.v]}
+                      <button className={"cmp-v " + g.v} onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id} aria-label={`${g.pct}% match, all checks of ${s.address}`}>
+                        {`${g.pct}%`}
+                        <em>{" match"}</em>
                         <Icon name="chevron" size={12} stroke={2.4} style={{ transform: open === s.id ? "rotate(90deg)" : "none" }} />
                       </button>
                       <span className="cmp-kn" title="How many of the facts we compare are known for this house">{`${g.known} of ${g.total} facts known`}</span>
@@ -662,7 +662,7 @@ function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
                   {open === s.id && (
                     <tr className="cmp-ckr">
                       <td colSpan={7}>
-                        <CompChecks g={g} />
+                        <CompChecks g={g} rec />
                       </td>
                     </tr>
                   )}

@@ -460,8 +460,20 @@ const cmpGarText = (x) => (x.gar ? (x.gar === "0" ? "None" : [x.gar === "yes" ? 
 const cmpN = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // h: this house's facts, c: the comp's; x: { mi, between, on, homeOn, roads: whether the roads are known, some: the map has
 // only the highways and state roads (v154: outside Indiana), so not finding one there says nothing about the city's streets }
-// Each check: { k, l, h, c, s: "ok" | "warn" | "bad" | "na", p: points off, t: what's different }. "bad" is outside the
-// rules (weak whatever else fits); big marks a difference a strong comp can't have.
+// Each check: { k, l, h, c, s: "ok" | "warn" | "bad" | "na", p: points off, m: percent off the match, t: what's different }.
+// "bad" is outside the rules (never counted by itself, whatever else fits); big marks a difference that matters more.
+// v161: the match is a percentage. 100% is the same house in every fact. What's different takes off by how much it matters:
+// 0.7% for each point, and at least 10% when it's big. A fact that isn't known takes off what a house nearby loses on it on
+// average (measured), so a house never looks better for not being checked; without its distance, date or size it can't be
+// relied on. Outside the rules (over half a mile, over a year ago, another type) takes off 45% and more. With nothing known
+// it's 0%. Checked on 578,416 pairs of recorded sales, moved to one size: of those at 90% and up half were within 11% of
+// each other, in the 80s 16%, 70s 20%, 60s 25%, 50s 30%, under 50% 35% (fixed-up houses: 7, 14, 17, 20, 25 and 29).
+const CMP_PCT = 0.7;
+const CMP_BIG = 10;
+const CMP_OUT = 45;
+const CMP_NA = { mi: 20, date: 20, sqft: 20, baths: 8, cond: 6, sub: 3, road: 3, beds: 3, base: 3, gar: 3, type: 2, style: 2, levels: 2, year: 2, school: 1, on: 1, lot: 1, water: 0, dom: 0 };
+const CMP_GOOD = 80; // green from here
+const CMP_LOW = 50; // gray under this
 // Years between two houses. The federal list knows only the middle year of a block, which can be far from the house's own
 // year, so it is set only against the middle year of this house's block; without that, null: not known.
 function cmpYears(h, c) {
@@ -470,12 +482,16 @@ function cmpYears(h, c) {
 }
 function cmpGrade(h, c, x) {
   const out = [];
-  const add = (k, l, hv, cv, s, p = 0, t = "", big = false) => out.push({ k, l, h: hv || "—", c: cv || "—", s, p, t, big });
+  // far: how far outside the rules, in steps of half a mile or half a year
+  const add = (k, l, hv, cv, s, p = 0, t = "", big = false, far = 0) => {
+    const m = s === "na" ? CMP_NA[k] : s === "bad" ? CMP_OUT + 5 * Math.min(3, Math.floor(far)) : p ? Math.max(big ? CMP_BIG : 0, Math.round(p * CMP_PCT)) : 0;
+    out.push({ k, l, h: hv || "—", c: cv || "—", s, p, m, t, big });
+  };
   const both = (a, b) => a !== "" && a != null && a !== 0 && b !== "" && b != null && b !== 0;
   const mi = x.mi;
   if (mi == null) add("mi", "Distance", "", "", "na");
   else if (Math.round(mi * 10) / 10 <= CMP_MAX_MI) add("mi", "Distance", "", cmpMi(mi), "ok");
-  else add("mi", "Distance", "Up to 0.5 mi", cmpMi(mi), "bad", 30, `${cmpMi(mi)} away`);
+  else add("mi", "Distance", "Up to 0.5 mi", cmpMi(mi), "bad", 30, `${cmpMi(mi)} away`, false, (mi - CMP_MAX_MI) / 0.5);
   const sub = [cmpSub(h.sub), cmpSub(c.sub)];
   if (!sub[0] || !sub[1]) add("sub", "Subdivision", h.sub, c.sub, "na");
   else if (sub[0] === sub[1]) add("sub", "Subdivision", h.sub, c.sub, "ok");
@@ -508,7 +524,7 @@ function cmpGrade(h, c, x) {
   const mo = cmpMonths(c.date);
   if (mo == null) add("date", "Sold", "", "", "na");
   else if (cmpAhead(c.date)) add("date", "Sold", "In the past", cmpDate(c.date), "bad", 30, `its date, ${cmpDate(c.date)}, is still ahead`);
-  else if (mo > CMP_MAX_MONTHS + 0.1) add("date", "Sold", "Up to a year back", cmpDate(c.date), "bad", 30, `sold ${mo >= 23 ? `${Math.round(mo / 12)} years` : `${Math.floor(mo)} months`} ago`);
+  else if (mo > CMP_MAX_MONTHS + 0.1) add("date", "Sold", "Up to a year back", cmpDate(c.date), "bad", 30, `sold ${mo >= 23 ? `${Math.round(mo / 12)} years` : `${Math.floor(mo)} months`} ago`, false, (mo - CMP_MAX_MONTHS) / 6);
   else if (mo > 9) add("date", "Sold", "", cmpDate(c.date), "warn", 8, `sold ${Math.floor(mo)} months ago`);
   else if (mo > 6) add("date", "Sold", "", cmpDate(c.date), "ok", 4);
   else add("date", "Sold", "", cmpDate(c.date), "ok");
@@ -519,7 +535,7 @@ function cmpGrade(h, c, x) {
   if (!h.style || !c.style) add("style", "Style", h.style, c.style, "na");
   else if (h.style === c.style) add("style", "Style", h.style, c.style, "ok");
   else add("style", "Style", h.style, c.style, "warn", 8, `${c.style}, not ${h.style}`);
-  // big: too different for a strong comp. v154: a whole bathroom is, and so is 1.5 against 2, which can change the price a lot
+  // big: takes off at least 10%. v154: a whole bathroom is, and so is 1.5 against 2, which can change the price a lot
   const step = (k, l, a, b, word, pts, big = (n) => n >= 1.5) => {
     if (!both(a, b)) return add(k, l, a || "", b || "", "na");
     const d = Math.round((num(b) - num(a)) * 10) / 10;
@@ -584,17 +600,25 @@ function cmpGrade(h, c, x) {
   else if (!c.cond && slFlip(c)) add("cond", "Condition", "After rehab", "Likely renovated", "ok");
   else if (!c.cond) add("cond", "Condition", "After rehab", "", "na");
   else add("cond", "Condition", "After rehab", cmpLabel(CMP_COND, c.cond), c.cond === "reno" ? "ok" : "warn", c.cond === "reno" ? 0 : c.cond === "avg" ? 6 : 18, c.cond === "reno" ? "" : c.cond === "avg" ? "not renovated" : "needs work", c.cond === "poor");
-  const score = Math.max(0, 100 - out.reduce((s, i) => s + i.p, 0));
+  const sum = (v, f) => v.reduce((a, i) => a + f(i), 0);
   const na = out.filter((i) => i.s === "na");
-  const must = ["mi", "date", "sqft", "year", "beds", "baths"];
-  const missing = must.filter((k) => na.some((i) => i.k === k)).length;
-  const v = out.some((i) => i.s === "bad") || score < 55 ? "weak" : score >= 80 && !out.some((i) => i.big) && !missing ? "strong" : "fair";
-  return { v, score, items: out, why: out.filter((i) => i.t).sort((a, b) => (b.s === "bad") - (a.s === "bad") || b.p - a.p).map((i) => i.t), known: out.length - na.length, total: out.length, na: na.map((i) => i.l) };
+  const un = sum(na, (i) => i.m);
+  const off = sum(out, (i) => i.m) - un;
+  const pct = Math.max(0, 100 - off - un);
+  // what counts by itself, and the estimate by the recorded sales (v138, measured with it), keep their rule: inside the
+  // rules, and the differences alone don't come to more than 45 points
+  const score = Math.max(0, 100 - sum(out, (i) => i.p));
+  const fits = score >= 55 && !out.some((i) => i.s === "bad");
+  const v = pct >= CMP_GOOD ? "strong" : pct >= CMP_LOW ? "fair" : "weak";
+  return { v, pct, off, un, score, fits, items: out, why: out.filter((i) => i.t).sort((a, b) => (b.s === "bad") - (a.s === "bad") || b.m - a.m || b.p - a.p).map((i) => i.t), known: out.length - na.length, total: out.length, na: na.map((i) => i.l) };
 }
-const CMP_V = { strong: "Strong", fair: "Fair", weak: "Weak" };
-// in the average: what Arie ticked, else every comp that isn't weak. v154: and has a date (nothing says that a sale without
-// one is of the last year), and isn't a sale that's in the list already (twin)
-const cmpCounts = (c, g, twin) => g.v !== "weak" && !!c.date && !twin;
+// the map's colors, and what each one says
+const CMP_V = { strong: `${CMP_GOOD}% match and up`, fair: `${CMP_LOW}% to ${CMP_GOOD - 1}% match`, weak: `Under ${CMP_LOW}% match` };
+const cmpMatch = (g, n) => `${g.pct}% match${g.why.length ? `: ${g.why.slice(0, n).join(", ")}` : ""}`;
+// in the average: what Arie ticked, else every comp that fits (the rule didn't change with the percentages, so no value
+// moved). v154: and has a date (nothing says that a sale without one is of the last year), and isn't a sale that's in the
+// list already (twin)
+const cmpCounts = (c, g, twin) => g.fits && !!c.date && !twin;
 const cmpUsed = (c, g, twin) => (c.use === true || c.use === false ? c.use : cmpCounts(c, g, twin));
 
 // ---------- links ----------

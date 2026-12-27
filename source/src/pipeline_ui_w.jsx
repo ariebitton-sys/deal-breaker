@@ -205,7 +205,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
   const [err, setErr] = useState("");
   const placed = rows.filter((r) => r.at);
   const far = homeAt ? placed.filter((r) => r.mi > CMP_NEAR_MI).length : 0;
-  const key = JSON.stringify([home, homeAt, placed.map((r) => [r.n, r.at, r.c.address, r.c.price, r.c.date, r.c.sqft, r.c.url, r.g.v, r.g.why]), area ? [area.when, (area.roads || []).length, (area.rail || []).length] : 0, (sales || []).map((r) => r.s.id + r.g.v)]);
+  const key = JSON.stringify([home, homeAt, placed.map((r) => [r.n, r.at, r.c.address, r.c.price, r.c.date, r.c.sqft, r.c.url, r.g.pct, r.g.why]), area ? [area.when, (area.roads || []).length, (area.rail || []).length] : 0, (sales || []).map((r) => r.s.id + r.g.pct)]);
   useEffect(() => {
     let alive = true;
     loadLeaflet()
@@ -241,7 +241,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           body.appendChild(a);
-          [`${fmt(s.price)}, sold ${cmpDate(s.date)}`, s.sqft ? `${s.sqft.toLocaleString("en-US")} sq ft, ${fmt(s.price / s.sqft)} per sq ft` : "", worth ? `${fmt(Math.round(worth / 1000) * 1000)} at this house's size` : "", g.why.slice(0, 2).join(", "), slStory(s)].filter(Boolean).forEach((t) => body.appendChild(el("span", t)));
+          [`${fmt(s.price)}, sold ${cmpDate(s.date)}`, s.sqft ? `${s.sqft.toLocaleString("en-US")} sq ft, ${fmt(s.price / s.sqft)} per sq ft` : "", worth ? `${fmt(Math.round(worth / 1000) * 1000)} at this house's size` : "", cmpMatch(g, 2), slStory(s)].filter(Boolean).forEach((t) => body.appendChild(el("span", t)));
           L.circleMarker(s.at, { radius: g.v === "weak" ? 4 : 5.5, color: CMP_V_COLOR[g.v], weight: 1.5, fillColor: CMP_V_COLOR[g.v], fillOpacity: g.v === "weak" ? 0.15 : 0.35 }).bindPopup(body, mapPop(box.current)).addTo(layer);
         });
         const pin = (at, label, cls, title, lines, href, color) => {
@@ -270,7 +270,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
             "sold v-" + g.v,
             c.address,
             [
-              `${CMP_V[g.v]} match${g.why.length ? `: ${g.why.slice(0, 3).join(", ")}` : ""}`,
+              cmpMatch(g, 3),
               `${fmt(num(c.price))}${c.date ? `, sold ${cmpDate(c.date)}` : ""}`,
               num(f.sqft) > 0 ? `${num(f.sqft).toLocaleString("en-US")} sq ft, ${fmt(num(c.price) / num(f.sqft))} per sq ft` : "",
               mi != null ? `${cmpMi(mi)} from this house` : "",
@@ -334,7 +334,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
         </span>
         {["strong", "fair", "weak"].filter((v) => rows.some((r) => r.g.v === v)).map((v) => (
           <span key={v}>
-            <i className={"sold v-" + v} /> {CMP_V[v]} match
+            <i className={"sold v-" + v} /> {CMP_V[v]}
           </span>
         ))}
         {(sales || []).length > 0 && (
@@ -540,7 +540,7 @@ function CompHome({ home, own, onSave, onGo, researched, last }) {
           </dl>
           {miss > 0 && (
             <p className="cmp-hint">
-              What isn't known here isn't checked on the comps.{" "}
+              What isn't known here can't be checked on the comps, so every match is a little lower.{" "}
               {!researched && onGo && (
                 <button className="link-btn" onClick={() => onGo("property")}>
                   The web research in Property data
@@ -630,18 +630,32 @@ function CompAround({ place, lost, area, busy, retry, address, look, onLook }) {
   );
 }
 
-// every check of one comp, next to this house
-function CompChecks({ g }) {
+// every check of one comp, next to this house, with what each one takes off the match. rec: a recorded sale, not a comp yet
+const CMP_MEANS = `100% is a house that's the same in everything that's compared. What's different takes off by how much it matters, and what isn't known by what houses nearby usually lose on it.`;
+function CompChecks({ g, rec }) {
   const ic = { ok: "check", warn: "alert", bad: "x", na: "minus" };
+  const less = [g.off ? `${g.off} for what's different` : "", g.un ? `${g.un} for what isn't known` : ""].filter(Boolean);
   return (
     <div className="cmp-ck">
+      <p className="cmp-ck-s">
+        <b>{`${g.pct}% match`}</b>
+        {less.length ? `: 100, less ${less.join(" and ")}. ` : ": the same in everything that's compared. "}
+        {!g.fits
+          ? `${g.items.some((i) => i.s === "bad") ? "It's outside your rules" : "Too much is different"}, so ${rec ? "if you add it, it counts only when you tick it" : "it counts in the value only if you tick it"}.`
+          : g.un
+            ? "What isn't known takes off what houses nearby usually lose on it, so finding it out can move the match up or down."
+            : ""}
+      </p>
       <div className="cmp-ck-g">
         {g.items.map((i) => (
           <div key={i.k} className={"cmp-ck-i " + i.s} title={i.t || undefined}>
-            <i aria-label={i.s === "ok" ? "Matches" : i.s === "na" ? "Not known" : i.s === "bad" ? "Outside the rules" : "Different"}>
+            <i role="img" aria-label={i.s === "ok" ? "Matches" : i.s === "na" ? "Not known" : i.s === "bad" ? "Outside the rules" : "Different"}>
               <Icon name={ic[i.s]} size={12} stroke={2.6} />
             </i>
-            <span>{i.l}</span>
+            <span>
+              {i.l}
+              {i.m > 0 && <small title="What it takes off the match">{`\u2212${i.m}%`}</small>}
+            </span>
             <b>{i.s === "na" && i.c === "—" ? "Not known" : i.c}</b>
             {i.h !== "—" && <em>{i.k === "mi" || i.k === "date" ? i.h : `this house: ${i.h}`}</em>}
           </div>
@@ -697,9 +711,8 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
     return { c, f, hit, at, mi, g, where: w, twin, size2, used: cmpUsed(c, g, twin), worth: slAt(c.price, f.sqft, size, k) };
   });
   // the best matches first (by date alone until every house is checked, so rows don't jump)
-  const rank = { strong: 0, fair: 1, weak: 2 };
   const rows = graded
-    .sort((a, b) => (busy ? 0 : rank[a.g.v] - rank[b.g.v] || b.g.score - a.g.score) || String(b.c.date || "").localeCompare(String(a.c.date || "")))
+    .sort((a, b) => (busy ? 0 : b.g.pct - a.g.pct) || String(b.c.date || "").localeCompare(String(a.c.date || "")))
     .map((r, i) => ({ ...r, n: i + 1 }));
   const used = rows.filter((r) => r.used);
   const st = cmpStats(used.map((r) => r.f), size, k);
@@ -738,7 +751,8 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
             : "";
   const verdict = comps.length || recR ? cmpVerdict({ arv, st, rec: recR, far, rest: near ? num(near.value) : 0 }) : null;
   const missing = rows.filter((r) => !r.at).map((r) => r.c.address);
-  const count = (v) => rows.filter((r) => r.g.v === v).length;
+  // how far the value can be relied on: the match of the houses it's made of
+  const match = used.length ? Math.round(used.reduce((a, r) => a + r.g.pct, 0) / used.length) : 0;
   const tick = (c, on, g, twin) => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, use: on === cmpCounts(c, g, twin) ? undefined : on } : x)));
   // a sale that is in the list already isn't added again
   const taken = (c) => comps.find((x) => x.id !== edit && slTwice(x, c)) || null;
@@ -918,7 +932,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
           <Icon name="home" size={18} />
           Your comps
           {comps.length > 0 && (
-            <span className="dcard-r">{busy ? "Checking each house…" : ["strong", "fair", "weak"].filter(count).map((v) => `${count(v)} ${CMP_V[v].toLowerCase()}`).join(", ")}</span>
+            <span className="dcard-r">{busy ? "Checking each house…" : used.length ? `${used.length} counted, ${match}% match${used.length > 1 ? " on average" : ""}` : "None counted yet"}</span>
           )}
         </div>
         {edit === "new" && <CompForm start={{}} taken={taken} onSave={saveComp} onCancel={() => setEdit(null)} />}
@@ -930,7 +944,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                 <tr>
                   <th className="cmp-n">#</th>
                   <th>House</th>
-                  <th>Match</th>
+                  <th title={CMP_MEANS}>Match</th>
                   <th className="num">Distance</th>
                   <th className="num">Sold</th>
                   <th className="num">Size</th>
@@ -991,8 +1005,9 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                           )}
                         </td>
                         <td className="c-match">
-                          <button className={"cmp-v " + g.v} onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id} aria-label={`${CMP_V[g.v]} match, all checks of ${c.address}`}>
-                            {CMP_V[g.v]}
+                          <button className={"cmp-v " + (busy ? "" : g.v)} onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id} aria-label={`${busy ? "Checking the match" : `${g.pct}% match`}, all checks of ${c.address}`}>
+                            {busy ? "…" : `${g.pct}%`}
+                            {!busy && <em>{" match"}</em>}
                             <Icon name="chevron" size={12} stroke={2.4} style={{ transform: open === c.id ? "rotate(90deg)" : "none" }} />
                           </button>
                           <span className="cmp-kn" title="How many of the facts we compare are known for this house">{`${g.known} of ${g.total} facts known`}</span>
@@ -1009,7 +1024,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                           <span>{num(c.price) > 0 && num(f.sqft) > 0 ? `${fmt(num(c.price) / num(f.sqft))} per sq ft` : ""}</span>
                           {size2 && (
                             <span className="cmp-no" title={`${["The county's record is of June 2009, so an addition since then isn't in it", "The county's current record", "A federal list of houses, which can count a basement"][size2.src]}. The average uses the listing's size`}>
-                              {`${["the county had", "the county has", "a federal list has"][size2.src]} ${size2.v.toLocaleString("en-US")} sq ft`}{" "}
+                              {["the county had", "the county has", "a federal list has"][size2.src]} <em>{`${size2.v.toLocaleString("en-US")} sq ft`}</em>{" "}
                               <button className="link-btn" onClick={() => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, sqft: size2.v } : x)))} aria-label={`Use ${size2.v.toLocaleString("en-US")} sq ft for ${c.address}`}>
                                 use it
                               </button>

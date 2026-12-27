@@ -196,10 +196,10 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
   assert(used("k2"), "it can still be ticked by hand");
   await click(comp("k2").querySelector(".cmp-use"));
   const why = () => comp("k4").querySelector(".cmp-v").textContent + " " + (comp("k4").querySelector(".cmp-why") || { textContent: "" }).textContent;
-  assert(/^Fair/.test(why()) && /0\.5 bath less/.test(why()), "1.5 bathrooms against 2: not a strong match; its price isn't changed");
+  assert(parseInt(why(), 10) < 80 && /0\.5 bath less/.test(why()), "1.5 bathrooms against 2: it isn't at 80%; its price isn't changed");
   assert(/Main roadNot known: the city's streets aren't on this map\. The nearest state road is State Rte 999, 0\.\d mi away/.test(doc.querySelector(".cmp-around").textContent), "in Ohio the map has only the state roads, so it doesn't say the house isn't on a main road");
   await click(comp("k1").querySelector(".cmp-v"));
-  assert(/Road between themNot known/.test(doc.querySelector(".cmp-ck").textContent) && /Stands on a main roadNot known/.test(doc.querySelector(".cmp-ck").textContent), "nor that there is no main road between two houses");
+  assert(/Road between them\u22123%Not known/.test(doc.querySelector(".cmp-ck").textContent) && /Stands on a main road\u22121%Not known/.test(doc.querySelector(".cmp-ck").textContent), "nor that there is no main road between two houses");
   await click(comp("k1").querySelector(".cmp-v"));
   const V = (x) => win.eval("cmpVerdict")(x);
   const st = (value, n = 4) => ({ value, n });
@@ -217,8 +217,9 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
   assert(farOf([100, 200, 210, 220]).join() === "100" && farOf([200, 210, 220, 400]).join() === "400" && !farOf([100, 200, 210]).length && !farOf([100, 110, 300, 320]).length, "far from the rest: of four or more, and only when there is a rest");
   const g = (h, c, x) => win.eval("cmpGrade")(h, c, x || { mi: 0.1, roads: true, some: true });
   const same = { type: "sf", beds: 3, baths: 2, levels: "1", base: "none", gar: "2", garKind: "attached", sqft: 1500, year: 1950, style: "Ranch", date: day(-30), price: 1 };
-  assert(g(same, same).v === "strong" && g(same, { ...same, baths: 1.5 }).v === "fair" && g({ ...same, baths: 2.5 }, { ...same, baths: 3 }).v === "strong" && g({ ...same, baths: 1 }, { ...same, baths: 2 }).v === "fair", "1.5 against 2, or a whole bathroom: never strong; 2.5 against 3 can be");
-  assert(g(same, { ...same, date: day(40) }).v === "weak" && /is still ahead/.test(g(same, { ...same, date: day(40) }).why.join()), "a sale dated ahead is weak, not the freshest");
+  const off = (h, c, k) => g(h, c).items.find((i) => i.k === k).m;
+  assert(off(same, { ...same, baths: 1.5 }, "baths") === 10 && off({ ...same, baths: 1 }, { ...same, baths: 2 }, "baths") === 10 && off({ ...same, baths: 2.5 }, { ...same, baths: 3 }, "baths") === 7, "1.5 against 2, or a whole bathroom: 10% off the match; 2.5 against 3 less");
+  assert(g(same, { ...same, date: day(40) }).v === "weak" && /is still ahead/.test(g(same, { ...same, date: day(40) }).why.join()), "a sale dated ahead is under 50%, not the freshest");
 
   console.log("6. The map of the comps, asked again");
   assert(/604 Sample Lane wasn't found on the map/.test(doc.querySelector(".cmp-map").textContent), "one address wasn't found");
