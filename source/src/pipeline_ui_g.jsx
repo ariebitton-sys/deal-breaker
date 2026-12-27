@@ -1172,13 +1172,14 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
                                   Also possible:{" "}
                                   {it.alt.map((a, i) => (
                                     <React.Fragment key={a}>
-                                      {i ? ", " : ""}
-                                      <button className="link-btn util-alt" onClick={() => useAlt(it, a)} title={`Use ${a} instead`}>
-                                        {a}
-                                      </button>
+                                      <span className="util-alt-w">
+                                        <button className="link-btn util-alt" onClick={() => useAlt(it, a)} title={`Use ${a} instead`}>
+                                          {a}
+                                        </button>
+                                        {i < it.alt.length - 1 ? "," : "."}
+                                      </span>{" "}
                                     </React.Fragment>
                                   ))}
-                                  .
                                 </>
                               )}
                               {/* v154: the trash row's facts were kept twice */}

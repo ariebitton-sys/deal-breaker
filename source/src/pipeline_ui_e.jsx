@@ -202,11 +202,17 @@ function stageCounts(files, summaries) {
 }
 // v150: two deal files with one address (the email automation and one of us, or both of us, at the same time): each is
 // saved to its own file, and the lists mark the two
+// v158: also when the address is written another way in one of them ("Ave" and "Avenue")
 const dupDeals = (files) => {
-  const key = (f) => String((f && f.name) || "").toLowerCase().replace(/\s+/g, " ").trim();
-  const n = {};
-  (files || []).forEach((f) => (n[key(f)] = (n[key(f)] || 0) + 1));
-  return (f) => n[key(f)] > 1;
+  const name = (f) => String((f && f.name) || "").replace(/\.json$/i, "");
+  const by = {}; // by house number: only those with the same one are compared
+  (files || []).forEach((f) => {
+    const no = (name(f).match(/\d+/) || [""])[0];
+    (by[no] = by[no] || []).push(f);
+  });
+  const dup = new Set();
+  Object.values(by).forEach((l) => l.length > 1 && l.forEach((f, i) => l.forEach((g, k) => k > i && slSameAt(name(f), name(g)) && dup.add(name(f)) && dup.add(name(g)))));
+  return (f) => dup.has(name(f));
 };
 const DupTag = () => (
   <span className="dup-tag" title="Two deals have this address. Open both, keep the one with the right numbers and delete the other: it goes to Google Drive's trash">
@@ -325,6 +331,9 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
     ["Holding", m.totalHolding, "#94A3B8"],
   ];
   const profit = Math.max(0, m.netProfit || 0);
+  // v158: with no price, ARV or hold time yet, what's left isn't a profit (it was written in green under "Not graded yet")
+  const left = inc ? "Left after these costs" : "Profit";
+  const leftTone = inc ? "#CBD5E1" : "#10B981";
   const total = parts.reduce((s, p) => s + Math.max(0, p[1] || 0), 0) + profit;
   const maoTone = inc || mao.target == null ? T.txtDim : purchase <= mao.target ? T.green : mao.walk != null && purchase <= mao.walk ? T.amber : T.red;
   const ratioPct = Number.isFinite(deal.ratio) ? Math.round(deal.ratio * 100) : null;
@@ -389,7 +398,7 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
             {parts.map(([n, v, c]) =>
               v > 0 ? <span key={n} className="keep-color" title={`${n}: ${fmt(v)}`} style={{ width: `${(v / total) * 100}%`, background: c }} /> : null,
             )}
-            {profit > 0 && <span className="keep-color" title={`Profit: ${fmt(profit)}`} style={{ width: `${(profit / total) * 100}%`, background: "#10B981" }} />}
+            {profit > 0 && <span className="keep-color" title={`${left}: ${fmt(profit)}`} style={{ width: `${(profit / total) * 100}%`, background: leftTone }} />}
           </div>
           <div className="rail-legend">
             {parts.map(([n, v, c]) => (
@@ -400,8 +409,8 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
               </div>
             ))}
             <div>
-              <i className="keep-color" style={{ background: "#10B981" }} />
-              <span>Profit</span>
+              <i className="keep-color" style={{ background: leftTone }} />
+              <span>{left}</span>
               <b style={{ color: m.netProfit < 0 ? T.red : undefined }}>{fmt(m.netProfit)}</b>
             </div>
           </div>

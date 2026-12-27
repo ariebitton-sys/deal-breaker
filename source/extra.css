@@ -3891,3 +3891,5 @@ body.prt-on>*:not(.prt){display:none!important}
 .doc-row .doc-who,.doc-row>.doc-fold{flex:1 1 40%;min-width:0;max-width:none}
 .doc-row .doc-who select,.doc-row>.doc-fold{width:100%;min-width:0;position:static}
 }
+/* v158: a comma stays with the company before it (it started the next line) */
+.util-alt-w{white-space:nowrap}.util-alt-w .util-alt{white-space:normal;text-align:start}

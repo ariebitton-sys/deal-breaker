@@ -216,7 +216,7 @@ function printAnalysisDoc({ address, stage, mgmt, date, yearBuilt, m, deal, mao,
         cols: ["", "Of the ARV", "Amount"],
         al: "lnn",
         rows: [...parts.map(([l, v]) => [l, share(v), fmt(v)]), Object.assign(["Total cost", share(m.totalCosts), fmt(m.totalCosts)], { k: "sub" })],
-        total: ["Net profit", share(m.netProfit), fmt(m.netProfit)],
+        total: [inc ? "Left after these costs" : "Net profit", share(m.netProfit), fmt(m.netProfit)],
       }],
       {
         h: "Financing",

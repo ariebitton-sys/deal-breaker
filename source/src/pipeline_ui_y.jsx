@@ -371,7 +371,12 @@ function slSame(a, b) {
 }
 // two whole addresses of one house: the same street and unit, and the same zip (without one, the same city)
 const slZip = (t) => (String(t || "").match(/\b(\d{5})(?:-\d{4})?\W*$/) || ["", ""])[1];
-const slCity = (t) => prUp(String(t || "").split(",")[1]).replace(/\s*\d{5}.*$/, "");
+// (v158: a state isn't a city: "1712 Marigold Ave, IN", "Indianapolis Indiana")
+const slCity = (t) =>
+  prUp(String(t || "").split(",")[1])
+    .replace(/\s*\d{5}.*$/, "")
+    .replace(/(^|\s+)(?:IN|INDIANA|OH|OHIO)\W*$/, "")
+    .trim();
 function slSameAt(a, b) {
   if (!slSame(slStreet(a), slStreet(b))) return false;
   if (slZip(a) && slZip(b)) return slZip(a) === slZip(b);

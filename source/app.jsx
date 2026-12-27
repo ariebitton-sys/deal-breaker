@@ -2604,6 +2604,10 @@ function App() {
   // v87: the open deal as it was loaded or last saved (what both editors started from), the latest getState, and
   // the team's names by email (from who last saved each file in Drive)
   const baseDataRef = useRef(null);
+  // v158: two saves at the same moment (saveLost in pipeline_core.jsx)
+  const trailRef = useRef([]); // the saves in the version this deal was opened or last saved as
+  const chainRef = useRef([]); // this window's last saves of it that may still be written over: [{ id, prev, base, at }]
+  const lookRef = useRef(null);
   const rebaseRef = useRef(false); // take the base from the screen once a loaded version is shown (defaults filled in)
   const getStateRef = useRef(null);
   const teamNamesRef = useRef({});
@@ -3075,9 +3079,11 @@ function App() {
       }
       let base = (cur && cur.contacts) || [];
       let baseLog = (cur && cur.log) || [];
+      let under = [];
       if (id) {
         try {
           const latest = await driveRead(tok, id);
+          under = savesIn(latest, latest && latest.updatedAt);
           base = latest && Array.isArray(latest.contacts) ? latest.contacts.filter((c) => c && c.id) : [];
           baseLog = (latest && Array.isArray(latest.log) && latest.log) || [];
         } catch (e) {
@@ -3088,8 +3094,10 @@ function App() {
       const next = mutate(base);
       // v87: who changed which contact, in the file's own log (for the Activity screen)
       const log = logChanges(baseLog, dirChanges(base, next), { email: userEmailRef.current || "" }).slice(0, 500);
+      const sid = uid();
       const data = {
         kind: "deal-breaker-contacts",
+        saves: savesWith(sid, [], under),
         v: 1,
         note: "The Kappa team's contacts, read and written by Deal Breaker (Contacts).",
         contacts: next,
@@ -3101,6 +3109,7 @@ function App() {
       const d = { id: res.id, mt: res.modifiedTime, contacts: next, log };
       setDirectory(d);
       setDirFresh(true);
+      if (id && under.length) confirmDirectory({ id, sid, prev: under[0], base, next, mt: res.modifiedTime });
       // v147: Undo puts back only what this change did to the team's contacts (someone else's edits since stay)
       if (!(opts && opts.noHist)) {
         const ch = dirChanges(base, next);
@@ -3113,6 +3122,23 @@ function App() {
       }
       return d;
     });
+  };
+  // v158: the same look after a save of the team's contacts: a change that another save covered is made again
+  const confirmDirectory = (w, n = 0) => {
+    if (n >= LOOKS.length) return;
+    setTimeout(async () => {
+      try {
+        const tok = accessTokenRef.current;
+        const meta = tok ? await driveGetMeta(tok, w.id) : null;
+        if (meta && meta.trashed) return;
+        if (meta && meta.modifiedTime !== w.mt) {
+          const latest = await driveRead(tok, w.id);
+          if (saveLost([{ id: w.sid, prev: w.prev, base: true }], latest)) await saveDirectory((cur) => undoList(w.base, w.next, cur), { noHist: true });
+          return;
+        }
+      } catch (e) {}
+      confirmDirectory(w, n + 1);
+    }, lookIn(n));
   };
   // a contact added on a deal joins the directory too, unless it's already there
   // v106: someone already in the team's contacts in another role gets this one too (Mike, the agent, is also our contractor)
@@ -3292,6 +3318,8 @@ function App() {
     if (!here() || goneRef.current) return false;
     const savedKey = dealKey;
     const before = loadedRef.current ? { ...loadedRef.current } : null;
+    const chain = chainRef.current,
+      trail = trailRef.current;
     if (auto) setAutoSave({ status: "saving" });
     else setDriveLoading(true);
     const name = fileNameFor(address);
@@ -3307,6 +3335,7 @@ function App() {
         const loaded = before;
         let out = data;
         let mergedBy = null;
+        let under = { saves: savesIn({ saves: trail }, loaded && loaded.modifiedTime), base }; // the version this save goes on
         const targetId = loaded && loaded.id ? loaded.id : null;
         // v157: the same house written another way ("Ave" and "Avenue", "IN" and "Indiana") is that house too
         const sameNameId = fileIdMap.current[name] || twinOf(name, targetId);
@@ -3332,8 +3361,10 @@ function App() {
             // changed the same value, ours is the later save and stays, and the log says so
             const theirs = await driveRead(tok, targetId);
             learnName(meta.lastModifyingUser);
-            const m = mergeDeal(base, data, theirs);
+            // v158: their version may have been written over my last save, without it: then both started from the one before
+            const m = mergeDeal(saveLost(chain, theirs) || base, data, theirs);
             out = m.data;
+            under = { saves: savesIn(theirs, meta.modifiedTime), base: theirs, theirs: true };
             mergedBy = (meta.lastModifyingUser && meta.lastModifyingUser.emailAddress) || "someone";
             if (m.clashes.length) out = { ...out, mgmt: { ...out.mgmt, log: [syncClashEntry(m.clashes, mergedBy, me, teamNamesRef.current), ...(out.mgmt.log || [])] } };
           }
@@ -3342,10 +3373,14 @@ function App() {
         // v157: the address is part of what was merged: when the other person changed it, the file keeps their new name
         // (the next save here used to put the old one back)
         const as = mergedBy && String(out.address || "").trim() ? fileNameFor(out.address) : name;
+        const sid = uid();
+        const saves = savesWith(sid, chain.map((x) => x.id), targetId ? under.saves : []);
+        const full = { ...out, saves };
         const res = targetId
-          ? await driveUpdateFull(tok, targetId, out, { name: as, appProperties: summaryToProps(sum, false) || { sv: null } })
-          : await driveCreate(tok, settings.folderId, name, out, summaryToProps(sum, true) || undefined);
-        return { res, tok, out, sum, mergedBy, as };
+          ? await driveUpdateFull(tok, targetId, full, { name: as, appProperties: summaryToProps(sum, false) || { sv: null } })
+          : await driveCreate(tok, settings.folderId, name, full, summaryToProps(sum, true) || undefined);
+        const step = targetId ? [{ id: sid, prev: under.saves[0], base: under.base, at: Date.now() }, ...(under.theirs ? [] : chain)].slice(0, 8) : [];
+        return { res, tok, out, sum, mergedBy, as, saves, step };
       }, token);
       if (result.gone) {
         if (here()) {
@@ -3374,7 +3409,10 @@ function App() {
       if (here()) {
         loadedRef.current = { id: res.id, name: as, modifiedTime: res.modifiedTime };
         baseDataRef.current = written;
-      }
+        trailRef.current = result.saves;
+        chainRef.current = result.step;
+        lookAgain();
+      } else confirmSave({ fid: res.id, chain: result.step, out: written, mt: res.modifiedTime });
       fileIdMap.current[as] = res.id;
       summaryCacheRef.current[res.id] = { modifiedTime: res.modifiedTime, sum };
       saveSummaryCache(summaryCacheRef.current);
@@ -3496,6 +3534,7 @@ function App() {
   const clearDeal = () => {
     openSeq.current++; // a deal still on its way from Drive isn't put over this one
     setOpening(null);
+    leaveSaves();
     resetFields();
     histReset();
     loadedRef.current = null;
@@ -3951,9 +3990,9 @@ function App() {
   // a new deal is created in Drive once its address looks complete (a number and a street), not mid-typing
   const addressReady = loadedRef.current ? !!address.trim() : /\d/.test(address) && /\s/.test(address.trim()) && address.trim().length >= 8;
   const canAutosave = !!accessToken && !!settings.folderId && addressReady && !conflict && !gone;
-  const runSave = async () => {
+  const runSave = async (again) => {
     while (savingRef.current) await new Promise((r) => setTimeout(r, 80));
-    if (!dirtyRef.current) return true;
+    if (!dirtyRef.current && again !== true) return true;
     savingRef.current = true;
     try {
       return await doSaveRef.current(accessTokenRef.current, { auto: true });
@@ -4028,7 +4067,7 @@ function App() {
     if (!dirty || !canAutosave || autoHeld) return;
     // a new deal, or an address being edited (it renames the file), waits for a longer pause in typing
     const renaming = !loadedRef.current || fileNameFor(address) !== loadedRef.current.name;
-    const id = setTimeout(runSave, renaming ? 4000 : 1500);
+    const id = setTimeout(() => runSave(), renaming ? 4000 : 1500);
     return () => clearTimeout(id);
   }, [dealKey, baseline, canAutosave, retryTick]);
   // a failed autosave tries again after a while (and on the next change)
@@ -4049,10 +4088,10 @@ function App() {
   teamNamesRef.current = { ...teamNames, ...freshNamesRef.current };
   // v87: the open deal follows the other person's saves: every half minute (and on coming back to the tab) it asks
   // Drive; their version is shown as is when nothing here is waiting to be saved, else the next save merges it
-  const checkRemote = async () => {
+  const checkRemote = async (hiddenToo) => {
     const L = loadedRef.current;
     const tok = accessTokenRef.current;
-    if (!L || !L.id || !tok || savingRef.current || conflictRef.current || (typeof document !== "undefined" && document.hidden)) return;
+    if (!L || !L.id || !tok || savingRef.current || conflictRef.current || (hiddenToo !== true && typeof document !== "undefined" && document.hidden)) return;
     if (goneRef.current) return;
     let meta;
     try {
@@ -4063,7 +4102,12 @@ function App() {
       return;
     }
     if (meta && meta.trashed && loadedRef.current === L) return void setGone({ id: L.id, name: meta.name || L.name });
-    if (!meta || meta.modifiedTime === L.modifiedTime || loadedRef.current !== L) return;
+    if (!meta || loadedRef.current !== L) return;
+    if (meta.modifiedTime === L.modifiedTime) {
+      // v158: still my save, and long enough after it: it stayed
+      if (chainRef.current.length && Date.now() - chainRef.current[0].at > 15000) chainRef.current = [];
+      return;
+    }
     learnName(meta.lastModifyingUser);
     if (dirtyRef.current) return void runSave();
     let theirs;
@@ -4074,10 +4118,14 @@ function App() {
     }
     if (loadedRef.current !== L || savingRef.current) return;
     if (dirtyRef.current) return void runSave();
+    // v158: written over my last save at the same moment: it goes in again, merged with theirs
+    if (saveLost(chainRef.current, theirs)) return void runSave(true);
     applyState(theirs);
     const name = meta.name || L.name;
     loadedRef.current = { ...L, name, modifiedTime: meta.modifiedTime };
     baseDataRef.current = theirs;
+    trailRef.current = savesIn(theirs, meta.modifiedTime);
+    chainRef.current = [];
     ledgerIndexPut({ id: L.id, name }, theirs, meta.modifiedTime);
     taskIndexPut({ id: L.id, name }, theirs, meta.modifiedTime);
     const sum = summarizeDeal(theirs);
@@ -4087,7 +4135,7 @@ function App() {
     rebaseRef.current = true;
     markClean();
     const by = meta.lastModifyingUser && meta.lastModifyingUser.emailAddress;
-    if (by && by.toLowerCase() !== String(userEmailRef.current || "").toLowerCase()) {
+    if (view === "deal" && by && by.toLowerCase() !== String(userEmailRef.current || "").toLowerCase()) {
       const top = ((theirs.mgmt && theirs.mgmt.log) || [])[0];
       const note = `↻ ${whoName(by, teamNamesRef.current)} updated this deal${top && top.by === by ? `: ${top.text}` : ""}`;
       setDriveMsg(note);
@@ -4096,6 +4144,58 @@ function App() {
   };
   const checkRemoteRef = useRef(null);
   checkRemoteRef.current = checkRemote;
+  // v158: after a save the file is looked at three more times, 3 to 25 seconds later (not at the same second in two
+  // windows): long enough for a save that was on its way at that moment to land
+  const LOOKS = [3000, 6000, 8000];
+  const lookIn = (n) => ((typeof window !== "undefined" && window.__DB_LOOK_MS) || LOOKS[n]) * (1 + Math.random() / 2);
+  const lookAgain = (n = 0) => {
+    clearTimeout(lookRef.current);
+    if (n >= LOOKS.length || !chainRef.current.length) return;
+    lookRef.current = setTimeout(async () => {
+      if (checkRemoteRef.current) await checkRemoteRef.current(true);
+      lookAgain(n + 1);
+    }, lookIn(n));
+  };
+  // ... and the same for a save of a deal that isn't on the screen: w = { fid, chain, out: what was written, mt }
+  const confirmSave = (w, n = 0) => {
+    if (n >= LOOKS.length || !w.chain.length) return;
+    setTimeout(async () => {
+      let next = w,
+        at = n + 1;
+      try {
+        const tok = accessTokenRef.current;
+        const meta = tok ? await driveGetMeta(tok, w.fid) : null;
+        if (meta && meta.trashed) return;
+        if (meta && meta.modifiedTime !== w.mt) {
+          const theirs = await driveRead(tok, w.fid);
+          const base = saveLost(w.chain, theirs);
+          if (!base) return; // it's in there, or that version doesn't say
+          const m = mergeDeal(base, w.out, theirs);
+          const by = (meta.lastModifyingUser && meta.lastModifyingUser.emailAddress) || "someone";
+          const mg = m.data.mgmt;
+          const out = { ...m.data, savedAt: new Date().toISOString(), savedBy: w.out.savedBy || "", ...(m.clashes.length && mg ? { mgmt: { ...mg, log: [syncClashEntry(m.clashes, by, { email: userEmailRef.current || "" }, teamNamesRef.current), ...(mg.log || [])] } } : {}) };
+          const under = savesIn(theirs, meta.modifiedTime),
+            sid = uid(),
+            sum = summarizeDeal(out),
+            props = summaryToProps(sum, false),
+            name = String(out.address || "").trim() ? fileNameFor(out.address) : meta.name;
+          const res = await driveUpdateFull(tok, w.fid, { ...out, saves: savesWith(sid, w.chain.map((x) => x.id), under) }, { name, appProperties: props || { sv: null } });
+          wroteDeal({ id: w.fid, name }, out, sum, props, res.modifiedTime);
+          next = { fid: w.fid, chain: [{ id: sid, prev: under[0], base: theirs }], out, mt: res.modifiedTime };
+          at = 0;
+        }
+      } catch (e) {} // no answer: the next look asks again
+      confirmSave(next, at);
+    }, lookIn(n));
+  };
+  // the deal on the screen is about to be another one: its last save is still watched
+  const leaveSaves = () => {
+    const L = loadedRef.current;
+    clearTimeout(lookRef.current);
+    if (L && L.id && chainRef.current.length && baseDataRef.current && !goneRef.current) confirmSave({ fid: L.id, chain: chainRef.current, out: baseDataRef.current, mt: L.modifiedTime });
+    chainRef.current = [];
+    trailRef.current = [];
+  };
   const syncId = loadedRef.current ? loadedRef.current.id : null;
   // v150: a deal brought back from this browser's own copy is compared with Drive right away (it may have been saved, or
   // deleted, somewhere else meanwhile), not half a minute later
@@ -4135,6 +4235,7 @@ function App() {
         restoredRef.current = true;
       }
       baseDataRef.current = draft.loaded ? draft.base || null : null;
+      trailRef.current = (draft.loaded && Array.isArray(draft.trail) && draft.trail) || [];
       restoreBaselineRef.current = typeof draft.baseline === "string" && !draftClean(draft) ? draft.baseline : undefined;
       setDriveMsg("\u21ba Restored your last session");
       clearMsgLater(3000);
@@ -4152,6 +4253,7 @@ function App() {
             baseline,
             loaded: loadedRef.current,
             base: loadedRef.current ? baseDataRef.current : null,
+            trail: loadedRef.current ? trailRef.current : [],
             ts: Date.now(),
           }),
         );
@@ -4208,6 +4310,7 @@ function App() {
         return;
       }
       if (openSeq.current !== seq) return;
+      leaveSaves();
       resetFields();
       applyState(data);
       histReset();
@@ -4215,6 +4318,7 @@ function App() {
       closeDealWindows();
       loadedRef.current = { id: file.id, name: meta.name || file.name, modifiedTime: meta.modifiedTime };
       baseDataRef.current = data;
+      trailRef.current = savesIn(data, meta.modifiedTime);
       rebaseRef.current = true;
       ledgerIndexPut(file, data, meta.modifiedTime);
       taskIndexPut(file, data, meta.modifiedTime);
@@ -4304,6 +4408,8 @@ function App() {
     await refreshFiles();
     loadedRef.current = null;
     baseDataRef.current = null;
+    trailRef.current = [];
+    chainRef.current = [];
     dealTok.id = null;
     goneRef.current = null;
     setGone(null);
@@ -4666,22 +4772,28 @@ function App() {
       const d = { ...d0, mgmt: withStandardTasks(mergeMgmt(d0.mgmt), inferStage(d0)), actuals: Array.isArray(d0.actuals) ? d0.actuals : [] };
       const next = fn(d);
       if (next.mgmt === d.mgmt && next.actuals === d.actuals && next.photosUrl === d.photosUrl) return null;
-      const data = { ...next, savedAt: new Date().toISOString(), savedBy: userEmail || d.savedBy || "" };
+      const under = savesIn(d0, meta.modifiedTime),
+        sid = uid();
+      const data = { ...next, savedAt: new Date().toISOString(), savedBy: userEmail || d.savedBy || "", saves: savesWith(sid, [], under) };
       const sum = summarizeDeal(data);
       const props = summaryToProps(sum, false);
       const res = await driveUpdateFull(tok, fid, data, { name: meta.name, appProperties: props || { sv: null } });
-      return { before: d, data, sum, props, res, f: { id: fid, name: meta.name } };
+      return { before: d, data, sum, props, res, f: { id: fid, name: meta.name }, chain: [{ id: sid, prev: under[0], base: d }] };
     });
     if (!out) return null;
-    saveCountRef.current++;
-    const mt = out.res.modifiedTime;
-    summaryCacheRef.current[fid] = { modifiedTime: mt, sum: out.sum };
-    saveSummaryCache(summaryCacheRef.current);
-    setSummaries((s2) => ({ ...s2, [fid]: out.sum }));
-    setDriveFiles((fs) => fs.map((x) => (x.id === fid ? { ...x, modifiedTime: mt, appProperties: out.props || x.appProperties } : x)));
-    taskIndexPut(out.f, out.data, mt);
-    ledgerIndexPut(out.f, out.data, mt);
+    wroteDeal(out.f, out.data, out.sum, out.props, out.res.modifiedTime);
+    confirmSave({ fid, chain: out.chain, out: out.data, mt: out.res.modifiedTime });
     return out;
+  };
+  // a deal's file was written: its summary, its line in the lists, its tasks and expenses
+  const wroteDeal = (f, data, sum, props, mt) => {
+    saveCountRef.current++;
+    summaryCacheRef.current[f.id] = { modifiedTime: mt, sum };
+    saveSummaryCache(summaryCacheRef.current);
+    setSummaries((s2) => ({ ...s2, [f.id]: sum }));
+    setDriveFiles((fs) => fs.map((x) => (x.id === f.id ? { ...x, modifiedTime: mt, appProperties: props || x.appProperties } : x)));
+    taskIndexPut(f, data, mt);
+    ledgerIndexPut(f, data, mt);
   };
   // Change one deal's management data. The open deal changes in place (autosave writes it); any other deal in its file.
   const patchDealFile = async (fid, fn, opts) => {

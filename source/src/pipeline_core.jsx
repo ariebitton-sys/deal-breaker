@@ -2008,7 +2008,7 @@ const analysisKey = (a) => (a.kind === "closing" ? `closing_${a.side}` : a.kind)
 // merged against the version both started from (base): what only one side changed is kept; lists of records with
 // ids are merged record by record (both sides' additions kept, a deletion kept unless the other side edited that
 // record); when both changed the same value, ours wins (the later save) and it's reported as a clash.
-const SYNC_SKIP = { savedAt: 1, savedBy: 1 };
+const SYNC_SKIP = { savedAt: 1, savedBy: 1, saves: 1 };
 const syncSame = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const syncObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 // v157: lists whose records have no id, by the name of the list: what tells one record from another. (They were one
@@ -2017,7 +2017,7 @@ const syncObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 const SYNC_KEYS = {
   repairs: (x) => `${x.group || ""}|${x.label || ""}`,
   files: (x) => x.driveFileId || x.url || x.name,
-  items: (x) => x.label || x.name,
+  items: (x) => x.type || x.label || x.name, // v158: the utilities by what they are: gas, water and sewer can be one company, with that company's id
   prices: (x) => `${x.date || ""}|${x.price || ""}`,
   stageHistory: (x) => x.ts || `${x.stage || ""}|${x.date || ""}`,
 };
@@ -2025,7 +2025,7 @@ const SYNC_KEYS = {
 // list can only be taken as a whole
 function syncKeys(a, name) {
   if (!Array.isArray(a) || !a.every(syncObj)) return null;
-  if (a.every((x) => x.id != null && x.id !== "")) return a.map((x) => String(x.id));
+  if (a.every((x) => x.id != null && x.id !== "") && !(name === "items" && a.every((x) => x.type))) return a.map((x) => String(x.id));
   const f = SYNC_KEYS[name];
   if (!f) return null;
   const seen = {};
@@ -2125,6 +2125,24 @@ function mergeDeal(base, mine, theirs) {
   // the activity log reads newest first, whoever wrote what
   if (data && data.mgmt && Array.isArray(data.mgmt.log)) data.mgmt = { ...data.mgmt, log: data.mgmt.log.slice().sort((a, b) => String(b.upd || b.ts || "").localeCompare(String(a.upd || a.ts || ""))) };
   return { data, clashes };
+}
+
+// ---------- v158: two saves at the same moment ----------
+// Drive has no "write only if nobody wrote since": two windows can each look at the file, see nothing new and write, and
+// the second write has nothing of the first. So every version says which saves are in it (saves, the newest first), and
+// after a save the file is looked at again: a version that misses the save, and has the one under it, was written over it.
+const SAVES_MAX = 30;
+// the saves in a version; one from before v158 is known by the time Drive gave it
+const savesIn = (d, mt) => (d && Array.isArray(d.saves) && d.saves.length ? d.saves : mt ? ["m:" + mt] : []);
+const savesWith = (id, mine, under) => [...new Set([id, ...(mine || []), ...(under || [])])].slice(0, SAVES_MAX);
+// chain: this window's last saves of a deal, the newest first: [{ id, prev, base }] (prev: the save under it, base: the
+// deal as it was then). When theirs was written over the newest of them: what both sides started from, to merge again.
+// null when it's in there, or when that version doesn't say
+function saveLost(chain, theirs) {
+  const has = theirs && Array.isArray(theirs.saves) ? theirs.saves : [];
+  if (!chain || !chain.length || !has.length || has.includes(chain[0].id)) return null;
+  const under = chain.find((x) => has.includes(x.prev));
+  return (under && under.base) || null;
 }
 
 // ---------- v87: what a save changed, in plain words (for the activity log) ----------
