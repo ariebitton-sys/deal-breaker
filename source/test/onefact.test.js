@@ -218,7 +218,7 @@ const txn = () => Object.fromEntries(["escrow", "recording", "realtor", "transfe
   const g = (h, c, x) => win.eval("cmpGrade")(h, c, x || { mi: 0.1, roads: true, some: true });
   const same = { type: "sf", beds: 3, baths: 2, levels: "1", base: "none", gar: "2", garKind: "attached", sqft: 1500, year: 1950, style: "Ranch", date: day(-30), price: 1 };
   const off = (h, c, k) => g(h, c).items.find((i) => i.k === k).m;
-  assert(off(same, { ...same, baths: 1.5 }, "baths") === 10 && off({ ...same, baths: 1 }, { ...same, baths: 2 }, "baths") === 10 && off({ ...same, baths: 2.5 }, { ...same, baths: 3 }, "baths") === 7, "1.5 against 2, or a whole bathroom: 10% off the match; 2.5 against 3 less");
+  assert(off(same, { ...same, baths: 1.5 }, "baths") === 5 && off({ ...same, baths: 1 }, { ...same, baths: 2 }, "baths") === 7 && off({ ...same, baths: 2.5 }, { ...same, baths: 3 }, "baths") === 2, "v165: bathrooms take off the gap the sales show: 5% for 1.5 against 2, 7% for 1, 2% for 2.5 against 3");
   assert(g(same, { ...same, date: day(40) }).v === "weak" && /is still ahead/.test(g(same, { ...same, date: day(40) }).why.join()), "a sale dated ahead is under 50%, not the freshest");
 
   console.log("6. The map of the comps, asked again");

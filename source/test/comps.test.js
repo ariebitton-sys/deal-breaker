@@ -361,7 +361,7 @@ const assert1 = (c, msg) => {
   await addComp("5164 Sample Dr", 240000, "2026-06-11", 1584);
   await click(btn(/^Save$/, form()));
   await until(() => rowOf("5140") && rowOf("5164") && !/Checking/.test(doc.querySelector(".cmp-houses").textContent));
-  assert(/Far from the rest: \$95,000 at this size/.test(rowOf("5140").textContent) && (doc.querySelectorAll(".cmp-t .cmp-no").length >= 1), "a price far from the rest is marked in the list");
+  assert(/Far from the rest: \$95,000 for this house/.test(rowOf("5140").textContent) && (doc.querySelectorAll(".cmp-t .cmp-no").length >= 1), "a price far from the rest is marked in the list");
   assert(/^The comps don't settle the ARV\. .*One comp is far from the rest: 5140 Sample Dr\. Without it the comps say \$2\d\d,000, and the ARV is \d% below that\./.test(verdict()), "and in the line under the estimates, with what they say without it: " + verdict());
   for (const a of ["5172", "5140", "5164"]) await click(rowOf(a).querySelector('[aria-label^="Remove"]'));
 

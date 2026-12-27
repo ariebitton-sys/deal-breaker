@@ -20,12 +20,13 @@ const cmpCount = (mgmt) => (mgmt.comps || []).length + cmpFiles(mgmt).length;
 // the average sale per square foot, and what it makes this house at its size
 // v135: the smaller the house, the more it sells for per square foot, so the value is the average of the prices after
 // each one is moved to this house's size (slAt; k is how much of a size difference shows up in the price).
+// v165: and to its bathrooms (c.mv: slBathBy, how much more or less this house sells for with its own).
 function cmpStats(comps, sqft, k = SL_SIZE) {
   const v = (comps || []).filter((c) => num(c.price) > 0 && num(c.sqft) > 0);
   if (!v.length) return null;
   const per = v.map((c) => num(c.price) / num(c.sqft));
   const mean = (x) => x.reduce((a, b) => a + b, 0) / x.length;
-  const at = num(sqft) > 0 ? v.map((c) => slAt(c.price, c.sqft, sqft, k)) : [];
+  const at = num(sqft) > 0 ? v.map((c) => slAt(c.price, c.sqft, sqft, k) * (c.mv || 1)) : [];
   const K = (x) => Math.round(x / 1000) * 1000;
   return { n: per.length, avg: mean(per), lo: Math.min(...per), hi: Math.max(...per), value: at.length ? K(mean(at)) : null, vlo: at.length ? K(Math.min(...at)) : null, vhi: at.length ? K(Math.max(...at)) : null };
 }
@@ -636,7 +637,28 @@ function CompAround({ place, lost, area, busy, retry, address, look, onLook }) {
 // every check of one comp, next to this house, with what each one takes off the match. rec: a sale from the state's record
 // that isn't counted yet; after: the facts that are of the house after the rehab (v163)
 const CMP_MEANS = `100% is a house that's the same in everything that's compared. What's different takes off by how much it matters, and what isn't known by what houses nearby usually lose on it.`;
-function CompChecks({ g, rec, after }) {
+// v165: how the comp's price got to what it says about this house, step by step, so that it can be checked. row: a comp as
+// CompsScreen graded it; aim: this house; size: its square feet, k: slSize
+function CompMoved({ row, aim, size, k }) {
+  const { c, f, mv, rule } = row;
+  const K = (v) => fmt(Math.round(v / 1000) * 1000);
+  const at = slAt(c.price, f.sqft, size, k);
+  if (!(at > 0) || (mv === 1 && Math.abs(num(f.sqft) / size - 1) <= 0.03)) return null;
+  const [lo, hi] = [num(aim.baths), num(f.baths)].sort((a, b) => a - b);
+  return (
+    <p className="cmp-ck-s cmp-ck-mv">
+      <b>{`${K(at * mv)} for this house`}</b>
+      {`: it sold for ${fmt(num(c.price))}. `}
+      {num(f.sqft) === size ? "It's the same size. " : `At ${size.toLocaleString("en-US")} sq ft and not ${num(f.sqft).toLocaleString("en-US")}, that's ${K(at)}. `}
+      {mv !== 1
+        ? `With ${num(aim.baths)} ${num(aim.baths) === 1 ? "bath" : "baths"} and not ${num(f.baths)}, it's ${slPct(mv)} ${mv > 1 ? "more" : "less"}: in ${rule.where} ${rule.n.toLocaleString("en-US")} sales show that ${hi} sell for ${slPct(slBathBy(rule, lo, hi))} more than ${lo}.`
+        : num(aim.baths) > 0 && !(num(f.baths) > 0)
+          ? "Its bathrooms aren't known, so its price isn't moved for them."
+          : ""}
+    </p>
+  );
+}
+function CompChecks({ g, rec, after, moved }) {
   const ic = { ok: "check", warn: "alert", bad: "x", na: "minus" };
   const less = [g.off ? `${g.off} for what's different` : "", g.un ? `${g.un} for what isn't known` : ""].filter(Boolean);
   return (
@@ -650,6 +672,7 @@ function CompChecks({ g, rec, after }) {
             ? `What isn't known takes off what houses nearby usually lose on it, so finding it out can move the match up or down.${rec ? " It counts only once you tick it." : ""}`
             : ""}
       </p>
+      {moved}
       <div className="cmp-ck-g">
         {g.items.map((i) => (
           <div key={i.k} className={"cmp-ck-i " + i.s} title={i.t || undefined}>
@@ -700,6 +723,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, 
   const changed = afDiff(me.facts, mgmt.compAfter).map((x) => x.k);
   const adds = mgmt.compAfter ? null : rehabAdds(rehab, me.facts);
   const size = num(aim.sqft);
+  const bathOf = slBath(aim.school);
   const roads = area && area.roads;
   const homeOn = homeAt && roads ? cmpOnRoad(homeAt, address, roads) : null;
   const busy = places.busy > 0 || around.busy;
@@ -724,7 +748,10 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, 
     // (v163: one ticked from the state's record has the size that was read in its listing, next to the recorded one)
     const rec = c.src === "rec" ? null : hit && num(hit.s.sqft) ? hit.s : pl && pl.house && num(pl.house.sqft) ? pl.house : null;
     const size2 = rec && num(c.sqft) > 0 && Math.abs(num(rec.sqft) / num(c.sqft) - 1) > 0.15 ? { v: num(rec.sqft), src: rec.src || 0 } : null;
-    return { c, f, x, hit, at, mi, g, where: w, twin, size2, used: cmpUsed(c, g, twin), worth: slAt(c.price, f.sqft, size, k), wait: first || (busy && !at) };
+    // v165: what its bathrooms add or take, by the sales in its school district
+    const rule = slBath(f.school || aim.school);
+    const mv = slBathBy(rule, f.baths, aim.baths);
+    return { c, f: { ...f, mv }, x, hit, at, mi, g, where: w, twin, size2, rule, mv, used: cmpUsed(c, g, twin), worth: slAt(c.price, f.sqft, size, k) * mv, wait: first || (busy && !at) };
   });
   // the best matches first (by date alone until every house is checked, so rows don't jump)
   const rows = graded
@@ -891,6 +918,13 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, 
       {((st && st.value) || recR) && (
         <p className="cmp-rule">
           {`Smaller houses sell for more per sq ft${rules && rules.pairs ? `: ${Math.round(rules.smaller_higher * 100)}% of the time, in ${rules.pairs.toLocaleString("en-US")} pairs of sales from one subdivision` : ""}. So in both estimates each sale's price is moved to this house's size before it counts.`}
+          {st && st.value && num(aim.baths) > 0 && (
+            <>
+              {` In your comps it's moved to this house's ${cmpN(num(aim.baths), "bathroom", "bathrooms")} too, by what houses sold for in ${bathOf.where}${bathOf.own ? "" : ", because this area has too few sales to measure"}: `}
+              <b>{`${slPct(slBathBy(bathOf, 1.5, 2))} more with 2 than with 1.5, and ${slPct(slBathBy(bathOf, 1.5, 3))} more with 3`}</b>
+              {` (${bathOf.n.toLocaleString("en-US")} sales). One whose bathrooms aren't known isn't moved for them.`}
+            </>
+          )}
         </p>
       )}
       <section
@@ -1052,7 +1086,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, 
                             )}
                             {far.some((x) => x.c.id === c.id) && (
                               <span className="cmp-no" title="Most of the comps come to about the same. Check this one: its size, its condition, or that it really is like this house">
-                                {`Far from the rest: ${fmt(Math.round(worth / 1000) * 1000)} at this size`}
+                                {`Far from the rest: ${fmt(Math.round(worth / 1000) * 1000)} for this house`}
                               </span>
                             )}
                             {hit && hit.same && c.src !== "rec" && (
@@ -1095,7 +1129,11 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, 
                               </button>
                             </span>
                           )}
-                          {size > 0 && num(c.price) > 0 && num(f.sqft) > 0 && Math.abs(num(f.sqft) / size - 1) > 0.03 && <span title="Its price moved to this house's size">{`${fmt(Math.round(slAt(c.price, f.sqft, size, k) / 1000) * 1000)} at this size`}</span>}
+                          {worth > 0 && (Math.abs(num(f.sqft) / size - 1) > 0.03 || r.mv !== 1) && (
+                            <span title={`Its price moved to this house's ${[Math.abs(num(f.sqft) / size - 1) > 0.03 && "size", r.mv !== 1 && "bathrooms"].filter(Boolean).join(" and ")}. Open its match to see how`}>
+                              {`${fmt(Math.round(worth / 1000) * 1000)} ${[Math.abs(num(f.sqft) / size - 1) > 0.03 && "at this size", r.mv !== 1 && `with ${cmpN(num(aim.baths), "bath", "baths")}`].filter(Boolean).join(", ")}`}
+                            </span>
+                          )}
                         </td>
                         <td className="num c-beds" data-l="Beds / baths">
                           {bare ? (
@@ -1132,7 +1170,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, 
                       {open === c.id && (
                         <tr className="cmp-ckr">
                           <td colSpan={9}>
-                            <CompChecks g={g} after={changed} />
+                            <CompChecks g={g} after={changed} moved={<CompMoved row={r} aim={aim} size={size} k={k} />} />
                           </td>
                         </tr>
                       )}

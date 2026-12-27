@@ -468,10 +468,13 @@ const cmpN = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // relied on. Outside the rules (over half a mile, over a year ago, another type) takes off 45% and more. With nothing known
 // it's 0%. Checked on 578,416 pairs of recorded sales, moved to one size: of those at 90% and up half were within 11% of
 // each other, in the 80s 16%, 70s 20%, 60s 25%, 50s 30%, under 50% 35% (fixed-up houses: 7, 14, 17, 20, 25 and 29).
+// v165: bathrooms take off the gap itself, as measured in the comp's school district (slBath: 1.5 against 2 is 1% to 5%, not
+// 10%), because the price is moved by it. They have no points, so they never leave a house out. Not known takes off 3%, what
+// a house nearby loses on it now (it was 8%); the distance, the date and the size took the rest, so nothing known is still 0%.
 const CMP_PCT = 0.7;
 const CMP_BIG = 10;
 const CMP_OUT = 45;
-const CMP_NA = { mi: 20, date: 20, sqft: 20, baths: 8, cond: 6, sub: 3, road: 3, beds: 3, base: 3, gar: 3, type: 2, style: 2, levels: 2, year: 2, school: 1, on: 1, lot: 1, water: 0, dom: 0 };
+const CMP_NA = { mi: 22, date: 21, sqft: 22, baths: 3, cond: 6, sub: 3, road: 3, beds: 3, base: 3, gar: 3, type: 2, style: 2, levels: 2, year: 2, school: 1, on: 1, lot: 1, water: 0, dom: 0 };
 const CMP_GOOD = 80; // green from here
 const CMP_LOW = 50; // gray under this
 // Years between two houses. The federal list knows only the middle year of a block, which can be far from the house's own
@@ -535,17 +538,24 @@ function cmpGrade(h, c, x) {
   if (!h.style || !c.style) add("style", "Style", h.style, c.style, "na");
   else if (h.style === c.style) add("style", "Style", h.style, c.style, "ok");
   else add("style", "Style", h.style, c.style, "warn", 8, `${c.style}, not ${h.style}`);
-  // big: takes off at least 10%. v154: a whole bathroom is, and so is 1.5 against 2, which can change the price a lot
-  const step = (k, l, a, b, word, pts, big = (n) => n >= 1.5) => {
+  // big: takes off at least 10%
+  const step = (k, l, a, b, word, pts) => {
     if (!both(a, b)) return add(k, l, a || "", b || "", "na");
     const d = Math.round((num(b) - num(a)) * 10) / 10;
     if (!d) return add(k, l, a, b, "ok");
     const n = Math.abs(d);
-    add(k, l, a, b, "warn", pts(n), `${n} ${word}${n === 1 || n === 0.5 ? "" : "s"} ${d > 0 ? "more" : "less"}`, big(n, Math.min(num(a), num(b)), Math.max(num(a), num(b))));
+    add(k, l, a, b, "warn", pts(n), `${n} ${word}${n === 1 || n === 0.5 ? "" : "s"} ${d > 0 ? "more" : "less"}`, n >= 1.5);
   };
   step("levels", "Levels", h.levels, c.levels, "level", (n) => (n < 1 ? 6 : 10));
   step("beds", "Bedrooms", h.beds, c.beds, "bedroom", (n) => (n < 2 ? 6 : 15));
-  step("baths", "Bathrooms", h.baths, c.baths, "bath", (n) => (n < 1 ? 10 : n < 1.5 ? 14 : 20), (n, lo, hi) => n >= 1 || (lo < 2 && hi >= 2));
+  // v165: by the gap the sales show, with no points
+  step("baths", "Bathrooms", h.baths, c.baths, "bath", () => 0);
+  const bath = out[out.length - 1];
+  if (bath.s === "warn") {
+    const by = slBathBy(slBath(c.school || h.school), h.baths, c.baths);
+    bath.m = Math.round((Math.max(by, 1 / by) - 1) * 100);
+    if (by !== 1) bath.t += " (price adjusted)";
+  }
   const bt = [cmpBaseText(h), cmpBaseText(c)];
   if (!h.base || !c.base) add("base", "Basement", bt[0], bt[1], "na");
   else if ((h.base === "none") !== (c.base === "none")) add("base", "Basement", bt[0], bt[1], "warn", 14, c.base === "none" ? "no basement" : "it has a basement", true);

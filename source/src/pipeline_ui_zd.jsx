@@ -216,7 +216,8 @@ function SaleCheck({ row, h, size, k, counted, onCount, onCancel }) {
   const typed = { ...f, ...(s.base === "none" ? { fin: "" } : {}) };
   const c = { ...s, ...typed, ...(num(f.sqft) !== num(s.sqft) ? { sqftBase: false } : {}) };
   const g2 = cmpGrade(h, c, x),
-    w2 = slAt(s.price, f.sqft, size, k);
+    mv = slBathBy(slBath(s.school || h.school), f.baths, h.baths), // v165: moved to this house's bathrooms too
+    w2 = slAt(s.price, f.sqft, size, k) * mv;
   const K = (v) => fmt(Math.round(v / 1000) * 1000);
   const need = [!(num(f.beds) > 0) && "bedrooms", !(num(f.baths) > 0) && "bathrooms", !(num(f.sqft) > 0) && "square feet"].filter(Boolean);
   const moved = g2.pct !== g.pct || Math.round(w2 / 1000) !== Math.round(worth / 1000);
@@ -247,7 +248,7 @@ function SaleCheck({ row, h, size, k, counted, onCount, onCancel }) {
             <>
               {". "}
               <b>{K(w2)}</b>
-              {` at this house's size${worth > 0 && K(worth) !== K(w2) ? `, was ${K(worth)}` : ""}`}
+              {` at this house's size${mv !== 1 ? " and bathrooms" : ""}${worth > 0 && K(worth) !== K(w2) ? `, was ${K(worth)}` : ""}`}
             </>
           )}
           .

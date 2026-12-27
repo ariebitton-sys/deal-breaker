@@ -45,6 +45,46 @@ function slSize(index, county) {
 // what a house that sold for price at sqft would sell for at another size
 const slAt = (price, sqft, to, k) => (num(price) > 0 && num(sqft) > 0 && num(to) > 0 ? num(price) * Math.pow(num(to) / num(sqft), k) : 0);
 
+// v165: what bathrooms are worth, by school district, so a comp's price is moved to this house's bathrooms too. (Arie, Dec 27,
+// 2026: a difference between 1.5 and 2 has to be backed by sales, in some areas there is a gap, and not a really big one.)
+// Measured with sales/baths.py on the recorded sales up to November 2026 and the state's house tables of 2025: each house
+// against others in its neighborhood and month, with the size, bedrooms, basement, garage, lot, age, condition and grade held
+// the same. [how many sales, then the log of the price against 1.5 bathrooms for 1, 1.5, 2, 2.5, 3, 3.5 and 4 or more].
+// A district's own number is pulled to the middle of the districts by how few its sales are; each is good to about 3%.
+// all: the four counties together, for a district with too few houses of 1.5 bathrooms, and for anywhere else.
+const SL_BATH = {
+  all: [47938, -0.0233, 0, 0.0443, 0.0719, 0.0941, 0.1026, 0.1654],
+  Brownsburg: [1535, -0.0247, 0, 0.0443, 0.0563, 0.074, 0.0793, 0.1295],
+  "Carmel Clay Schools": [2542, -0.0247, 0, 0.0424, 0.062, 0.079, 0.0913, 0.1346],
+  "Center Grove": [1747, -0.0247, 0, 0.0454, 0.0718, 0.0888, 0.0971, 0.1334],
+  "Clark-Pleasant": [1457, -0.0247, 0, 0.0405, 0.0498, 0.0687, 0.072, 0.1307],
+  Danville: [784, -0.0247, 0, 0.0353, 0.0607, 0.0807, 0.095, 0.1345],
+  "Decatur Township": [1116, -0.0247, 0, 0.0442, 0.0609, 0.0778, 0.088, 0.1338],
+  Franklin: [891, -0.0247, 0, 0.0455, 0.0664, 0.0975, 0.1105, 0.1338],
+  "Franklin Township": [2194, -0.0247, 0, 0.0489, 0.0616, 0.0835, 0.0874, 0.1365],
+  Greenwood: [581, -0.0247, 0, 0.0329, 0.0602, 0.08, 0.0863, 0.1338],
+  "Indianapolis Public Schools": [9112, -0.0247, 0, 0.0344, 0.0706, 0.084, 0.098, 0.1359],
+  "Lawrence Township": [2800, -0.0247, 0, 0.0167, 0.048, 0.0691, 0.0745, 0.1358],
+  "Noblesville Schools": [2379, -0.0247, 0, 0.0478, 0.0677, 0.0876, 0.093, 0.1344],
+  "Perry Township": [2635, -0.0247, 0, 0.0108, 0.0333, 0.0607, 0.0761, 0.1338],
+  "Pike Township": [1551, -0.0247, 0, 0.039, 0.0517, 0.0817, 0.0817, 0.1309],
+  Plainfield: [816, -0.0247, 0, 0.0285, 0.0604, 0.0811, 0.0811, 0.132],
+  "Warren Township": [1791, -0.0247, 0, 0.0406, 0.0634, 0.08, 0.088, 0.1338],
+  "Washington Township": [1853, -0.0247, 0, 0.0501, 0.0695, 0.0896, 0.098, 0.1375],
+  "Wayne Township": [1700, -0.0247, 0, 0.0306, 0.0513, 0.0757, 0.088, 0.1338],
+};
+const SL_BATH_N = [1, 1.5, 2, 2.5, 3, 3.5, 4];
+// → { n, v, own: whether it was measured in this very district, where: in words }
+function slBath(school) {
+  const k = Object.keys(SL_BATH).find((x) => x !== "all" && prUp(x) === prUp(cmpSchool(school)));
+  const [n, ...v] = SL_BATH[k || "all"];
+  return { n, v, own: !!k, where: k || "the four counties around Indianapolis" };
+}
+const slBathAt = (rule, b) => rule.v[SL_BATH_N.indexOf(Math.max(1, Math.min(4, Math.round(num(b) * 2) / 2)))];
+// how many times more a house sells for with "to" bathrooms than with "from"; 1 when either isn't known
+const slBathBy = (rule, from, to) => (num(from) > 0 && num(to) > 0 ? Math.exp(slBathAt(rule, to) - slBathAt(rule, from)) : 1);
+const slPct = (x) => `${(Math.abs(x - 1) * 100).toFixed(1).replace(/\.0$/, "")}%`;
+
 // ---------- the county's house record, in the app's words ----------
 // a: [year, living area, first level, upper levels, finished half story or attic, basement, finished basement, garage kind,
 // garage area, source]. Source 0: Marion County, June 2009. 1: Hamilton County, current. 2: the National Structure Inventory
