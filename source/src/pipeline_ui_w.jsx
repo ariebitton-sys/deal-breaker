@@ -334,14 +334,14 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
         <span>
           <i className="home" /> This house
         </span>
-        {["strong", "fair", "weak"].filter((v) => rows.some((r) => r.g.v === v)).map((v) => (
+        {["strong", "fair", "weak"].filter((v) => rows.some((r) => r.g.v === v) || (sales || []).some((r) => r.g.v === v)).map((v) => (
           <span key={v}>
             <i className={"sold v-" + v} /> {CMP_V[v]}
           </span>
         ))}
         {(sales || []).length > 0 && (
           <span>
-            <i className="rec" /> From the state's record, not counted
+            <i className={"rec v-" + sales[0].g.v} /> Paler: from the state's record, not counted
           </span>
         )}
         {homeAt && (
@@ -356,7 +356,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
         )}
         {area && (area.rail || []).length > 0 && (
           <span>
-            <i className="rail" /> Railroad
+            <i className="track" /> Railroad
           </span>
         )}
         {far > 0 && <em>{`${cmpN(far, "house is", "houses are")} farther away: zoom out to see ${far === 1 ? "it" : "them"}`}</em>}
@@ -375,7 +375,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
 const CMP_BLANK = { address: "", price: 0, date: "", sqft: 0, beds: 0, baths: 0, year: 0, url: "", note: "", type: "", style: "", levels: "", base: "", fin: "", gar: "", garKind: "", lot: 0, dom: 0, cond: "" };
 // the facts a comp and this house share
 function CompFacts({ f, set, hint }) {
-  const ph = (k, list) => (hint && hint[k] ? (list ? cmpLabel(list, hint[k]) : String(hint[k])) : "Not known");
+  const ph = (k, list) => (hint && hint[k] ? `Found: ${list ? cmpLabel(list, hint[k]) : hint[k]}` : "Not known");
   return (
     <>
       <SelectIn label="Style" value={f.style} onChange={set("style")} options={CMP_STYLES} placeholder={ph("style")} />

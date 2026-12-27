@@ -111,15 +111,16 @@ function AfterForm({ today, after, onSave, onCancel }) {
     onSave(out);
   };
   const base = f.base || today.base;
+  const now = (k, list) => (today[k] ? `As today: ${cmpLabel(list, today[k]) || today[k]}` : "Not known");
   return (
     <div className="cmp-form cmp-af-f" role="group" aria-label="The house after the rehab" onKeyDown={(e) => (e.key === "Escape" ? onCancel() : e.key === "Enter" && e.target.tagName === "INPUT" ? save() : null)}>
       <div className="cmp-form-g">
         <Field label="Beds" value={num(f.beds)} onChange={set("beds")} />
         <Field label="Baths" value={num(f.baths)} onChange={set("baths")} step={0.5} />
         <Field label="Square feet" value={num(f.sqft)} onChange={set("sqft")} step={50} />
-        <SelectIn label="Garage" value={f.gar} onChange={set("gar")} options={CMP_GAR} placeholder={today.gar ? cmpLabel(CMP_GAR, today.gar) || "As it is" : "Not known"} />
-        <SelectIn label="Basement" value={f.base} onChange={set("base")} options={CMP_BASE} placeholder={today.base ? cmpLabel(CMP_BASE, today.base) : "Not known"} />
-        {base !== "none" && <SelectIn label="Basement finished" value={f.fin} onChange={set("fin")} options={CMP_FIN} placeholder={today.fin ? cmpLabel(CMP_FIN, today.fin) : "Not known"} />}
+        <SelectIn label="Garage" value={f.gar} onChange={set("gar")} options={CMP_GAR} placeholder={now("gar", CMP_GAR)} />
+        <SelectIn label="Basement" value={f.base} onChange={set("base")} options={CMP_BASE} placeholder={now("base", CMP_BASE)} />
+        {base !== "none" && <SelectIn label="Basement finished" value={f.fin} onChange={set("fin")} options={CMP_FIN} placeholder={now("fin", CMP_FIN)} />}
       </div>
       <div className="cmp-form-a">
         <span>Only the comps use it. The other screens and the Investor brief keep the house as it is today.</span>
@@ -219,6 +220,8 @@ function SaleCheck({ row, h, size, k, counted, onCount, onCancel }) {
   const K = (v) => fmt(Math.round(v / 1000) * 1000);
   const need = [!(num(f.beds) > 0) && "bedrooms", !(num(f.baths) > 0) && "bathrooms", !(num(f.sqft) > 0) && "square feet"].filter(Boolean);
   const moved = g2.pct !== g.pct || Math.round(w2 / 1000) !== Math.round(worth / 1000);
+  // what's typed can't move the match while the same fact isn't known for this house
+  const unknown = [!(num(h.beds) > 0) && "bedrooms", !(num(h.baths) > 0) && "bathrooms"].filter(Boolean);
   const save = () => !need.length && onCount(typed, g2);
   return (
     <div className="cmp-form cmp-chk" onKeyDown={(e) => (e.key === "Escape" ? onCancel() : e.key === "Enter" && e.target.tagName === "INPUT" ? save() : null)}>
@@ -248,6 +251,11 @@ function SaleCheck({ row, h, size, k, counted, onCount, onCancel }) {
             </>
           )}
           .
+        </p>
+      )}
+      {!moved && !need.length && (
+        <p className="cmp-chk-r" role="status">
+          {`The match stays ${g.pct}%.${unknown.length ? ` The ${listAnd(unknown)} of this house aren't known, so they can't be compared.` : ""}`}
         </p>
       )}
       <div className="cmp-form-a">

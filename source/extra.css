@@ -2977,7 +2977,7 @@ button.ib-btn:disabled{opacity:.45;cursor:default}
 .cmp-map .dmap-legend i.sold.v-fair{background:#B45309}
 .cmp-map .dmap-legend i.sold.v-weak{background:#64748B}
 .cmp-map .dmap-legend i.road{width:18px;height:5px;border-radius:3px;background:#EA580C;opacity:.55;box-shadow:none}
-.cmp-map .dmap-legend i.rail{width:18px;height:0;border-radius:0;background:none;border-top:2px dashed #334155;box-shadow:none}
+.cmp-map .dmap-legend i.track{width:18px;height:0;border-radius:0;background:none;border-top:2px dashed #334155;box-shadow:none}
 .cmp-map .dmap-legend i.ring{background:none;border:1.5px dashed #0B1F3A;box-shadow:none;width:12px;height:12px;box-sizing:border-box}
 .leaflet-marker-icon.cmp-pin{display:flex;align-items:center;gap:5px;width:max-content;height:24px;padding:0 9px 0 3px;border-radius:999px;border:2px solid #fff;box-sizing:border-box;box-shadow:0 2px 8px rgba(11,31,58,.35);color:#fff;font:700 calc(13px*var(--fs,1))/1 Inter,Heebo,sans-serif;white-space:nowrap}
 .cmp-pin.sold{background:#0F766E}
@@ -4070,3 +4070,6 @@ body.prt-on>*:not(.prt){display:none!important}
 .cmp-af .link-btn{font-size:calc(14px*var(--fs,1))}
 @media (max-width:1180px){.cmp-chk .cmp-form-g{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:640px){.cmp-t .cmp-chkb,.cmp-af .link-btn,.cmp-aft-h .link-btn,.cmp-recn .cmp-more{min-height:38px}.cmp-t td.c-size{min-width:0}.cmp-chk .cmp-form-g{grid-template-columns:repeat(2,minmax(0,1fr))}.cmp-form-a{flex-wrap:wrap}.cmp-kn i{white-space:normal}.cmp-t tr[data-comp]:not(.cmp-off)>td:first-child{box-shadow:none}.cmp-t tr[data-comp]:not(.cmp-off){box-shadow:inset 3px 0 0 #0F766E}}
+/* v164: the map's signs are what's on the map */
+.cmp-map .dmap-legend i.rec.v-fair{background:rgba(180,83,9,.35);border-color:#B45309}
+.cmp-map .dmap-legend i.rec.v-weak{background:rgba(100,116,139,.15);border-color:#64748B}
