@@ -45,9 +45,17 @@ const iOf = (amt, days) => (amt * rate * days) / 365;
   const card = () => doc.querySelector(".fin-card");
   const w = () => doc.querySelector(".fin-w");
   const hero = (k) => [...w().querySelectorAll(".xw-hero > div")].find((d) => d.querySelector("span").textContent === k).querySelector("b").textContent;
-  const loanFrom = async (l) => {
-    if (!doc.querySelector('[aria-label="Purchase loan from"]')) await click([...doc.querySelectorAll("section.grp")].find((x) => x.querySelector(".grp-title").textContent === "Financing").querySelector(".grp-head"));
-    return [...doc.querySelector('[aria-label="Purchase loan from"]').querySelectorAll("button")].find((b) => b.textContent === l);
+  // v160: the analysis's Financing section: the lender, the investor and Kappa side by side
+  const source = async (n) => {
+    const g = () => [...doc.querySelectorAll("section.grp")].find((x) => x.querySelector(".grp-title").textContent === "Financing");
+    if (!g().querySelector(".fund")) await click(g().querySelector(".grp-head"));
+    return g().querySelector(`[data-src="${n}"]`);
+  };
+  const amount = async (n, v) => {
+    const x = (await source(n)).querySelector(".fin-in input");
+    await setVal(x, String(v));
+    x.dispatchEvent(new t.win.FocusEvent("focusout", { bubbles: true }));
+    await settle(3);
   };
 
   console.log("1. Kappa internal loan in the analysis: the card follows the money spent");
@@ -82,26 +90,38 @@ const iOf = (amt, days) => (amt * rate * days) / 365;
   let s = saved();
   assert(s.mgmt.financing.investors[0].date === day(-2) && !s.mgmt.financing.lender, "saved: the investor's date; the loan still follows the analysis");
 
-  console.log("3. Switching the analysis");
+  console.log("3. Another lender in the analysis, and Kappa again");
   await click(nav(/^Flip analysis/));
-  await click(await loanFrom("Outside lender"));
+  assert((await source("lender")).querySelector(".fin-in input").value === "0" && (await source("kappa")).querySelector(".fin-in input").value === "232,675", "set up before v160 with Kappa's own purchase loan: no outside lender, and all of it is Kappa's");
+  await amount("lender", 132675);
+  assert((await source("kappa")).querySelector(".fin-in input").value === "85,000" && (await source("kappa")).querySelector(".fund-r input").checked, "an outside lender pays for the house: Kappa takes the rest, $85,000");
   await click(nav(/^Expenses/));
   assert(!/Kappa internal loan/.test(card().textContent) && card().textContent.includes(`$132,675 since ${mmdd(day(-7))}`), "outside lender: the note from closing again");
+  await click(nav(/^Flip analysis/));
+  await amount("lender", 0);
+  await click(nav(/^Expenses/));
+  assert(/Kappa internal loan/.test(card().textContent) && card().textContent.includes(`$135,000 spent on ${mmdd(day(-7))}`), "with no lender, and Kappa paying part of the purchase, the loan is Kappa's");
+  await sleep(1700);
+  await settle(6);
+  s = saved();
+  assert(s.purchaseLender === "lender" && s.loanOnPurchasePct === 0 && s.fundAuto === "kappa" && !s.mgmt.financing.lender, "saved: nothing from an outside lender, Kappa takes the rest; no terms were entered");
+  // the terms entered on the Financing card are the real ones: the analysis doesn't change them
   await click(card().querySelector(".dcard-link"));
-  await click(w().querySelector('[aria-label="Lender name"]'));
+  const type = w().querySelector('[aria-label="Loan type"]');
+  await setVal(type, "lender");
   const nm = w().querySelector('[aria-label="Lender name"]');
   await setVal(nm, "Bridge Capital");
   nm.dispatchEvent(new t.win.FocusEvent("focusout", { bubbles: true }));
   await settle(3);
   await click(btn("Done", w()));
   await click(nav(/^Flip analysis/));
-  await click(await loanFrom("Kappa internal loan"));
+  await amount("lender", 50000);
+  await amount("lender", 0);
   await click(nav(/^Expenses/));
-  assert(/Kappa internal loan/.test(card().textContent) && card().textContent.includes(`$135,000 spent on ${mmdd(day(-7))}`), "entered terms follow the analysis back to Kappa internal loan");
   await sleep(1700);
   await settle(6);
   s = saved();
-  assert(s.purchaseLender === "kappa" && s.mgmt.financing.lender.kind === "kappa" && s.mgmt.financing.lender.name === "Kappa internal loan", "saved: purchaseLender kappa; the loan's kind and name");
+  assert(/Bridge Capital/.test(card().textContent) && s.mgmt.financing.lender.kind === "lender" && s.mgmt.financing.lender.name === "Bridge Capital", "terms entered on the Financing card stay as entered, whatever the analysis says");
   assert(!t.errors.length, "no errors " + t.errors.join(" | "));
   console.log("\nALL KAPPA LOAN TESTS PASSED");
   process.exit(0);

@@ -318,7 +318,7 @@ function Group({ id, title, sub, total, totalTone, actions, children }) {
 }
 
 // ---------- Underwriting: results rail ----------
-function ResultsRail({ deal, graded, m, mao, purchase, arv, investorAmount, sqft, gradeRef, onGradeHover }) {
+function ResultsRail({ deal, graded, m, mao, purchase, arv, sqft, gradeRef, onGradeHover }) {
   const [more, setMore] = useState(false);
   const inc = deal.incomplete;
   const parts = [
@@ -379,7 +379,7 @@ function ResultsRail({ deal, graded, m, mao, purchase, arv, investorAmount, sqft
           <em>{inc ? "" : mao.walk != null ? `walk away above ${fmtK(mao.walk)}` : "no price works"}</em>
         </div>
         {/* v151: with what Kappa lends the deal, on a line of its own */}
-        <div className={!inc && m.kappaLoan > 0 ? "rail-kc" : ""} title="Kappa's money in the deal: what Kappa lends it (the internal rehab loan, and the purchase loan when Kappa is the lender), and the rest out of pocket: interest, draw fees, holding, the project manager and any closing gap the investor doesn't cover.">
+        <div className={!inc && m.kappaLoan > 0 ? "rail-kc" : ""} title="Kappa's money in the deal: what Kappa lends it (its part in the Financing section), and the rest out of pocket: interest, draw fees, holding, the project manager and any closing gap the investor doesn't cover.">
           <span>Kappa cash</span>
           <b>{inc ? "—" : fmt(m.kappaCash)}</b>
           {!inc && m.kappaLoan > 0 ? (
@@ -427,8 +427,10 @@ function ResultsRail({ deal, graded, m, mao, purchase, arv, investorAmount, sqft
       {more && (
         <div className="rail-extra">
           <LR label="Total project cost" value={fmt(m.totalCosts)} />
-          <LR label="Loan amount" value={fmt(m.loanAmount)} />
-          <LR label="Investor capital" value={fmt(investorAmount)} />
+          {/* v160: the three sources by the names and amounts of the Financing section */}
+          {FUND_KEYS.map((k) => (
+            <LR key={k} label={`${FUND_LOOK[k].name}'s money`} value={fmt(m.fund[k])} />
+          ))}
           <LR label="Investor return" value={fmt(m.investorInterest)} />
           <LR
             label="Cash-on-cash (annual)"

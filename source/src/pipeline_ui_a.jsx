@@ -295,7 +295,7 @@ const acceptedOffer = (offers) => (offers || []).filter((o) => o.status === "Acc
 
 // ---------- Stage transition modal ----------
 function TransitionModal({ kind, ctx, onConfirm, onClose }) {
-  const { mgmt, purchase, arv, holdMonths, m, actuals, stage, preview, rehabFunding, intRateRehab, intRatePurchase, inputs } = ctx;
+  const { mgmt, purchase, arv, holdMonths, m, actuals, stage, preview, rehabFunding, intRatePurchase, inputs } = ctx;
   const t = todayISO();
   const hasTag = (tag) => (actuals || []).some((a) => a.tag === tag);
   // v151: the loan as entered on the Financing card (else the plan's). When Kappa is the lender it pays for everything
@@ -303,6 +303,9 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   const saleL = finLenderOf(mgmt.financing || {}, inputs || {}, m, mgmt);
   const saleInv = finInvestorsOf(mgmt.financing || {}, inputs || {}, m, mgmt);
   const kappaLender = saleL.kind === "kappa";
+  // what Kappa lends beside another lender: the rehab, and the part of the purchase it pays
+  const inRehab = rehabFunding === "draws" ? 0 : m.loanAmountRehab || 0;
+  const kappaLends = inRehab + num(m.fund && m.fund.more);
   const loanAt = (date) => finPosition(saleL, saleInv, mgmt.draws, date, finSpend(actuals));
   const [f, setF] = useState(() => {
     switch (kind) {
@@ -366,7 +369,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           investorAmt: Math.round(invRet),
           addKappaInt: kappaLender && !hasTag("kappa_loan_interest"),
           kappaIntAmt: null,
-          addRehabInt: !kappaLender && rehabFunding !== "draws" && !hasTag("rehab_loan_interest") && m.loanAmountRehab > 0,
+          addRehabInt: !kappaLender && !hasTag("rehab_loan_interest") && kappaLends > 0,
           rehabIntAmt: null,
           addPurchInt: false,
           purchIntAmt: null,
@@ -388,8 +391,10 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   const heldMonths = kind === "sold" ? monthsBetween(heldFrom, f.saleDate) : null;
   // v151: Kappa's rehab loan is what the rehab really cost (its share of the plan's), not the estimate
   const rehabIn = sumActuals(actuals, "Rehab / Construction");
-  const rehabLoan = rehabIn > 0 && m.repair > 0 ? rehabIn * ((m.loanAmountRehab || 0) / m.repair) : m.loanAmountRehab || 0;
-  const autoRehabInt = heldMonths != null ? Math.round((rehabLoan * intRateRehab) / 12 * Math.max(0, heldMonths)) : 0;
+  // v160: with its part of the purchase, when the plan has one
+  const rehabLoan = (rehabIn > 0 && m.repair > 0 ? rehabIn * (inRehab / m.repair) : inRehab) + num(m.fund && m.fund.more);
+  const kappaRate = fundKappaRate(inputs);
+  const autoRehabInt = heldMonths != null ? Math.round((rehabLoan * kappaRate) / 12 * Math.max(0, heldMonths)) : 0;
   const loanSale = kind === "sold" && f.saleDate ? loanAt(f.saleDate) : null;
   const autoPurchInt = saleL.real && loanSale ? Math.round(loanSale.interestDue) : heldMonths != null ? Math.round(((m.loanAmountPurchase || 0) * intRatePurchase) / 12 * Math.max(0, heldMonths)) : 0;
   const autoKappaInt = kappaLender && loanSale ? Math.round(loanSale.interestDue) : 0;
@@ -537,9 +542,9 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
             {hasTag("kappa_loan_interest") ? " — already logged" : ""}
           </CheckRow>
         )}
-        {!kappaLender && rehabFunding !== "draws" && m.loanAmountRehab > 0 && (
+        {!kappaLender && kappaLends > 0 && (
           <CheckRow checked={f.addRehabInt} onChange={set("addRehabInt")} disabled={hasTag("rehab_loan_interest")}>
-            Log internal rehab-loan interest {fmt(rehabIntAmt)} — {fmt(rehabLoan)} at {(intRateRehab * 100).toFixed(2).replace(/\.?0+$/, "")}% for{" "}
+            Log {num(m.fund && m.fund.more) > 0 ? "the interest on Kappa's loan" : "internal rehab-loan interest"} {fmt(rehabIntAmt)} — {fmt(rehabLoan)} at {(kappaRate * 100).toFixed(2).replace(/\.?0+$/, "")}% for{" "}
             {heldMonths != null ? heldMonths.toFixed(1) : "?"} months{hasTag("rehab_loan_interest") ? " — already logged" : ""}
           </CheckRow>
         )}

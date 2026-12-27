@@ -2158,9 +2158,16 @@ function calcDeal(i) {
     h = i.holdMonths || 0,
     arv = i.arv || 0,
     points = i.points || 0;
-  const loanAmountPurchase = purchase * i.loanOnPurchasePct;
-  const loanAmountRehab = repair * i.loanOnRehabPct;
-  const loanAmount = loanAmountPurchase + loanAmountRehab;
+  const totalBuying = sumTxnPure(i.buyTxn, purchase, BUY_TYPE_OVERRIDES);
+  const totalSelling = sumTxnPure(i.sellTxn, arv);
+  // v160: what it takes to start the deal, and who brings it: the lender, the investor and Kappa (fundSplit). fund.more is
+  // Kappa's money beyond the rehab, lent at the same rate for the whole hold
+  const need = purchase + repair + totalBuying + points;
+  const fund = fundSplit(i, need);
+  const loanAmountPurchase = fund.onPrice;
+  const loanAmountRehab = fund.onRehab;
+  const loanAmount = loanAmountPurchase + loanAmountRehab + fund.more;
+  const interestMore = ((fund.more * fundKappaRate(i)) / 12) * h || 0;
   const interestPurchase = ((loanAmountPurchase * i.intRatePurchase) / 12) * h;
   // Rehab funding: "internal" = Kappa internal loan advanced in full at closing (interest on the full
   // amount for the whole hold). "draws" = lender reimburses in N equal draws spread over the rehab
@@ -2171,12 +2178,8 @@ function calcDeal(i) {
   const rehabMonthsOutstanding = isDraws ? Math.max(0, h - (drawMonths * (drawCount + 1)) / (2 * drawCount)) : h;
   const interestRehab = ((loanAmountRehab * i.intRateRehab) / 12) * rehabMonthsOutstanding;
   const drawFees = isDraws && loanAmountRehab > 0 ? drawCount * (i.drawFee || 0) : 0;
-  const interest = interestPurchase + interestRehab;
-  const totalBuying = sumTxnPure(i.buyTxn, purchase, BUY_TYPE_OVERRIDES);
-  const totalSelling = sumTxnPure(i.sellTxn, arv);
-  // Investor funds everything due at closing that the lender doesn't: down payment, closing costs
-  // and lender fees/points (rehab is covered by the internal loan or the lender's draws).
-  const investorAmount = i.investorAuto ? Math.max(0, purchase + repair + totalBuying + points - loanAmount) : i.investorAmount || 0;
+  const interest = interestPurchase + interestRehab + interestMore;
+  const investorAmount = fund.investor;
   const investorInterest = investorAmount * i.investorRate;
   const totalFinancing = points + interest + investorInterest + drawFees;
   const totalMonthlyHold =
@@ -2193,10 +2196,10 @@ function calcDeal(i) {
   const pmFee = pmFeeOf(i.pm, repair);
   const totalCosts = purchase + repair + totalFinancing + totalHolding + totalBuying + totalSelling + pmFee;
   const netProfit = arv - totalCosts;
-  const cashIn = Math.max(0, purchase + repair + totalBuying + points - loanAmount - investorAmount) + interest + drawFees + totalHolding + pmFee;
+  const cashIn = fund.cash + interest + drawFees + totalHolding + pmFee;
   // v151: Kappa's money in the deal is that, and what Kappa itself lends: the internal rehab loan, and the purchase loan
   // when Kappa is the lender. The cash-on-cash return is on all of it (it was on the out-of-pocket part alone: 400% a year)
-  const kappaLoan = (isDraws ? 0 : loanAmountRehab) + (i.purchaseLender === "kappa" ? loanAmountPurchase : 0);
+  const kappaLoan = (isDraws ? 0 : loanAmountRehab) + (i.purchaseLender === "kappa" ? loanAmountPurchase : 0) + fund.more;
   const kappaCash = cashIn + kappaLoan;
   const roi = totalCosts > 0 ? netProfit / totalCosts : NaN;
   return {
@@ -2208,12 +2211,14 @@ function calcDeal(i) {
     interest,
     interestPurchase,
     interestRehab,
+    interestMore,
+    fund,
     drawFees,
     drawAmount: isDraws ? loanAmountRehab / drawCount : 0,
     rehabMonthsOutstanding,
     investorAmount,
     investorInterest,
-    monthlyInterest: ((loanAmountPurchase * i.intRatePurchase) / 12) + ((loanAmountRehab * i.intRateRehab) / 12),
+    monthlyInterest: ((loanAmountPurchase * i.intRatePurchase) / 12) + ((loanAmountRehab * i.intRateRehab) / 12) + ((fund.more * fundKappaRate(i)) / 12 || 0),
     totalFinancing,
     totalMonthlyHold,
     totalHolding,
@@ -2519,6 +2524,7 @@ function App() {
   const [investorAmount, setInvestorAmount] = useState(0);
   const [investorAuto, setInvestorAuto] = useState(true);
   const autoInvRef = useRef(0); // v150: what the automatic amount comes to now
+  const autoFundRef = useRef({}); // v160: and the lender's or Kappa's part, when it's the one that takes the rest
   const [investorRate, setInvestorRate] = useState(0.09);
   const [analysisDate, setAnalysisDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [cmaFiles, setCmaFiles] = useState([]);
@@ -2541,6 +2547,11 @@ function App() {
   const [drawCount, setDrawCount] = useState(DEFAULTS.drawCount);
   const [drawMonths, setDrawMonths] = useState(DEFAULTS.drawMonths);
   const [drawFee, setDrawFee] = useState(DEFAULTS.drawFee);
+  // v160: who takes the rest of the money when it isn't the investor, Kappa's money when it was typed, and its rate when
+  // the lender pays the rehab (fundSplit)
+  const [fundAuto, setFundAuto] = useState(DEFAULTS.fundAuto);
+  const [kappaAmount, setKappaAmount] = useState(DEFAULTS.kappaAmount);
+  const [kappaRate, setKappaRate] = useState(DEFAULTS.kappaRate);
   const [pm, setPm] = useState(DEFAULTS.pm);
   const [transition, setTransition] = useState(null);
   const [aiModal, setAiModal] = useState(null); // {kind:'closing'|'sow'|'contract'|'invoice', side, origin, existing, targetPk}
@@ -2608,6 +2619,14 @@ function App() {
   const trailRef = useRef([]); // the saves in the version this deal was opened or last saved as
   const chainRef = useRef([]); // this window's last saves of it that may still be written over: [{ id, prev, base, at }]
   const lookRef = useRef(null);
+  // a save is over once the screen shows what was written (the activity line, the other person's changes): a save that
+  // was waiting for it could start from the screen before that, and write the deal without them
+  const rendersRef = useRef(0);
+  rendersRef.current++;
+  const wroteRef = useRef(-1); // the render that was on the screen when a save ended
+  const onScreen = async () => {
+    for (let n = 0; n < 50 && wroteRef.current === rendersRef.current; n++) await new Promise((r) => setTimeout(r, 10));
+  };
   const rebaseRef = useRef(false); // take the base from the screen once a loaded version is shown (defaults filled in)
   const getStateRef = useRef(null);
   const teamNamesRef = useRef({});
@@ -3435,6 +3454,7 @@ function App() {
           markClean();
         } else applyState(mergeDeal(data0, now, written).data);
       }
+      wroteRef.current = rendersRef.current;
       if (result.mergedBy && result.mergedBy !== me.email) {
         const note = `↻ Merged with ${whoName(result.mergedBy, teamNamesRef.current)}'s changes`;
         setDriveMsg(note);
@@ -3529,6 +3549,9 @@ function App() {
     setDrawCount(DEFAULTS.drawCount);
     setDrawMonths(DEFAULTS.drawMonths);
     setDrawFee(DEFAULTS.drawFee);
+    setFundAuto(DEFAULTS.fundAuto);
+    setKappaAmount(DEFAULTS.kappaAmount);
+    setKappaRate(DEFAULTS.kappaRate);
     setPm(DEFAULTS.pm);
   };
   const clearDeal = () => {
@@ -3624,6 +3647,7 @@ function App() {
     try {
       await doSaveRef.current(accessTokenRef.current || accessToken, { cb });
     } finally {
+      await onScreen();
       savingRef.current = false;
       saveCountRef.current++;
     }
@@ -3638,7 +3662,7 @@ function App() {
     repairs,
     useRepairBuilder,
     manualRepair,
-    loanOnPurchasePct,
+    loanOnPurchasePct: !investorAuto && fundAuto === "lender" && autoFundRef.current.price != null ? autoFundRef.current.price : loanOnPurchasePct,
     loanOnRehabPct,
     intRatePurchase,
     intRateRehab,
@@ -3670,6 +3694,9 @@ function App() {
     drawCount,
     drawMonths,
     drawFee,
+    fundAuto: investorAuto ? "" : fundAuto,
+    kappaAmount: !investorAuto && fundAuto === "kappa" && autoFundRef.current.kappa != null ? autoFundRef.current.kappa : kappaAmount,
+    kappaRate,
     pm,
     schema: 2,
     savedBy: userEmail || "",
@@ -3719,6 +3746,9 @@ function App() {
     setDrawCount(d.drawCount !== undefined ? d.drawCount : DEFAULTS.drawCount);
     setDrawMonths(d.drawMonths !== undefined ? d.drawMonths : DEFAULTS.drawMonths);
     setDrawFee(d.drawFee !== undefined ? d.drawFee : DEFAULTS.drawFee);
+    setFundAuto(d.fundAuto || DEFAULTS.fundAuto);
+    setKappaAmount(d.kappaAmount !== undefined ? d.kappaAmount : DEFAULTS.kappaAmount);
+    setKappaRate(d.kappaRate !== undefined ? d.kappaRate : DEFAULTS.kappaRate);
     setPm(d.pm && typeof d.pm === "object" ? d.pm : DEFAULTS.pm);
   };
   getStateRef.current = getState;
@@ -3726,7 +3756,7 @@ function App() {
     ...getState(),
     savedAt: undefined,
     savedBy: undefined,
-    investorAmount: investorAuto ? null : investorAmount,
+    ...fundTyped({ investorAuto, fundAuto, investorAmount, loanOnPurchasePct, kappaAmount }),
   });
   // ---- v147: Undo / Redo for every change (see pipeline_ui_z.jsx) ----
   // A deal applied from outside (opened, another person's save, the save's own log line) isn't a step: the history
@@ -3953,7 +3983,8 @@ function App() {
       const key = String(e.key).toLowerCase();
       if (key !== "z" && key !== "y") return;
       const tag = (e.target && e.target.tagName) || "";
-      if (/INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable)) return;
+      const noText = tag === "INPUT" && /^(range|checkbox|radio)$/.test(e.target.type); // v160: a slider that was just moved
+      if ((/INPUT|TEXTAREA|SELECT/.test(tag) && !noText) || (e.target && e.target.isContentEditable)) return;
       e.preventDefault();
       if (key === "y" || e.shiftKey) histApi.redo();
       else histApi.undo();
@@ -3997,6 +4028,7 @@ function App() {
     try {
       return await doSaveRef.current(accessTokenRef.current, { auto: true });
     } finally {
+      await onScreen();
       savingRef.current = false;
       saveCountRef.current++;
     }
@@ -4418,6 +4450,7 @@ function App() {
     try {
       return await doSaveRef.current(accessTokenRef.current, {});
     } finally {
+      await onScreen();
       savingRef.current = false;
       saveCountRef.current++;
     }
@@ -4471,6 +4504,9 @@ function App() {
     drawCount,
     drawMonths,
     drawFee,
+    fundAuto,
+    kappaAmount,
+    kappaRate,
     pm,
     arv,
     purchase,
@@ -4525,6 +4561,9 @@ function App() {
       drawCount,
       drawMonths,
       drawFee,
+      fundAuto,
+      kappaAmount,
+      kappaRate,
       pm,
     ],
   );
@@ -4532,6 +4571,7 @@ function App() {
   // information; investorAmount holds what was typed by hand and nothing else sets it. It used to be set from here, and
   // on a page refresh that ran before the deal was back on screen: a typed amount became the blank deal's $1,200.
   autoInvRef.current = m.investorAmount;
+  autoFundRef.current = { price: purchase > 0 ? m.fund.onPrice / purchase : null, kappa: Math.round(m.fund.kappa) };
   useEffect(() => {
     const lost = investorLost(investorAuto, investorAmount, mgmt.log);
     if (!lost) return;
@@ -4554,7 +4594,7 @@ function App() {
   );
   const pctNum = (x) => `${+((x || 0) * 100).toFixed(2)}%`;
   // the terms the Financing card and the Position today statement read
-  const posUw = { intRatePurchase, intRateRehab, rehabFunding, purchaseLender, investorRate, points, holdMonths, taxAnnual, insMonthly, utilGas, utilWater, utilElec, hoaMonthly, miscHold };
+  const posUw = { intRatePurchase, intRateRehab, kappaRate, rehabFunding, purchaseLender, investorRate, points, holdMonths, taxAnnual, insMonthly, utilGas, utilWater, utilElec, hoaMonthly, miscHold };
   const positionProps = {
     uw: posUw,
     sellingAt: (price) => calcDeal({ ...dealInputs, arv: price }).totalSelling,
@@ -4562,7 +4602,12 @@ function App() {
   };
   // Health of the open deal, from the same summary the dashboards use (so the two always agree).
   const liveHealth = useMemo(() => (view === "deal" ? healthOf(summarizeDeal(getState()), todayISO()) : null), [dealKey, view]);
-  const financingSub = `${pctNum(loanOnPurchasePct)} purchase loan${purchaseLender === "kappa" ? " from Kappa" : ""}, rehab ${rehabFunding === "draws" ? `in ${drawCount} lender draws` : `on Kappa loan at ${pctNum(intRateRehab)}`}`;
+  // v160: who brings the money, before the section is opened; and one place that writes what the panel changed
+  const financingSub = purchase > 0 ? FUND_KEYS.map((k) => `${FUND_LOOK[k].name} ${fmtK(m.fund[k])}`).join(", ") : "Lender, investor and Kappa";
+  const setFunding = (p) => {
+    const to = { loanOnPurchasePct: setLoanOnPurchasePct, loanOnRehabPct: setLoanOnRehabPct, intRatePurchase: setIntRatePurchase, intRateRehab: setIntRateRehab, points: setPoints, investorAmount: setInvestorAmount, investorAuto: setInvestorAuto, investorRate: setInvestorRate, rehabFunding: setRehabFunding, purchaseLender: setPurchaseLender, drawCount: setDrawCount, drawMonths: setDrawMonths, drawFee: setDrawFee, fundAuto: setFundAuto, kappaAmount: setKappaAmount, kappaRate: setKappaRate };
+    Object.keys(p || {}).forEach((k) => to[k] && to[k](p[k]));
+  };
   // v155: it sits beside the stage's pill, so it doesn't say the stage again ("Analyzing Analyzing")
   const dealContext = (() => {
     const t = todayISO();
@@ -6395,17 +6440,11 @@ function App() {
       ["NET PROFIT", n(m.netProfit)],
       [],
       ["FINANCING"],
-      ["Loan on purchase", pc(loanOnPurchasePct), "Purchase rate", pc(intRatePurchase)],
-      [
-        "Loan on rehab",
-        pc(loanOnRehabPct),
-        "Rehab rate",
-        pc(intRateRehab),
-        "Funding",
-        rehabFunding === "draws" ? `Lender draws (${drawCount} over ${drawMonths} mo, fee ${n(drawFee)})` : "Kappa internal loan",
-      ],
-      ["Purchase loan from", purchaseLender === "kappa" ? "Kappa internal loan" : "Outside lender"],
-      ["Investor amount", n(m.investorAmount), "Investor return", pc(investorRate)],
+      ["Money needed to start", n(m.fund.need)],
+      ["Lender", n(m.fund.lender), "of the price", purchase > 0 && purchaseLender !== "kappa" ? pc(m.fund.onPrice / purchase) : "", "Rate a year", pc(intRatePurchase)],
+      ...(rehabFunding === "draws" ? [["Of it, for the rehab in draws", n(m.fund.draws), "Rate a year", pc(intRateRehab), "Draws", `${drawCount} over ${drawMonths} mo, fee ${n(drawFee)}`]] : []),
+      ["Investor", n(m.fund.investor), "Return, flat", pc(investorRate)],
+      ["Kappa", n(m.fund.kappa), "Rate a year", pc(fundKappaRate(dealInputs))],
       [],
       ["HOLDING (monthly)"],
       ["Property taxes", n(taxAnnual / 12), "Insurance", n(insMonthly), "HOA", n(hoaMonthly)],
@@ -7477,315 +7516,8 @@ function App() {
                   </p>
                 </Group>
                 <Group id="financing" title="Financing" sub={financingSub} total={fmt(m.totalFinancing)}>
-                  <div style={{ marginBottom: 12 }}>
-                    <span style={{ display: "block", fontSize: "calc(12px * var(--fs, 1))", color: T.txtDim, marginBottom: 5, fontWeight: 600 }}>Purchase loan from</span>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-label="Purchase loan from">
-                      {[
-                        ["lender", "Outside lender"],
-                        ["kappa", "Kappa internal loan"],
-                      ].map(([k, l]) => (
-                        <button
-                          key={k}
-                          aria-pressed={purchaseLender === k}
-                          onClick={() => {
-                            setPurchaseLender(k);
-                            // the deal's own loan terms, if entered, follow the choice
-                            setMgmt((mm) => {
-                              const L = mm.financing && mm.financing.lender;
-                              if (!L) return mm;
-                              const name = k === "kappa" ? "Kappa internal loan" : L.name === "Kappa internal loan" ? "" : L.name;
-                              return { ...mm, financing: { ...mm.financing, lender: { ...L, kind: k, name } } };
-                            });
-                          }}
-                          style={{
-                            padding: "7px 14px",
-                            borderRadius: 4,
-                            fontSize: "calc(13.5px * var(--fs, 1))",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            fontFamily: FONT,
-                            border: `1px solid ${purchaseLender === k ? T.violet : T.border}`,
-                            background: purchaseLender === k ? `${T.violet}1a` : "transparent",
-                            color: purchaseLender === k ? T.violet : T.txtDim,
-                          }}
-                        >
-                          {l}
-                        </button>
-                      ))}
-                    </div>
-                    {purchaseLender === "kappa" && (
-                      <span style={{ display: "block", fontSize: "calc(11.5px * var(--fs, 1))", color: T.txtMute, marginTop: 4, fontFamily: MONO }}>
-                        the Financing card tracks Kappa's balance: what is spent, from each payment's date
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className="field-grid-2"
-                    style={{
-                      display: "grid",
-                      gap: 12,
-                    }}
-                  >
-                    <Field
-                      label="Loan on Purchase"
-                      value={loanOnPurchasePct * 100}
-                      onChange={(v) => setLoanOnPurchasePct(v / 100)}
-                      suffix="%"
-                      step={5}
-                      accent={T.violet}
-                      hint={`= ${fmt(purchase * loanOnPurchasePct)}`}
-                    />
-                    <Field
-                      label="Loan on Rehab"
-                      value={loanOnRehabPct * 100}
-                      onChange={(v) => setLoanOnRehabPct(v / 100)}
-                      suffix="%"
-                      step={5}
-                      accent={T.violet}
-                      hint={`= ${fmt(m.repair * loanOnRehabPct)}`}
-                    />
-                  </div>
-                  <div
-                    className="field-grid-2"
-                    style={{
-                      display: "grid",
-                      gap: 12,
-                    }}
-                  >
-                    <Field
-                      label="Purchase Rate"
-                      value={intRatePurchase * 100}
-                      onChange={(v) => setIntRatePurchase(v / 100)}
-                      suffix="%"
-                      step={0.25}
-                      accent={T.violet}
-                    />
-                    <Field
-                      label="Rehab Rate"
-                      value={intRateRehab * 100}
-                      onChange={(v) => setIntRateRehab(v / 100)}
-                      suffix="%"
-                      step={0.25}
-                      accent={T.violet}
-                    />
-                  </div>
-                  <div style={{ marginBottom: 12 }}>
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: "calc(12px * var(--fs, 1))",
-                        color: T.txtDim,
-                        marginBottom: 5,
-                        letterSpacing: "0",
-                        fontWeight: 600,
-                      }}
-                    >
-                      Rehab funding
-                    </span>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {[
-                        ["internal", "Kappa internal loan"],
-                        ["draws", "Lender draws"],
-                      ].map(([k, l]) => (
-                        <button
-                          key={k}
-                          onClick={() => setRehabFunding(k)}
-                          style={{
-                            padding: "7px 14px",
-                            borderRadius: 4,
-                            fontSize: "calc(13.5px * var(--fs, 1))",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            fontFamily: FONT,
-                            border: `1px solid ${rehabFunding === k ? T.violet : T.border}`,
-                            background: rehabFunding === k ? `${T.violet}1a` : "transparent",
-                            color: rehabFunding === k ? T.violet : T.txtDim,
-                          }}
-                        >
-                          {l}
-                        </button>
-                      ))}
-                    </div>
-                    <span style={{ display: "block", fontSize: "calc(11.5px * var(--fs, 1))", color: T.txtMute, marginTop: 4, fontFamily: MONO }}>
-                      {rehabFunding === "draws"
-                        ? `interest only from each draw date, avg ${Number.isFinite(m.rehabMonthsOutstanding) ? m.rehabMonthsOutstanding.toFixed(1) : "—"} of ${holdMonths} mo outstanding`
-                        : `full rehab amount advanced at closing, interest for all ${holdMonths} mo`}
-                    </span>
-                  </div>
-                  {rehabFunding === "draws" && (
-                    <div className="field-grid-3" style={{ display: "grid", gap: 10 }}>
-                      <Field label="No. of draws" value={drawCount} onChange={(v) => setDrawCount(Math.max(1, Math.round(v || 1)))} step={1} accent={T.violet} />
-                      <Field
-                        label="Rehab period"
-                        value={drawMonths}
-                        onChange={setDrawMonths}
-                        suffix="mo"
-                        step={0.5}
-                        accent={T.violet}
-                        hint={drawMonths > holdMonths ? "capped at hold time" : undefined}
-                      />
-                      <Field
-                        label="Fee per draw"
-                        value={drawFee}
-                        onChange={setDrawFee}
-                        prefix="$"
-                        step={25}
-                        hint={m.drawAmount > 0 ? `${fmt(m.drawAmount)} per draw` : undefined}
-                      />
-                    </div>
-                  )}
-                  <Field label="Points / Lender Fees" value={points} onChange={setPoints} prefix="$" hint="paid at closing, funded by the investor (auto)" />
-                  <div
-                    style={{
-                      marginTop: 4,
-                      paddingTop: 12,
-                      borderTop: `1px solid ${T.border}`,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        marginBottom: 10,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: "calc(12px * var(--fs, 1))",
-                          fontWeight: 700,
-                          letterSpacing: "0",
-                          color: T.violet,
-                        }}
-                      >
-                        Investor Capital
-                      </span>
-                      {investorAuto ? (
-                        <span
-                          style={{
-                            fontSize: "calc(10px * var(--fs, 1))",
-                            fontWeight: 800,
-                            letterSpacing: "0",
-                            padding: "2px 7px",
-                            borderRadius: 20,
-                            background: `${T.violet}22`,
-                            color: T.violet,
-                          }}
-                        >
-                          AUTO
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => setInvestorAuto(true)}
-                          title="Re-enable automatic calculation"
-                          style={{
-                            fontSize: "calc(10px * var(--fs, 1))",
-                            fontWeight: 800,
-                            letterSpacing: "0",
-                            padding: "2px 7px",
-                            borderRadius: 20,
-                            background: "transparent",
-                            border: `1px solid ${T.border}`,
-                            color: T.txtMute,
-                            cursor: "pointer",
-                          }}
-                        >
-                          ↺ AUTO
-                        </button>
-                      )}
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "baseline",
-                        padding: "6px 10px",
-                        marginBottom: 10,
-                        background: T.inputBg,
-                        borderRadius: 4,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: "calc(12px * var(--fs, 1))",
-                          color: T.txtDim,
-                        }}
-                      >
-                        Buying Costs + Lender Fees{" "}
-                        <span
-                          style={{
-                            color: T.txtMute,
-                          }}
-                        >
-                          (mirrored, funded by investor)
-                        </span>
-                      </span>
-                      <span
-                        style={{
-                          fontSize: "calc(14px * var(--fs, 1))",
-                          fontWeight: 700,
-                          color: T.violet,
-                          fontFamily: MONO,
-                        }}
-                      >
-                        {fmt(m.totalBuying + points)}
-                      </span>
-                    </div>
-                    <div
-                      className="field-grid-2"
-                      style={{
-                        display: "grid",
-                        gap: 12,
-                      }}
-                    >
-                      <Field
-                        label="Investor Amount"
-                        value={m.investorAmount}
-                        onChange={(v) => {
-                          setInvestorAmount(v);
-                          setInvestorAuto(false);
-                        }}
-                        prefix="$"
-                        step={5000}
-                        accent={T.violet}
-                        hint={
-                          investorAuto
-                            ? "= down payment + closing costs + lender fees"
-                            : m.investorAmount > 0
-                              ? `Flat return: ${fmt(m.investorInterest)}`
-                              : "manual override"
-                        }
-                      />
-                      <Field
-                        label="Investor Return %"
-                        value={investorRate * 100}
-                        onChange={(v) => setInvestorRate(v / 100)}
-                        suffix="%"
-                        step={0.5}
-                        accent={T.violet}
-                      />
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      background: T.inputBg,
-                      borderRadius: 4,
-                      padding: "10px 14px",
-                      marginTop: 4,
-                    }}
-                  >
-                    <LR label="Total Loan Amount" value={fmt(m.loanAmount)} accent={T.violet} />
-                    <LR label={`Purchase-loan interest (${holdMonths} mo)`} value={fmt(m.interestPurchase)} />
-                    <LR
-                      label={rehabFunding === "draws" ? `Rehab draws interest (avg ${m.rehabMonthsOutstanding.toFixed(1)} mo)` : `Rehab-loan interest (${holdMonths} mo)`}
-                      value={fmt(m.interestRehab)}
-                    />
-                    {points > 0 && <LR label="Points / lender fees" value={fmt(points)} />}
-                    {m.drawFees > 0 && <LR label="Draw fees" value={fmt(m.drawFees)} />}
-                    {m.investorAmount > 0 && <LR label="Investor flat return" value={fmt(m.investorInterest)} />}
-                    <LR label="Total Financing Cost" value={fmt(m.totalFinancing)} strong={true} accent={T.violet} />
-                  </div>
-                                </Group>
+                  <FundingPanel i={dealInputs} m={m} onSet={setFunding} inc={deal.incomplete} />
+                </Group>
                 <Group id="holding" title="Holding costs" sub={`${fmt(m.totalMonthlyHold)} a month for ${holdMonths || 0} months`} total={fmt(m.totalHolding)}>
                   <Field label="Property Taxes (annual)" value={taxAnnual} onChange={setTaxAnnual} prefix="$" hint={`${fmt(taxAnnual / 12)}/mo`} />
                   <div
@@ -7854,7 +7586,6 @@ function App() {
                 mao={mao}
                 purchase={purchase}
                 arv={arv}
-                investorAmount={m.investorAmount}
                 sqft={sqft}
                 gradeRef={gradeCardRef}
                 onGradeHover={setGradeHover}

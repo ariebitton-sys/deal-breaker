@@ -62,7 +62,8 @@ const G = C.__g;
   };
   const a = await start("arie@example.com"),
     b = await start("ofer@example.com");
-  // both look at the file before either writes; the first one's write lands, then the second one's covers it
+  // both look at the file before either writes; the first one's write lands, then the second one's covers it. Resolves
+  // with the file as it was at that moment (the first window may put it right before the test gets to look)
   const race = (id, first, second) => {
     let looked, landed, over;
     const L = new Promise((r) => (looked = r)),
@@ -77,7 +78,7 @@ const G = C.__g;
         if (up) (once = true), await before;
         const r = await f0(u, o);
         if (look && !up && url.includes("/drive/v3/files/" + id)) setTimeout(look, 0);
-        if (up) after();
+        if (up) after(saved(id));
         return r;
       };
       E.then(() => (t.win.fetch = f0));
@@ -98,8 +99,8 @@ const G = C.__g;
   await type(a, "Square footage", 1310);
   await type(b, "Year built", 1961);
   await Promise.all([a.saveKey(), b.saveKey()]);
-  await met;
-  assert(saved(fX).yearBuilt === 1961 && saved(fX).sqft === 1200, "(the second save covered the first)");
+  let at = await met;
+  assert(at.yearBuilt === 1961 && at.sqft === 1200, "(the second save covered the first)");
   await both();
   assert(saved(fX).yearBuilt === 1961 && saved(fX).sqft === 1310, "a moment later both are in the file");
   assert(/1,?310/.test(b.field("Square footage").value) && /1961/.test(a.field("Year built").value), "and on both screens");
@@ -133,8 +134,8 @@ const G = C.__g;
   met = race(fX, a, b);
   await type(b, "Hold time", 8);
   await Promise.all([a.click([...a.doc.querySelectorAll(".tk-row")].find((r) => /Order dumpster/.test(r.textContent)).querySelector('input[type="checkbox"]')), b.saveKey()]);
-  await met;
-  assert(!saved(fX).mgmt.checklists.rehab.find((x) => x.id === "r1").done, "(the tick was covered)");
+  at = await met;
+  assert(!at.mgmt.checklists.rehab.find((x) => x.id === "r1").done, "(the tick was covered)");
   await both(1500);
   assert(saved(fX).mgmt.checklists.rehab.find((x) => x.id === "r1").done && saved(fX).holdMonths === 8, "the task is done, and the months are there");
   assert(saved(fX).mgmt.log.filter((e) => /Order dumpster/.test(e.text)).length === 1, "with one line in the log");
@@ -151,8 +152,8 @@ const G = C.__g;
   await addOne(b, "Grace Reed");
   met = race(dirF, a, b);
   await Promise.all([a, b].map((t) => t.click(t.doc.querySelector(".ct-form .ct-btn.primary, .ct-form button.primary"))));
-  await met;
-  assert(saved(dirF).contacts.length === 2, "(the second covered the first)");
+  at = await met;
+  assert(at.contacts.length === 2, "(the second covered the first)");
   await both(1500);
   assert(saved(dirF).contacts.map((c) => c.name).sort().join() === "Grace Reed,Janey Hill,Rosa Lane", "both are in the team's contacts");
 

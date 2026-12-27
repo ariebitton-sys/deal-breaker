@@ -9,10 +9,10 @@ const UndoCtx = React.createContext ? React.createContext(null) : null;
 const UNDO_MAX = 100;
 const UNDO_PAUSE = 900; // ms of no change that close a step (typing a number is one step, not one per key)
 
-// a deal's state as the history compares it: who saved and when don't count, nor an investor amount the app works out
+// a deal's state as the history compares it: who saved and when don't count, nor an amount the app works out
 function undoKeyOf(s) {
   if (!s) return "";
-  return JSON.stringify({ ...s, savedAt: undefined, savedBy: undefined, investorAmount: s.investorAuto ? null : s.investorAmount });
+  return JSON.stringify({ ...s, savedAt: undefined, savedBy: undefined, ...fundTyped(s) });
 }
 // the deal after taking one step back (from = the step's after, to = its before) or forward again (the other way),
 // on top of what's there now. v157: kept = what was changed again since, by anyone: it stays as it is now (Undo used to
@@ -20,7 +20,8 @@ function undoKeyOf(s) {
 function undoMerge(from, to, cur) {
   const kept = [];
   kept.undo = true;
-  const data = syncMerge(from, to, cur, [], kept);
+  const [a, b] = fundCalm(from, to, cur);
+  const data = syncMerge(from, a, b, [], kept);
   if (!data || !cur || !cur.mgmt || !data.mgmt) return { data, kept: [...kept] };
   return { data: { ...data, mgmt: { ...data.mgmt, log: cur.mgmt.log || [] } }, kept: kept.filter((c) => !(c.path[0] === "mgmt" && c.path[1] === "log") && !SYNC_SKIP[c.path[0]]) };
 }

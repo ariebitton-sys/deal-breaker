@@ -224,8 +224,10 @@ function printAnalysisDoc({ address, stage, mgmt, date, yearBuilt, m, deal, mao,
         cols: ["", "Terms", "Cost"],
         al: "lln",
         rows: [
-          ["Interest on the purchase loan", `${fmt(m.loanAmountPurchase)} (${rate(uw.loanOnPurchasePct)} of the price) at ${rate(uw.intRatePurchase)} a year for ${mo}, ${uw.purchaseLender === "kappa" ? "a loan from Kappa" : "an outside lender"}`, fmt(m.interestPurchase)],
-          ["Interest on the rehab loan", `${fmt(m.loanAmountRehab)} (${rate(uw.loanOnRehabPct)} of the rehab) at ${rate(uw.intRateRehab)} a year${draws ? `, in ${plain(uw.drawCount)} draws over ${plain(uw.drawMonths)} months` : `, a loan from Kappa for ${mo}`}`, fmt(m.interestRehab)],
+          // v160: each share as it really is: one of the three sources may be taking the rest
+          ...(m.loanAmountPurchase > 0 ? [["Interest on the purchase loan", `${fmt(m.loanAmountPurchase)} (${rate(m.loanAmountPurchase / (num(uw.purchase) || 1))} of the price) at ${rate(uw.intRatePurchase)} a year for ${mo}, ${uw.purchaseLender === "kappa" ? "a loan from Kappa" : "an outside lender"}`, fmt(m.interestPurchase)]] : []),
+          ...(m.loanAmountRehab > 0 ? [["Interest on the rehab loan", `${fmt(m.loanAmountRehab)} (${rate(m.loanAmountRehab / (num(m.repair) || 1))} of the rehab) at ${rate(uw.intRateRehab)} a year${draws ? `, in ${plain(uw.drawCount)} draws over ${plain(uw.drawMonths)} months` : `, a loan from Kappa for ${mo}`}`, fmt(m.interestRehab)]] : []),
+          ...(m.fund.more > 0.5 ? [["Interest on Kappa's part of the purchase", `${fmt(m.fund.more)} at ${rate(fundKappaRate(uw))} a year for ${mo}, a loan from Kappa`, fmt(m.interestMore)]] : []),
           ...(num(uw.points) > 0 ? [["Points and lender fees", "Paid at closing", fmt(uw.points)]] : []),
           ...(m.drawFees > 0 ? [["Draw fees", `${plain(uw.drawCount)} draws at ${fmt(uw.drawFee)}`, fmt(m.drawFees)]] : []),
           ...(m.investorAmount > 0 ? [["Investor return", `${rate(uw.investorRate)} of ${fmt(m.investorAmount)}`, fmt(m.investorInterest)]] : []),

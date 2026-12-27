@@ -433,6 +433,11 @@ const DEFAULTS = {
   drawCount: 4,
   drawMonths: 3,
   drawFee: 0,
+  // v160: which source takes the rest of the money when it isn't the investor; Kappa's money when it was typed; its rate
+  // when the lender pays the rehab (fundSplit)
+  fundAuto: "",
+  kappaAmount: null,
+  kappaRate: 0.16,
   // project manager: a % of the rehab estimate or a fixed amount; paid out of pocket, no interest
   pm: { type: "pct", val: 0 },
 };
@@ -491,9 +496,126 @@ function inputsFromState(d) {
     drawCount: g("drawCount"),
     drawMonths: g("drawMonths"),
     drawFee: g("drawFee"),
+    fundAuto: g("fundAuto"),
+    kappaAmount: g("kappaAmount"),
+    kappaRate: g("kappaRate"),
     pm: d.pm && typeof d.pm === "object" ? d.pm : DEFAULTS.pm,
   };
 }
+
+// ---------- v160: who brings the money the deal needs to start (pure; calcDeal and the Financing panel share it) ----------
+// What it takes to start: the price, the rehab, the buying costs and the lender's fees. Three sources bring it: the outside
+// lender (a loan on the price, and on the rehab too when it pays it in draws), the investor, and Kappa, which lends its own
+// money to the deal. Two of them have an amount and the third takes the rest, so the three always add up:
+//   investorAuto                the investor takes the rest (as it always was)
+//   fundAuto "lender", "kappa"  the lender's loan on the price does, or Kappa's money
+// kappaAmount: Kappa's money, when it was typed. When it wasn't, it's the rehab (loanOnRehabPct of it), or nothing when the
+// lender pays the rehab. A deal from before v160 whose investor amount was typed has nobody who takes the rest (old): what
+// was missing came out of Kappa's pocket with no interest (cash), or there was too much (over). Its numbers stay as they were.
+const FUND_KEYS = ["lender", "investor", "kappa"];
+// The field of the one that takes the rest is worked out, not typed. It's in the file as it comes to, so an older version
+// of the app has the same three amounts, and it doesn't count as a change
+const fundWorked = (d, k) => (d.investorAuto ? k === "investorAmount" : (k === "loanOnPurchasePct" && d.fundAuto === "lender") || (k === "kappaAmount" && d.fundAuto === "kappa"));
+const FUND_FIELDS = ["investorAmount", "loanOnPurchasePct", "kappaAmount"];
+const fundTyped = (d) => Object.fromEntries(FUND_FIELDS.map((k) => [k, fundWorked(d, k) ? null : d[k]]));
+// two versions of a deal about to be merged (or a step about to be undone): where one side typed an amount and on the
+// other it was only worked out, all along, the typed one is the change
+function fundCalm(base, mine, theirs) {
+  let m = mine,
+    t = theirs;
+  FUND_FIELDS.forEach((k) => {
+    if (!base || !m || !t || !fundWorked(base, k)) return;
+    if (fundWorked(m, k) && !fundWorked(t, k)) m = { ...m, [k]: base[k] };
+    else if (fundWorked(t, k) && !fundWorked(m, k)) t = { ...t, [k]: base[k] };
+  });
+  return [m, t];
+}
+function fundSplit(i, need) {
+  const repair = i.repair || 0;
+  const isDraws = i.rehabFunding === "draws";
+  const typed = i.kappaAmount !== null && i.kappaAmount !== undefined;
+  const auto = i.investorAuto ? "investor" : i.fundAuto === "lender" || i.fundAuto === "kappa" ? i.fundAuto : "";
+  const onPrice = (i.purchase || 0) * i.loanOnPurchasePct,
+    onRehab = repair * i.loanOnRehabPct;
+  const kappaLends = i.purchaseLender === "kappa"; // the loan on the price is Kappa's (deals from before v160)
+  const loans = onPrice + onRehab;
+  if (!typed && (!auto || (auto === "investor" && loans <= need + 0.005))) {
+    const investor = auto ? Math.max(0, need - loans) : i.investorAmount || 0;
+    const cash = Math.max(0, need - loans - investor);
+    return {
+      need, auto: auto || "kappa", old: !auto, onPrice, onRehab, draws: isDraws ? onRehab : 0, more: 0, cash, over: Math.max(0, loans + investor - need), alone: false,
+      lender: (kappaLends ? 0 : onPrice) + (isDraws ? onRehab : 0), investor, kappa: (kappaLends ? onPrice : 0) + (isDraws ? 0 : onRehab) + cash,
+    };
+  }
+  const draws = isDraws ? Math.min(need, onRehab) : 0;
+  const v = { lender: kappaLends ? 0 : onPrice, investor: num(i.investorAmount), kappa: typed ? Math.max(0, num(i.kappaAmount)) : (isDraws ? 0 : onRehab) + (kappaLends ? onPrice : 0) };
+  const a = auto || "kappa";
+  v[a] = 0;
+  let left = need - draws - v.lender - v.investor - v.kappa;
+  if (left >= 0) v[a] = left;
+  // more than the deal needs (a loan over the price, or the price or the rehab came down since): Kappa's money is cut
+  // first, then the loan
+  else
+    ["kappa", "lender", "investor"].forEach((k) => {
+      const cut = Math.min(v[k], Math.max(0, -left));
+      v[k] -= cut;
+      left += cut;
+    });
+  const inRehab = isDraws ? 0 : Math.min(v.kappa, repair);
+  const more = v.kappa - inRehab; // Kappa's money beyond the rehab: part of the purchase
+  // alone: no outside lender, and Kappa pays part of the purchase too, so the deal's lender is Kappa
+  return { need, auto: a, old: false, onPrice: v.lender, onRehab: isDraws ? draws : inRehab, draws, more, cash: 0, over: 0, alone: v.lender + draws < 0.5 && more > 0.5, lender: v.lender + draws, investor: v.investor, kappa: v.kappa };
+}
+// the fields that set a source to an amount
+function fundPut(i, F, k, v) {
+  if (k === "investor") return { investorAmount: v };
+  if (k === "lender") return num(i.purchase) > 0 ? { loanOnPurchasePct: Math.max(0, v - F.draws) / i.purchase } : {};
+  // Kappa's money set to the whole rehab follows it from here on
+  return i.rehabFunding !== "draws" && Math.abs(v - num(i.repair)) < 1 ? { kappaAmount: null, loanOnRehabPct: 1 } : { kappaAmount: v };
+}
+// The deal's fields when a source is told to take the rest (F: the split as it is). Nobody's money moves by that: the two
+// others keep what they bring now.
+function fundRole(i, to, F) {
+  const out = { investorAuto: to === "investor", fundAuto: to === "investor" ? "" : to };
+  const typed = i.kappaAmount !== null && i.kappaAmount !== undefined,
+    kappaLends = i.purchaseLender === "kappa";
+  // what each one's own fields say, when it isn't the one that takes the rest
+  const own = {
+    lender: kappaLends ? null : num(i.purchase) * num(i.loanOnPurchasePct) + F.draws,
+    investor: i.investorAuto ? null : num(i.investorAmount),
+    kappa: kappaLends ? null : typed ? num(i.kappaAmount) : i.rehabFunding === "draws" ? 0 : num(i.repair) * num(i.loanOnRehabPct),
+  };
+  FUND_KEYS.forEach((k) => {
+    if (k !== to && (own[k] == null || Math.abs(own[k] - F[k]) > 1)) Object.assign(out, fundPut(i, F, k, k === "lender" ? F[k] : Math.round(F[k])));
+  });
+  return kappaLends ? { ...out, purchaseLender: "lender" } : out;
+}
+// The deal's fields when a source is set to an amount: the one that takes the rest moves with it. When it's that one that
+// was set, the role passes on: from the investor to the lender, from the others to the investor. The third stays, unless
+// the two would be more than the deal needs. The draws the lender pays for the rehab always stay its own.
+function fundMove(i, k, amount) {
+  const F = calcDeal(i).fund;
+  if (!(F.need > 0)) return {};
+  const own = k === "lender" ? 0 : F.draws;
+  const v = Math.max(F.draws - own, Math.min(F.need - own, Math.round(num(amount))));
+  const auto = F.auto !== k ? F.auto : k === "investor" ? "lender" : "investor";
+  const third = FUND_KEYS.find((x) => x !== k && x !== auto);
+  const room = F.need - v - (third === "lender" ? 0 : own);
+  return { ...fundRole(i, auto, F), ...fundPut(i, F, k, v), ...(F[third] > room + 0.5 ? fundPut(i, F, third, Math.floor(room)) : {}) };
+}
+// the usual split: the lender 80% of the price, Kappa the rehab, the investor the rest
+const fundUsual = (i) => ({ purchaseLender: "lender", loanOnPurchasePct: DEFAULTS.loanOnPurchasePct, loanOnRehabPct: 1, kappaAmount: null, investorAuto: true, fundAuto: "" });
+const fundIsUsual = (i) => !!i.investorAuto && i.kappaAmount == null && i.purchaseLender !== "kappa" && Math.abs(i.loanOnPurchasePct - DEFAULTS.loanOnPurchasePct) < 1e-9 && Math.abs(i.loanOnRehabPct - 1) < 1e-9;
+// The lender pays the rehab too, in draws, at its own rate; or Kappa does again. Kappa keeps its part of the purchase, and
+// its rate
+function fundDraws(i, on) {
+  const F = calcDeal(i).fund;
+  const part = Math.round(on ? F.more : F.kappa);
+  return on
+    ? { rehabFunding: "draws", kappaRate: i.intRateRehab, intRateRehab: i.intRatePurchase, loanOnRehabPct: i.loanOnRehabPct > 0 ? i.loanOnRehabPct : 1, kappaAmount: part > 0 ? part : null }
+    : { rehabFunding: "internal", intRateRehab: i.kappaRate, kappaRate: DEFAULTS.kappaRate, loanOnRehabPct: 1, kappaAmount: part > 0 ? part + Math.round(num(i.repair)) : null };
+}
+const fundKappaRate = (i) => (i.rehabFunding === "draws" ? i.kappaRate : i.intRateRehab);
 
 // ---------- grading (pure; App and summaries share it) ----------
 // The deal's forecast scenario (Forecast tab) once scenarios are saved, while the deal is between contract and
@@ -941,7 +1063,7 @@ function attentionFor(s, today) {
 // v151: the deal kept in this browser, back after a refresh: did it have changes that weren't saved? Both sides get
 // today's defaults first, so a field a newer version adds isn't taken for someone's change (a blank deal came back
 // "changed", and the next deal opened asked to save it first)
-const draftKey = (s) => JSON.stringify({ ...s, mgmt: mergeMgmt(s.mgmt), savedAt: undefined, savedBy: undefined, investorAmount: s.investorAuto ? null : s.investorAmount });
+const draftKey = (s) => JSON.stringify({ ...s, mgmt: mergeMgmt(s.mgmt), savedAt: undefined, savedBy: undefined, ...fundTyped(s) });
 const draftClean = (draft) => {
   try {
     return draftKey(JSON.parse(draft.baseline)) === draftKey(draft.state);
@@ -2115,10 +2237,11 @@ function syncMerge(base, mine, theirs, path, clashes, rec) {
 // the whole deal: merged data, and the clashes (same value changed on both sides) — ours kept
 function mergeDeal(base, mine, theirs) {
   const clashes = [];
-  const data = syncMerge(base == null ? undefined : base, mine, theirs, [], clashes);
+  const [m, t] = fundCalm(base, mine, theirs);
+  const data = syncMerge(base == null ? undefined : base, m, t, [], clashes);
   // the activity log reads newest first, whoever wrote what
   if (data && data.mgmt && Array.isArray(data.mgmt.log)) data.mgmt = { ...data.mgmt, log: data.mgmt.log.slice().sort((a, b) => String(b.upd || b.ts || "").localeCompare(String(a.upd || a.ts || ""))) };
-  return { data, clashes };
+  return { data, clashes: clashes.filter((c) => !(c.path.length === 1 && fundWorked(data || {}, c.path[0]))) };
 }
 
 // ---------- v158: two saves at the same moment ----------
@@ -2154,6 +2277,8 @@ const CH_FIELDS = {
   utilWater: ["Water (month)", CH_MONEY], utilElec: ["Electric (month)", CH_MONEY], hoaMonthly: ["HOA (month)", CH_MONEY], miscHold: ["Other holding (month)", CH_MONEY],
   actualSale: ["Actual sale price", CH_MONEY], photosUrl: ["Photos link", CH_PLAIN], stage: ["Stage", (v) => (STAGES.find((s) => s.key === v) || (v === DEAD_STAGE.key ? DEAD_STAGE : { label: CH_PLAIN(v) })).label],
   drawCount: ["Draws", CH_PLAIN], drawMonths: ["Draw months", CH_PLAIN], drawFee: ["Draw fee", CH_MONEY],
+  fundAuto: ["Takes the rest of the money", (v) => (v === "lender" ? "the lender" : v === "kappa" ? "Kappa" : "the investor")],
+  kappaAmount: ["Kappa's money", (v) => (v == null ? "the rehab" : fmt(num(v)))], kappaRate: ["Kappa's loan rate", CH_PCT],
 };
 const CH_SECTIONS = {
   buyTxn: "Buying costs", sellTxn: "Selling costs", repairs: "Repair estimate", rehabFunding: "Rehab funding", purchaseLender: "Purchase lender", pm: "Project manager pay",
@@ -2201,7 +2326,9 @@ function dealChanges(a, b) {
   const lead = ["address", "stage", "purchase", "arv", "manualRepair", "actualSale", "holdMonths"];
   [...lead, ...Object.keys(CH_FIELDS).filter((k) => !lead.includes(k))].forEach((k) => {
     if (syncSame(a[k], b[k]) || (a[k] == null && b[k] == null)) return;
-    if (k === "investorAmount" && b.investorAuto) return; // worked out from the other numbers, not typed
+    if (a[k] === undefined && ["fundAuto", "kappaAmount", "kappaRate"].includes(k) && syncSame(b[k], DEFAULTS[k])) return; // a file from before v160
+    if (fundWorked(b, k)) return; // worked out from the other numbers, not typed
+    if (k === "investorAuto" && (a.fundAuto || "") !== (b.fundAuto || "")) return; // fundAuto says who takes the rest
     const [label, show] = CH_FIELDS[k];
     out.push({ k, text: `${label}: ${show(a[k])} → ${show(b[k])}`, from: a[k], to: b[k], show: k });
   });

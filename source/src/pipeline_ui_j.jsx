@@ -41,15 +41,17 @@ const FIN_BASIS = [
 function finLenderOf(fin, uw, m, mgmt) {
   if (fin && fin.lender) return { fees: [], kind: "lender", ...fin.lender, real: true };
   const draws = uw.rehabFunding === "draws";
-  const kappa = uw.purchaseLender === "kappa";
+  // v160: with no outside lender in the plan, and Kappa paying part of the purchase, the lender is Kappa
+  const alone = !!(m.fund && m.fund.alone);
+  const kappa = uw.purchaseLender === "kappa" || alone;
   return {
     real: false,
     kind: kappa ? "kappa" : "lender",
     name: kappa ? KAPPA_LOAN : "",
-    note: Math.round((m.loanAmountPurchase || 0) + (draws ? m.loanAmountRehab || 0 : 0)),
-    funded: Math.round(m.loanAmountPurchase || 0),
+    note: Math.round((alone ? m.fund.more : m.loanAmountPurchase || 0) + (draws ? m.loanAmountRehab || 0 : 0)),
+    funded: Math.round(alone ? m.fund.more : m.loanAmountPurchase || 0),
     start: (mgmt.closing && mgmt.closing.date) || "",
-    rate: uw.intRatePurchase || 0,
+    rate: (alone ? fundKappaRate(uw) : uw.intRatePurchase) || 0,
     accrual: draws ? "funded" : "full",
     dayCount: "365",
     maturity: "",

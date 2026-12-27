@@ -148,12 +148,14 @@ function fcFinancing(ctx, x) {
   v += typedInv ? ret : plan("the investors' return", ret - tagged("investor_return"));
   // Kappa's own loan for the rehab, when another lender paid for the house: the Financing card has no line for it
   const byDraws = uw.rehabFunding === "draws" || (L.real && L.accrual === "funded" && num(L.note) > num(L.funded));
-  const rehabLoan = () => plan("interest on Kappa's rehab loan", c.interestRehab - tagged("rehab_loan_interest"));
+  // v160: and for the part of the purchase it pays, when the plan has some
+  const kLoan = (byDraws ? 0 : c.interestRehab) + (c.interestMore || 0);
+  const rehabLoan = () => plan(c.interestMore > 0.5 ? "interest on Kappa's loan" : "interest on Kappa's rehab loan", kLoan - tagged("rehab_loan_interest"));
   if (buy.before && !L.real) {
     // nothing bought and nothing entered: the plan's own loan costs, by the month
-    const all = num(uw.points) + c.interestPurchase + c.drawFees + (byDraws || kappa ? c.interestRehab : 0);
+    const all = num(uw.points) + c.interestPurchase + c.drawFees + (byDraws || kappa ? c.interestRehab : 0) + (kappa ? c.interestMore || 0 : 0);
     v += plan(kappa ? "Kappa's interest" : "the lender's interest and fees", all - feesIn - intIn);
-    if (!byDraws && !kappa) v += rehabLoan();
+    if (!kappa && kLoan > 0) v += rehabLoan();
     return { total: v, notes };
   }
   // the loan as entered (or the plan's, from the closing), to the day of the sale, and interest on money still to be
@@ -166,7 +168,7 @@ function fcFinancing(ctx, x) {
   if (buy.before) v += Math.max(0, at.feesPaid - feesIn);
   else if (!L.real && !stmt) v += plan("the lender's points", num(uw.points) - feesIn);
   if (!L.real && uw.rehabFunding === "draws") v += plan("draw fees", c.drawFees - at.releases.reduce((t, r) => t + r.fee, 0));
-  if (!kappa && !byDraws) v += rehabLoan();
+  if (!kappa && kLoan > 0) v += rehabLoan();
   return { total: v, notes };
 }
 // One scenario's numbers: cost by category, profit, return, break-even and months held.
