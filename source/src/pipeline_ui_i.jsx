@@ -59,7 +59,7 @@ const COST_SORTS = [
   ["high", "Highest amount"],
   ["low", "Lowest amount"],
 ];
-const stageOk = (st, f) => f === "all" || (f === "active" ? ["contract", "rehab", "market"].includes(st) : st === f);
+const stageOk = (st, f) => f === "all" || (f === "active" ? ["contract", "rehab", "market"].includes(st) : f === "analyzing" ? isEarly(st) : st === f);
 
 function CostSearch({ files, index, live, busy, query, setQuery, onOpen }) {
   const [cat, setCat] = useState("all");

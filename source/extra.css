@@ -3978,3 +3978,54 @@ body.prt-on>*:not(.prt){display:none!important}
 .fund.narrow .fund-dr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:0 0 6px;padding:10px 10px 0}
 .fund.narrow .fund-sum .link-btn{margin-left:0;flex-basis:100%;text-align:left;min-height:36px}
 .fund.narrow button.fund-n{min-height:34px;margin-bottom:4px}
+/* ---------- v162: the walkthrough, and a sixth stage ---------- */
+/* six steps in one row on a laptop; the cards of six columns are narrower, so their edges are too */
+.fn-step{flex-basis:118px;padding:12px 12px}
+.fn-step em{white-space:normal}
+@media (min-width:641px) and (max-width:1330px){.fn-step .fn-step-l{font-size:calc(13.5px*var(--fs,1))}}
+.ovs-bar{grid-template-columns:repeat(6,minmax(0,1fr))}
+.ovs-st.skip{background:#fff;color:#64748B}
+.ovs-st.skip:hover{border-color:#B8C4D6}
+@media (min-width:641px) and (max-width:1420px){.ovs-bar{grid-template-columns:repeat(6,minmax(max-content,1fr));overflow-x:auto;padding-bottom:4px}}
+@media (max-width:640px){.ovs-bar{grid-template-columns:none}}
+.board.six{gap:10px}
+.board.six .dc-city{font-size:calc(13px*var(--fs,1));white-space:normal}
+.board.six .board-col{min-width:182px}
+.board.six .deal-card{padding:13px 13px 11px}
+.board.six .dc-street{font-size:calc(15px*var(--fs,1))}
+.board.six .board-h{padding:11px 13px}
+.board.six .board-h span:last-child{font-size:calc(13px*var(--fs,1))}
+.board.six .dc-row{gap:6px}
+@media (max-width:640px){.board.six .board-col{min-width:0}.board.six .deal-card{padding:14px 16px 12px}}
+/* a word in an address isn't cut in the middle ("Timberlak e"): the pill beside it goes under it instead */
+.dc-top .dc-street{overflow-wrap:break-word}
+.board .dc-top{flex-wrap:wrap}
+.board .dc-top .dc-street{flex:1 1 min-content}
+/* who goes */
+.vg{margin-bottom:12px}
+.vg-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:6px;background:#fff;padding:5px 7px;min-height:40px}
+.vg-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(13,125,133,.12)}
+.vg-box input{flex:1 1 110px;min-width:90px;border:none;outline:none;background:none;font:inherit;font-size:calc(14.5px*var(--fs,1));color:var(--ink);padding:4px 3px}
+.vg-chip{display:inline-flex;align-items:center;gap:3px;background:#ECFEFF;border:1px solid #A5F3FC;color:#155E75;border-radius:999px;padding:3px 4px 3px 11px;font-size:calc(13.5px*var(--fs,1));font-weight:600;max-width:100%}
+.vg-chip button{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:none;background:none;color:inherit;border-radius:50%;cursor:pointer;padding:0;flex:0 0 auto}
+.vg-chip button:hover{background:#CFFAFE}
+.vg-sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.vg-sug button{display:inline-flex;align-items:center;gap:5px;border:1px dashed #94A3B8;background:#fff;color:var(--ink2);border-radius:999px;padding:5px 11px 5px 9px;font:inherit;font-size:calc(13px*var(--fs,1));font-weight:500;cursor:pointer}
+.vg-sug button:hover{border-style:solid;border-color:#0E7490;color:#155E75;background:#F0FDFF}
+.vg-sug small{font-size:calc(12px*var(--fs,1));color:var(--soft);font-weight:400}
+/* the panel, once the visit is over */
+.wk-now{background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:12px 14px;margin-bottom:16px}
+.wk-now b{font-size:calc(14.5px*var(--fs,1));color:#78350F}
+.wk-now p{margin:4px 0 0;font-size:calc(13.5px*var(--fs,1));line-height:1.5;color:#78350F}
+.wk-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:11px}
+.wk-acts .link-btn{font-size:calc(13.5px*var(--fs,1))}
+.wk-said{margin:-4px 0 12px;font-size:calc(13px*var(--fs,1));color:var(--soft)}
+@media (max-width:640px){.vg-chip button{width:30px;height:30px}.vg-sug button{min-height:36px}}
+.pf-stg{display:inline-flex;flex-wrap:wrap;gap:6px}
+.pf-stg button{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:#fff;color:var(--mut);border-radius:999px;padding:7px 13px;font:inherit;font-size:calc(13.5px*var(--fs,1));font-weight:600;cursor:pointer;white-space:nowrap}
+.pf-stg button:hover{border-color:#B8C4D6}
+.pf-stg button i{width:8px;height:8px;border-radius:50%;background:var(--st-fg)}
+.pf-stg button b{font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.pf-stg button.on{background:#0B1F3A;border-color:#0B1F3A;color:#fff}
+.pf-stg button.on b{color:#fff}
+@media (min-width:641px) and (max-width:1530px){.board.six .dc-row{font-size:calc(13px*var(--fs,1))}.board.six .dc-city{font-size:calc(12.5px*var(--fs,1))}}

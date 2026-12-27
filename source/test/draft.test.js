@@ -9,7 +9,7 @@ const { boot, makeDrive } = require("./harness");
   ok(cur && cur.textContent.includes("77 Old Draft Rd"),"sidebar shows the open draft");
   await t.click(cur);
   ok(t.doc.querySelector('input[placeholder="Property address"]').value===st.address,"v25 draft restored into the deal workspace");
-  ok(!!t.btn("Mark under contract"),"v25 draft treated as Analyzing");
+  ok(!!t.btn("Schedule a walkthrough"),"v25 draft treated as Analyzing");
   ok(t.errors.length===0,"no errors "+t.errors.join("|"));
   process.exit(0);
 })().catch(e=>{console.log(e);process.exit(1)});

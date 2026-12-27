@@ -370,13 +370,11 @@ function ClosingImportModal({ initialSide, initialSource, apiKey, ctx, existing,
   const [price, setPrice] = useState(0);
   const [closingDate, setClosingDate] = useState("");
   const [opts, setOpts] = useState({});
-  const sIdx = stageIdx(ctx.stage);
   const prevImported = (ctx.actuals || []).filter((a) => a.tag === `stmt_${side}`).length;
   const purchaseEntries = (ctx.actuals || []).filter((a) => a.tag === "purchase_price");
   const hasPurchaseEntry = purchaseEntries.length > 0;
   const emdLogged = ledgerEmd(ctx.actuals);
   const resetOpts = (sd) => {
-    const advanced = sd === "buy" ? sIdx >= 1 || ctx.stage === "dead" : sIdx >= 3;
     // A closing statement records what actually happened: it goes to the actuals (ledger, final sale
     // price) only. Flip analysis keeps the original underwriting untouched, to compare against.
     setOpts({
@@ -968,7 +966,7 @@ function ScopeImportModal({ apiKey, initialSource, ctx, existing, docKind, onAna
     setOpts({
       legacyMs: legacy.length > 0 && !legacy.some((x) => x.status && x.status !== "todo"),
       payMode: "replace",
-      setRepair: ctx.stage === "analyzing",
+      setRepair: isEarly(ctx.stage),
       addContact: !!o.contractor && !(ctx.contacts || []).some((c) => sameContact(c, { company: o.contractor, name: o.contact_name, email: o.email })),
       saveDoc: true,
       ...((review && review.opts) || {}),

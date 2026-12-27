@@ -40,7 +40,7 @@ const iconBtn = (color) => ({
   lineHeight: 1,
 });
 
-function TextIn({ label, value, onChange, type = "text", placeholder, hint, style, onKeyDown, autoFocus }) {
+function TextIn({ label, value, onChange, type = "text", placeholder, hint, style, onKeyDown, autoFocus, aria }) {
   return (
     <label style={{ display: "block", marginBottom: 12, ...style }}>
       {label && <span style={lblSt()}>{label}</span>}
@@ -48,20 +48,21 @@ function TextIn({ label, value, onChange, type = "text", placeholder, hint, styl
         type={type}
         value={value || ""}
         placeholder={placeholder}
+        aria-label={aria}
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
-        style={{ ...inSt(), fontFamily: type === "date" ? MONO : FONT, fontSize: type === "date" ? "calc(13.5px * var(--fs, 1))" : "calc(14.5px * var(--fs, 1))" }}
+        style={{ ...inSt(), fontFamily: type === "date" || type === "time" ? MONO : FONT, fontSize: type === "date" || type === "time" ? "calc(13.5px * var(--fs, 1))" : "calc(14.5px * var(--fs, 1))" }}
       />
       {hint && <span style={{ display: "block", fontSize: "calc(11.5px * var(--fs, 1))", color: T.txtMute, marginTop: 4, fontFamily: MONO }}>{hint}</span>}
     </label>
   );
 }
-function SelectIn({ label, value, onChange, options, style, placeholder }) {
+function SelectIn({ label, value, onChange, options, style, placeholder, aria }) {
   return (
     <label style={{ display: "block", marginBottom: 12, ...style }}>
       {label && <span style={lblSt()}>{label}</span>}
-      <select value={value || ""} onChange={(e) => onChange(e.target.value)} style={{ ...inSt(), cursor: "pointer" }}>
+      <select value={value || ""} onChange={(e) => onChange(e.target.value)} aria-label={aria} style={{ ...inSt(), cursor: "pointer" }}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {options.map((o) => {
           const [v, l] = Array.isArray(o) ? o : [o, o];
@@ -212,6 +213,7 @@ const grid2 = { display: "grid", gap: 12 };
 
 // ---------- Stage bar (deal workspace) ----------
 const NEXT_ACTION_LABEL = {
+  walk: "Schedule a walkthrough",
   contract: "Mark under contract",
   rehab: "Mark purchase closed",
   market: "List on market",
@@ -219,10 +221,16 @@ const NEXT_ACTION_LABEL = {
 };
 // Stage actions live in the project header on every project page: the next stage (the one filled button), plus
 // "Move back" and "Mark dead" under More. A dead deal offers "Restore deal".
-function stageActs(stage) {
+// v162: a walkthrough isn't a must, so from the analysis there are two ways on: the filled button is the walkthrough and
+// the contract is under More (also), and the other way round once the seller accepted an offer.
+function stageActs(stage, history, offers) {
   if (stage === "dead") return { restore: true };
   const i = Math.max(0, stageIdx(stage));
-  return { next: i < STAGES.length - 1 ? STAGES[i + 1] : null, prev: i > 0 ? STAGES[i - 1] : null, kill: stage !== "sold" };
+  const act = { next: i < STAGES.length - 1 ? STAGES[i + 1] : null, prev: stageBefore(stage, history), kill: stage !== "sold" };
+  if (stage !== "analyzing") return act;
+  const ways = [stageMeta("walk"), stageMeta("contract")];
+  if (acceptedOffer(offers)) ways.reverse();
+  return { ...act, next: ways[0], also: ways[1] };
 }
 
 // ---------- v157: dates that can't be ----------
@@ -309,6 +317,8 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   const loanAt = (date) => finPosition(saleL, saleInv, mgmt.draws, date, finSpend(actuals));
   const [f, setF] = useState(() => {
     switch (kind) {
+      case "walk":
+        return visitStart(mgmt, t);
       // v157: every window opens with what the deal already has: moved back and forward again, a stage keeps its dates and
       // prices (the rehab's start was erased, and its target replaced)
       case "contract": {
@@ -405,7 +415,23 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
     title = "",
     body = null,
     cta = "Confirm";
-  if (kind === "contract") {
+  if (kind === "walk") {
+    valid = !!f.date;
+    title = "Schedule a walkthrough";
+    cta = "Move to walkthrough";
+    body = (
+      <React.Fragment>
+        {f.said && (
+          <Note>
+            The deal email says: “{f.said}”.{f.fromMail ? " Its date is filled in: check it's the one you agreed on." : ""}
+          </Note>
+        )}
+        <VisitFields v={f} set={(k, x) => setF((p) => ({ ...p, [k]: x }))} address={ctx.address} people={visitPeople(mgmt.contacts, ctx.directory)} />
+        {f.date && f.date < t && <Note tone={T.amber}>This date has passed. To plan a new visit, change it.</Note>}
+        <Note>The deal stays under Properties and keeps its grade until there's a contract. The visit is on the Overview, with an alert from two days before.</Note>
+      </React.Fragment>
+    );
+  } else if (kind === "contract") {
     valid = !!f.date && f.price > 0 && !!f.expectedClosing;
     const pv = preview(f.updatePurchase ? f.price : purchase);
     title = "Move to under contract";
@@ -595,7 +621,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
       </React.Fragment>
     );
   } else if (kind === "back") {
-    const prev = STAGES[stageIdx(stage) - 1];
+    const prev = stageBefore(stage, ctx.history);
     title = `Move back to ${prev ? prev.label.toLowerCase() : ""}?`;
     cta = "Move back";
     // v151: what the sale put on the ledger: left there, a second sale found it "already logged" and didn't add the rest
@@ -605,7 +631,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
       <React.Fragment>
         <Note tone={T.amber}>
           {stage === "sold" ? "The sale's price and date are cleared. Everything else you've recorded stays as it is." : "Dates and details you've recorded stay as they are."}
-          {prev && prev.key === "analyzing"
+          {prev && isEarly(prev.key) && !isEarly(stage)
             ? " The Original Underwriting snapshot will be cleared and re-taken the next time the deal goes under contract."
             : ""}
         </Note>
@@ -640,7 +666,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   }
   return (
     <Modal
-      kicker={kind === "dead" || kind === "back" || kind === "restore" ? "Deal stage" : `Stage ${stageIdx(kind) + 1} of 5`}
+      kicker={kind === "dead" || kind === "back" || kind === "restore" ? "Deal stage" : `Stage ${stageIdx(kind) + 1} of ${STAGES.length}`}
       title={title}
       onClose={onClose}
       width={kind === "sold" ? 560 : 500}
@@ -796,7 +822,7 @@ function BaselineBanner({ uwBaseline, current, stage, onRefreeze, onFreeze, resu
   );
   // a deal past analysis that never froze a plan (it skipped "under contract", or predates v40)
   if (!uwBaseline)
-    return stage && stage !== "analyzing" && stage !== "dead" && onFreeze ? (
+    return stage && !isEarly(stage) && stage !== "dead" && onFreeze ? (
       <div className="no-print baseline">
         <span className="dp-ico t-amber">
           <Icon name="alert" size={18} stroke={2} />

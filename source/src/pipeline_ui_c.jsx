@@ -11,9 +11,9 @@ function MiniRow({ label, value, color, strong }) {
 }
 
 // ----- Analyzing: source & offers we sent -----
-// `past`: the deal has moved beyond analyzing, so the offers are history and the form stays folded.
-// v100: `lead` (who brought the deal, by its source) goes between the source and the offers
-function OffersMade({ mgmt, upd, addLog, past, lead }) {
+// `past`: the deal has a contract, so the offers are history and the form stays folded.
+// v100: `lead` (who brought the deal, by its source) goes between the source and the offers. v162: `bare`: the offers only
+function OffersMade({ mgmt, upd, addLog, past, lead, bare }) {
   const [d, setD] = useState({ date: todayISO(), amount: 0, status: "Sent", note: "" });
   const [adding, setAdding] = useState(!past);
   const add = () => {
@@ -25,7 +25,7 @@ function OffersMade({ mgmt, upd, addLog, past, lead }) {
   const setRow = (id, k, v) => upd("offers", mgmt.offers.map((o) => (o.id === id ? { ...o, [k]: v } : o)));
   return (
     <div>
-      <SelectIn label="Deal source" value={mgmt.source} onChange={(v) => upd("source", v)} options={DEAL_SOURCES} placeholder="— select —" style={{ maxWidth: 280 }} />
+      {!bare && <SelectIn label="Deal source" value={mgmt.source} onChange={(v) => upd("source", v)} options={DEAL_SOURCES} placeholder="— select —" style={{ maxWidth: 280 }} />}
       {lead}
       <div style={subHead()}>Offers we made</div>
       {mgmt.offers.length === 0 && <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginBottom: 8 }}>{past ? "No offers were logged for this deal." : "No offers logged yet."}</div>}
@@ -50,9 +50,9 @@ function OffersMade({ mgmt, upd, addLog, past, lead }) {
         </button>
       ) : (
       <div className="offer-add" style={{ display: "grid", gap: 8, gridTemplateColumns: "130px 120px 120px 1fr auto", marginTop: 10, alignItems: "end" }}>
-        <TextIn type="date" value={d.date} onChange={(v) => setD({ ...d, date: v })} style={{ marginBottom: 0 }} />
+        <TextIn aria="The offer's date" type="date" value={d.date} onChange={(v) => setD({ ...d, date: v })} style={{ marginBottom: 0 }} />
         <Field label="" value={d.amount} onChange={(v) => setD({ ...d, amount: v })} prefix="$" step={1000} />
-        <SelectIn value={d.status} onChange={(v) => setD({ ...d, status: v })} options={OFFER_STATUSES} style={{ marginBottom: 12 }} />
+        <SelectIn aria="The offer's status" value={d.status} onChange={(v) => setD({ ...d, status: v })} options={OFFER_STATUSES} style={{ marginBottom: 12 }} />
         <TextIn value={d.note} onChange={(v) => setD({ ...d, note: v })} placeholder="Note (terms, agent…)" onKeyDown={(e) => e.key === "Enter" && add()} />
         <button onClick={add} style={{ ...smallBtn(T.go, "#fff"), marginBottom: 12, height: 38 }}>
           + Offer
@@ -560,7 +560,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
           </React.Fragment>
         )}
       </div>
-      <div style={subHead(STAGES[3].color)}>Price changes</div>
+      <div style={subHead(stageMeta("market").color)}>Price changes</div>
       {L.prices.map((p, i) => {
         const prevP = i > 0 ? num(L.prices[i - 1].price) : null;
         const dlt = prevP != null ? num(p.price) - prevP : null;
@@ -581,7 +581,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
         </button>
       </div>
 
-      <div style={subHead(STAGES[3].color)}>Offers received</div>
+      <div style={subHead(stageMeta("market").color)}>Offers received</div>
       {L.offers.length === 0 && <div style={{ fontSize: "calc(13px * var(--fs, 1))", color: T.txtMute, marginBottom: 6 }}>No offers yet.</div>}
       {L.offers.map((o) => (
         <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${T.border}`, flexWrap: "wrap" }}>
@@ -1073,7 +1073,8 @@ function StagePanel(p) {
   const meta = key === "dead" ? DEAD_STAGE : stageMeta(key);
   const ck = { contract: "contract", rehab: "rehab", market: "market" }[key];
   const items = ck ? ((mgmt.checklists && mgmt.checklists[ck]) || []).filter((i) => !i.ut || ck !== "market") : [];
-  const reached = STAGES.slice(0, curIdx + 1);
+  // v162: a deal that went to a contract with no walkthrough has nothing to show there; it opens from the stage bar
+  const reached = STAGES.slice(0, curIdx + 1).filter((s) => s.key !== "walk" || key === "walk" || curKey === "walk" || !!(mgmt.visit && mgmt.visit.date));
   return (
     <div className="dv-back no-print" onClick={onClose}>
       <aside className="dv stp" role="dialog" aria-label={`${meta.label} details`} onClick={(e) => e.stopPropagation()} style={stageVars(key)}>
@@ -1104,7 +1105,8 @@ function StagePanel(p) {
           )}
         </div>
         <div className="stp-body">
-          {key === "analyzing" && <OffersMade mgmt={mgmt} upd={upd} addLog={addLog} past={curKey !== "analyzing"} />}
+          {key === "analyzing" && <OffersMade mgmt={mgmt} upd={upd} addLog={addLog} past={!isEarly(curKey)} />}
+          {key === "walk" && <WalkSection mgmt={mgmt} upd={upd} addLog={addLog} address={p.address} directory={p.directory} cur={stage === "walk"} onGo={p.onGo} onStage={p.onStage} />}
           {key === "contract" && (
             <div className="field-grid-2" style={grid2}>
               <TextIn label="Contract date" type="date" value={c.date} onChange={(v) => upd("contract.date", v)} />

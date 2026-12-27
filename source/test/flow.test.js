@@ -191,7 +191,7 @@ const STMT = {
   await sleep(50);
   await settle(10);
   assert(addr().value === v25Deal.address, "deal opened in workspace");
-  assert(btn("Mark under contract"), "header shows the next stage action");
+  assert(btn("Schedule a walkthrough"), "header shows the next stage action");
   assert(doc.querySelector(".ovs") && doc.querySelectorAll(".ov-now .pf-tile").length === 4 && text().includes("Next up") && !text().includes("Key dates"), "deal opens on the Overview: the stage bar, four numbers for the stage and Next up (v95); no list of empty dates while it's being analyzed (v155)");
   const pnav = doc.querySelector(".sidebar .sb-pnav");
   assert(pnav && ["Overview", "Activity log", "Property data", "Flip analysis", "Expenses", "Documents", "Photo log"].every((x) => pnav.textContent.includes(x)) && !pnav.textContent.includes("Profit statement") && ["Deal analysis", "Accounting", "Files"].every((x) => pnav.textContent.includes(x)) && !/Stages and milestones/.test(text()), "v95: inside a deal the rail is its grouped menu; no Stages and milestones tab");
@@ -210,6 +210,7 @@ const STMT = {
   assert(field("Analysis date").value === "2026-11-01", "analysis date moved into the deal basics");
 
   console.log("4. Move to Under Contract (renegotiated to $98,000)");
+  await click([...doc.querySelectorAll("button")].find((b) => /^\s*More\s*$/.test(b.textContent))); // v162: with no walkthrough, from More
   await click(btn("Mark under contract"));
   let md = modal();
   assert(md && md.textContent.includes("original underwriting"), "contract modal explains the snapshot");

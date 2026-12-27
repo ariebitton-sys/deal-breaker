@@ -151,7 +151,7 @@ const GRADE = /\bgrade\b|\bReject\b|(^|[\s(>])[ABC][+-](?=[\s).,<]|$)/i;
 
   console.log("5. The moves");
   await open(/^Properties/, "11 Analysis");
-  await click(btn(/^Mark under contract$|^Move to under contract$/));
+  await more(/^\s*Mark under contract$/);
   await wait();
   assert(/saved as the original underwriting \(\$[\d,]+ projected profit\)/.test(modal().textContent) && !GRADE.test(modal().textContent.replace(/original underwriting/g, "")), "the window says what profit is kept as the plan, and no grade");
   await t.setVal(t.field("Expected closing", modal()), day(25));

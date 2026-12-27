@@ -4628,6 +4628,10 @@ function App() {
       const c = mgmt.contract.expectedClosing;
       return c ? `Closing ${fmtDate(c)}` : "No closing date yet";
     }
+    if (stage === "walk") {
+      const v = visitState(mgmt.visit, houseZone(address));
+      return !v.set ? "No date yet" : v.past ? `Was ${relDays(v.days)}, ${fmtDate(v.date)}` : `${visitWhen(v)}, ${relDays(v.days)}`;
+    }
     return analysisDate ? `Since ${fmtDate(analysisDate)}` : "";
   })();
   const groups = ["Exterior", "Interior", "Mechanicals", "Other"];
@@ -5123,8 +5127,9 @@ function App() {
       // and summaries before v151 (fs 2) have no forecast, loan date or late tasks: re-read every live deal once; an
       // active one again each day, since its forecast and what's late depend on the date
       // and an active deal's from before v153 (fs 3) has the schedule's first dates: re-read once
+      // and one of a deal with a walkthrough, made by a window from before v162, doesn't say when it is (fv)
       const fresh = (sm) =>
-        sm && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && (sm.st === "dead" || sm.fs >= (ACTIVE_STAGES.includes(sm.st) ? 4 : 3)) && (!ACTIVE_STAGES.includes(sm.st) || sm.fd === day);
+        sm && (sm.st !== "walk" || sm.fv) && (sm.dk !== undefined || !DOC_NEEDS[sm.st]) && (sm.st === "dead" || sm.fs >= (ACTIVE_STAGES.includes(sm.st) ? 4 : 3)) && (!ACTIVE_STAGES.includes(sm.st) || sm.fd === day);
       const readKey = f.id + f.modifiedTime + day;
       const fromProps = propsToSummary(f.appProperties);
       const cached = cache[f.id] && cache[f.id].modifiedTime === f.modifiedTime ? cache[f.id].sum : null;
@@ -5226,7 +5231,14 @@ function App() {
     const now = new Date().toISOString();
     const by = userEmail || "";
     const hist = (st, date) => setStageHistory((h) => [...h, { stage: st, date: date || todayISO(), ts: now, by }]);
-    if (kind === "contract") {
+    if (kind === "walk") {
+      // v162: no plan is frozen and nothing goes to the ledger: there's no contract yet
+      const going = f.going || [];
+      setMgmt((mm) => ({ ...mm, visit: { ...(mm.visit || {}), date: f.date, time: f.time || "", going, access: String(f.access || "").trim() } }));
+      setStage("walk");
+      hist("walk");
+      addLogEntry(`Walkthrough set for ${visitWhen(f, true)}${going.length ? `. Going: ${going.join(", ")}` : ""}`);
+    } else if (kind === "contract") {
       const p = f.updatePurchase ? f.price : purchase;
       if (f.updatePurchase && f.price !== purchase) setPurchase(f.price);
       setUwBaseline({ ...snapshotFor({ purchase: p }), date: f.date });
@@ -5314,9 +5326,9 @@ function App() {
       hist("dead");
       addLogEntry(`Marked dead — ${f.reason}${f.note ? `: ${f.note}` : ""}`);
     } else if (kind === "back") {
-      const prev = STAGES[stageIdx(stage) - 1];
+      const prev = stageBefore(stage, stageHistory);
       if (!prev) return;
-      if (prev.key === "analyzing") setUwBaseline(null);
+      if (isEarly(prev.key)) setUwBaseline(null);
       let gone = [];
       if (stage === "sold") {
         setActualSale(0);
@@ -5351,7 +5363,7 @@ function App() {
     if (kind === "analyzing") setMode("underwrite");
     else if (kind !== "dead" && kind !== "back" && kind !== "restore") {
       setMode("overview");
-      setStagePanel(kind);
+      if (kind !== "walk") setStagePanel(kind); // the walkthrough's window had all of its panel
     }
     // the actual closing costs come from the closing statement, into the ledger
     if (kind === "rehab" && f.readStmt) setImportSide("buy", "ledger");
@@ -6701,6 +6713,9 @@ function App() {
             m,
             actuals,
             stage,
+            history: stageHistory,
+            address,
+            directory,
             rehabFunding,
             purchaseLender,
             intRateRehab,
@@ -7110,6 +7125,8 @@ function App() {
           onBrief={address.trim() ? () => setBriefOpen(true) : null}
           briefOld={briefOld}
           onStage={(k) => setTransition(k)}
+          history={stageHistory}
+          offers={mgmt.offers}
           slim={mode !== "overview"}
         />
         {mode === "overview" ? (
@@ -7129,6 +7146,7 @@ function App() {
             health={liveHealth}
             onGo={goProject}
             onOpenStage={(k) => setStagePanel(k)}
+            onStage={(k) => setTransition(k)}
             addLog={addLogEntry}
             dealInputs={dealInputs}
             projected={(() => {
@@ -7731,6 +7749,10 @@ function App() {
             onImportSow={() => setAiModal({ kind: "sow" })}
             onSchedule={GT_STAGES.includes(stage) ? () => (setStagePanel(null), goProject("schedule")) : null}
             onGoTasks={PT_STAGES.includes(stage) ? (ck) => (setStagePanel(null), setTaskList(ck), goProject("tasks")) : null}
+            address={address}
+            directory={directory}
+            onGo={(k) => (setStagePanel(null), goProject(k))}
+            onStage={(k) => (setStagePanel(null), setTransition(k))}
             onPick={(k) => setStagePanel(k)}
             onClose={() => setStagePanel(null)}
           />

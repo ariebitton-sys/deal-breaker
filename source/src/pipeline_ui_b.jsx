@@ -7,10 +7,21 @@ const profitRow = (s) => {
   const v = dealProfit(s);
   const active = ACTIVE_STAGES.includes(s.st);
   const plan = dealPlan(s);
-  return [active ? "Forecast profit" : "Projected profit", v == null ? (dealWaiting(s) ? "Reading…" : "Not completed") : fmt(v), v > 0 ? T.green : v == null ? null : T.red, active && v != null && plan != null && Math.abs(plan - v) >= 1 ? `plan ${fmtK(plan)}` : ""];
+  // v162: just "Profit": six columns are narrower, and the column's own line says if it's a forecast
+  return ["Profit", v == null ? (dealWaiting(s) ? "Reading…" : "Not completed") : fmt(v), v > 0 ? T.green : v == null ? null : T.red, active && v != null && plan != null && Math.abs(plan - v) >= 1 ? `plan ${fmtK(plan)}` : ""];
 };
 function cardRows(s, today) {
   const st = s.st;
+  if (st === "walk") {
+    const v = visitOf(s, today);
+    return [
+      ["Visit", v.set ? visitWhen(v).replace(/ (?=[AP]M$)/, "\u00a0") : "No date yet", !v.set || (!v.past && v.days <= 2) ? T.amber : null],
+      !v.past ? ["Going", s.vw || "Nobody yet", s.vw ? null : T.amber] : offerOut(s.oa, s.os) ? ["Last offer", `${fmt(s.oa)}${s.os ? `, ${s.os}` : ""}`] : ["Decision", "Waiting", T.amber],
+      profitRow(s),
+      ["Purchase", fmtK(s.pp)],
+      ["ARV", fmtK(s.arv)],
+    ];
+  }
   if (st === "analyzing")
     return [
       profitRow(s),

@@ -34,7 +34,7 @@ function undoKeptText(kept) {
     const rec = [c.theirs, c.mine, c.base].find(syncObj);
     if (c.path.length > 1 && rec && chName(rec) !== "an item") return chName(rec);
     if (k === "actuals") return "an expense";
-    if (k === "mgmt") return { checklists: "a task", contacts: "a contact", rehab: "the rehab schedule", docs: "a document" }[c.path[1]] || CH_MGMT[c.path[1]] || "another detail";
+    if (k === "mgmt") return { checklists: "a task", contacts: "a contact", rehab: "the rehab schedule", docs: "a document", visit: "the walkthrough" }[c.path[1]] || CH_MGMT[c.path[1]] || "another detail";
     return CH_SECTIONS[k] || "another detail";
   };
   const l = [...new Set(kept.map(name))];

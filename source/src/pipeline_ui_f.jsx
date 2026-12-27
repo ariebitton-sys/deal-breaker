@@ -58,9 +58,11 @@ function upcomingFor(deals, today, days = 14) {
     if (s.st === "market" && s.bcd) add(s.bec, "Sale closing");
     // v151: when the loan is due; and for a deal from an email, the last day for offers and the visits
     if (ACTIVE_STAGES.includes(s.st)) add(s.lm, "Loan due back to the lender");
-    if (s.st === "analyzing") {
-      add(s.fdu, "Offers due", true);
-      String(s.fsh || "").split(",").forEach((x) => add(x, "Showing", true));
+    if (isEarly(s.st)) add(s.fdu, "Offers due", true);
+    if (s.st === "analyzing") String(s.fsh || "").split(",").forEach((x) => add(x, "Showing", true));
+    if (s.st === "walk") {
+      const v = visitOf(s, today);
+      if (v.set && !v.past) add(v.date < today ? today : v.date, `Walkthrough${v.time ? `, ${fmtClock(v.time)}` : ""}`);
     }
   });
   return out.sort((a, b) => a.date.localeCompare(b.date));
@@ -74,8 +76,8 @@ const DASHBOARDS = [
   ["portfolio", "Sold Properties", "check"],
 ];
 const DASH_META = {
-  overview: { title: "Overview", sub: "Every live deal, from analysis to sale", stages: ["analyzing", "contract", "rehab", "market", "sold"] },
-  leads: { title: "Properties", sub: "Deals you're analyzing and making offers on", stages: ["analyzing"] },
+  overview: { title: "Overview", sub: "Every live deal, from analysis to sale", stages: ["analyzing", "walk", "contract", "rehab", "market", "sold"] },
+  leads: { title: "Properties", sub: "Deals you're analyzing, visiting and making offers on", stages: EARLY_STAGES },
   active: { title: "Active projects", sub: "Under contract, in rehab and on the market", stages: ["contract", "rehab", "market"] },
   portfolio: { title: "Sold Properties", sub: "Sold flips and how they did against the plan", stages: ["sold"] },
   dead: { title: "Dead deals", sub: "Deals that didn't go ahead", stages: ["dead"] },
@@ -92,8 +94,8 @@ const DASH_EMPTY = {
 };
 // Older saved filters (v26–v29) map onto the new dashboards.
 const normDash = (k) =>
-  DASH_META[k] ? k : k === "analyzing" ? "leads" : ["contract", "rehab", "market"].includes(k) ? "active" : k === "sold" ? "portfolio" : "overview";
-const dashOfStage = (st) => (st === "analyzing" ? "leads" : st === "sold" ? "portfolio" : st === "dead" ? "dead" : "active");
+  DASH_META[k] ? k : isEarly(k) ? "leads" : ["contract", "rehab", "market"].includes(k) ? "active" : k === "sold" ? "portfolio" : "overview";
+const dashOfStage = (st) => (isEarly(st) ? "leads" : st === "sold" ? "portfolio" : st === "dead" ? "dead" : "active");
 // v95: a deal's tools, grouped as a side menu (FlipperForce-style). On a desktop the rail turns into this menu
 // inside a deal; on a phone the same list is the strip under the header and the drawer.
 const PROJECT_MENU = [
@@ -116,7 +118,7 @@ const projectHidden = (stage) => [
   ...(GT_STAGES.includes(stage) ? [] : ["schedule", "progress"]),
   ...(LW_STAGES.includes(stage) ? [] : ["liens"]),
   ...(PT_STAGES.includes(stage) ? [] : ["tasks"]),
-  ...(stage === "analyzing" || stage === "dead" ? ["profit"] : []),
+  ...(isEarly(stage) || stage === "dead" ? ["profit"] : []),
 ];
 const normMode = (k) => MODE_ALIAS[k] || (PROJECT_NAV.some((x) => x[0] === k) ? k : "overview");
 const RAIL_KEY = "kappa_rail_collapsed";
@@ -481,7 +483,7 @@ function HeadMenu({ label, aria, items, dots }) {
     </div>
   );
 }
-function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, briefOld, onStage, slim }) {
+function ProjectHeader({ address, setAddress, stage, health, context, dirty, saving, saveMsg, autoSave, autoBlocked, onSave, onExportCsv, onPrint, onBrief, briefOld, onStage, slim, history, offers }) {
   const phone = usePhone();
   const [typing, setTyping] = useState(false); // a phone shows the whole address; a tap on it opens it for typing
   const st = autoSave || {};
@@ -508,7 +510,7 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
   // v155: everything saves itself, so Save deal shows only when it can't: something is missing, or Drive didn't take it
   const needSave = (dirty && autoBlocked && autoBlocked !== "gone") || st.status === "error";
   const saveFirst = needSave && autoBlocked && autoBlocked !== "gone"; // it waits for a press: then Save deal is the filled one
-  const { next, prev, kill, restore } = stageActs(stage);
+  const { next, also, prev, kill, restore } = stageActs(stage, history, offers);
   const briefTip = briefOld ? "The link investors have shows other numbers than this deal has now. Open to see what's different and update it" : "A one-page brief in Hebrew for investors: link and PDF";
   const live = stage !== "sold" && stage !== "dead";
   const brief = onBrief && { l: "Investor brief", icon: "briefcase", on: onBrief, dot: briefOld, tip: briefTip };
@@ -517,7 +519,8 @@ function ProjectHeader({ address, setAddress, stage, health, context, dirty, sav
     { l: "Print or save as PDF", icon: "print", on: onPrint },
   ];
   const more = [
-    prev && { l: `Move back to ${prev.label.toLowerCase()}`, icon: "back", on: () => onStage("back"), sep: phone },
+    also && { l: NEXT_ACTION_LABEL[also.key], icon: "arrow", on: () => onStage(also.key), sep: phone },
+    prev && { l: `Move back to ${prev.label.toLowerCase()}`, icon: "back", on: () => onStage("back"), sep: phone && !also },
     kill && { l: "Mark dead", icon: "x", on: () => onStage("dead"), tone: T.red },
   ];
   const go = restore ? ["Restore deal", () => onStage("restore")] : next ? [NEXT_ACTION_LABEL[next.key], () => onStage(next.key)] : null;
@@ -836,7 +839,7 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   const flips = sold.filter((s) => s.acd && s.sd).map((s) => daysBetween(s.acd, s.sd));
   const avgDays = flips.length ? Math.round(flips.reduce((a, b) => a + b, 0) / flips.length) : null;
   const cnt = (st) => S.filter((s) => s.st === st).length;
-  const leads = S.filter((s) => s.st === "analyzing");
+  const leads = S.filter((s) => isEarly(s.st));
   const leadSum = leads.reduce((t, s) => t + (dealProfit(s) || 0), 0);
   const rehabs = active.filter((s) => s.rb > 0 && (s.st === "rehab" || s.st === "market"));
   const rbSum = rehabs.reduce((t, s) => t + s.rb, 0);
@@ -844,14 +847,14 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
   const attDeals = mine.filter((d) => d.att.length && d.s && d.s.st !== "dead");
   const tiles = {
     overview: [
-      ["Active projects", String(active.length), `${cnt("analyzing")} properties in analysis`],
+      ["Active projects", String(active.length), `${leads.length} ${leads.length === 1 ? "property" : "properties"} in analysis`],
       ["Capital deployed", fmt(capital), "spent so far plus deposits", false, false, capSplit],
       fcTile("active projects"),
       [`Realized in ${year}`, fmt(realized), [soldYr.length ? `${soldYr.length} sold this year` : "No sales yet this year", lastYr].filter(Boolean).join(", "), realized < 0],
       ["Days to flip", avgDays != null ? String(avgDays) : "—", flips.length ? `average of ${flips.length} sold` : "Average after the first sale"],
     ],
     leads: [
-      ["Properties", String(leads.length), "being analyzed"],
+      ["Properties", String(leads.length), cnt("walk") ? `${cnt("analyzing")} analyzing, ${cnt("walk")} walkthrough` : "being analyzed"],
       ["Grade B- or better", String(leads.filter((s) => /^[AB]/.test(s.gr || "")).length), "close to the target or above it"],
       ["Offers out", String(leads.filter((s) => s.oa && /sent|counter/i.test(s.os || "")).length), "sent or countered"],
       // v152: every one of them, the ones that would lose too: the same sum as the Pipeline's Analyzing step (it left those out)
@@ -877,7 +880,18 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
       ["Against the plan", sold.length ? (sold.reduce((t, s) => t + ((s.ap || 0) - (s.bnp != null ? s.bnp : s.np || 0)), 0) >= 0 ? "+" : "") + fmt(sold.reduce((t, s) => t + ((s.ap || 0) - (s.bnp != null ? s.bnp : s.np || 0)), 0)) : "—", "actual minus original plan"],
       ["Days to flip", avgDays != null ? String(avgDays) : "—", "purchase to sale, average"],
     ],
-    dead: [["Dead deals", String(cnt("dead")), "kept for reference"]],
+    // v162: with the stage they were in, so it shows how many fell on the numbers and how many after somebody saw the house
+    dead: [
+      [
+        "Dead deals",
+        String(cnt("dead")),
+        [["analyzing", "while analyzing"], ["walk", "at the walkthrough"], ["contract", "under contract"], ["rehab", "in rehab"], ["market", "on the market"]]
+          .map(([k, l]) => [S.filter((s) => s.st === "dead" && (s.dfs || "analyzing") === k).length, l])
+          .filter(([n]) => n)
+          .map(([n, l]) => `${n} ${l}`)
+          .join(", ") || "kept for reference",
+      ],
+    ],
   }[filter];
   const withDates = ["overview", "leads", "active"].includes(filter);
   const upcoming = withDates ? upcomingFor(mine, today) : [];
@@ -885,7 +899,8 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
     .flatMap((d) => d.att.map((a) => ({ ...a, d })))
     .sort((a, b) => (a.lvl === b.lvl ? 0 : a.lvl === "red" ? -1 : 1));
   // v96: Table, Pipeline (the board, one column per stage) and Map; one stage has no pipeline to show
-  const canBoard = meta.stages.length > 1;
+  // (v162: nor do the two of Properties, whose table says more than two columns of cards)
+  const canBoard = meta.stages.length > 2;
   const lay = layout === "board" && !canBoard ? "table" : layout;
 
   return (
@@ -947,12 +962,23 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
         </div>
       )}
 
-      {meta.stages.length > 1 && <PipelineFunnel stages={meta.stages} deals={mine} value={stageF} onChange={setStageF} />}
+      {meta.stages.length > 2 && <PipelineFunnel stages={meta.stages} deals={mine} value={stageF} onChange={setStageF} />}
       <div className="pf-tools no-print">
         <span className="pf-search">
           <Icon name="search" size={15} />
           <input placeholder="Search by address" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search deals by address" />
         </span>
+        {/* v162: the two stages of Properties, as small buttons beside the search: the big steps pushed the table off the screen */}
+        {meta.stages.length === 2 && (
+          <span className="pf-stg" role="group" aria-label="Filter by stage">
+            {["all", ...meta.stages].map((k) => (
+              <button key={k} className={stageF === k ? "on" : ""} style={k === "all" ? undefined : stageVars(k)} onClick={() => setStageF(k)} aria-pressed={stageF === k}>
+                {k !== "all" && <i />}
+                {k === "all" ? "All" : stageMeta(k).label} <b>{k === "all" ? mine.length : mine.filter((d) => d.s && d.s.st === k).length}</b>
+              </button>
+            ))}
+          </span>
+        )}
         {lay === "table" && (
           <label className="pf-sort">
             Sort
@@ -1015,6 +1041,7 @@ const TILE_LOOK = {
   "Deal grade": ["calc", "violet"],
   "Max allowable offer": ["tag", "blue"],
   "Last offer": ["contract", "blue"],
+  Walkthrough: ["cal", "teal"],
   Status: ["scan", "violet"],
   "Contract price": ["contract", "blue"],
   "Earnest money": ["dollar", "teal"],
@@ -1032,11 +1059,19 @@ const TILE_LOOK = {
   "Sale price": ["tag", "green"],
 };
 const tileLook = (k) => TILE_LOOK[k] || (/^Realized/.test(k) ? ["trophy", "amber"] : ["grid", "gray"]);
+// v162: the Walkthrough step says when the next visit is ("tomorrow, 12:30 PM"); with none ahead, how many wait for a decision
+const walkNextOf = (l) => {
+  const v = l.map((s) => ({ ...visitOf(s), out: offerOut(s.oa, s.os) }));
+  const next = v.filter((x) => x.set && !x.past).sort((a, b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")))[0];
+  if (next) return `${next.days <= 6 ? relDays(next.days) : fmtDateShort(next.date)}${next.time ? `, ${fmtClock(next.time).replace(" ", "\u00a0")}` : ""}`;
+  const wait = v.filter((x) => x.past && !x.out).length;
+  return wait ? `${wait} to decide on` : "";
+};
 // The pipeline as one bar: how many deals sit in each stage and what they're worth. Click a stage to filter.
 function PipelineFunnel({ stages, deals, value, onChange }) {
   const rows = stages.map((st) => {
     const ds = deals.filter((d) => d.s && d.s.st === st);
-    return { st, n: ds.length, v: ds.reduce((t, d) => t + (dealProfit(d.s) || 0), 0) };
+    return { st, n: ds.length, v: ds.reduce((t, d) => t + (dealProfit(d.s) || 0), 0), next: st === "walk" ? walkNextOf(ds.map((d) => d.s)) : "" };
   });
   const total = rows.reduce((t, r) => t + r.n, 0);
   const worth = rows.reduce((t, r) => t + r.v, 0);
@@ -1074,7 +1109,7 @@ function PipelineFunnel({ stages, deals, value, onChange }) {
                 <b>
                   <span className="fn-n">{r.n}</span> {r.n === 1 ? "deal" : "deals"}
                 </b>
-                <em>{r.n ? `${fmtK(r.v)} ${r.st === "sold" ? "realized" : "forecast"}` : "none yet"}</em>
+                <em>{r.n ? r.next || `${fmtK(r.v)} ${r.st === "sold" ? "realized" : "forecast"}` : "none yet"}</em>
               </button>
             </React.Fragment>
           );
@@ -1129,7 +1164,8 @@ function ComingUp({ items, onOpen }) {
             <span className="cu-txt">
               <span className="cu-label">{x.label}</span>
               <span className="cu-deal">
-                {x.d.street} · {stageMeta(x.d.s.st).label.toLowerCase()}
+                {x.d.street}
+                {x.d.s.st === "walk" && /^Walkthrough/.test(x.label) ? "" : ` · ${stageMeta(x.d.s.st).label.toLowerCase()}`}
                 {x.dd >= 0 && x.dd <= 3 ? ` · ${x.dd === 0 ? "today" : x.dd === 1 ? "tomorrow" : `in ${x.dd} days`}` : ""}
               </span>
             </span>
@@ -1176,7 +1212,7 @@ function AttentionList({ items, onOpen }) {
 }
 function Board({ stages, deals, today, onOpen }) {
   return (
-    <div className="board" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(214px, 1fr))` }}>
+    <div className={"board" + (stages.length > 5 ? " six" : "")} style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(${stages.length > 5 ? 182 : 214}px, 1fr))` }}>
       {stages.map((st) => {
         const col = deals.filter((d) => d.s && d.s.st === st);
         const sum = col.reduce((t, d) => t + (dealProfit(d.s) || 0), 0);
@@ -1222,8 +1258,21 @@ function DealTable({ filter, deals, today, onOpen }) {
   );
   // one cell for spend against budget and the deal's health: a bar, the amounts, one variance pill
   const isBudgetAlert = (a) => /budget/i.test(a.text);
+  const near = (n) => (n != null && n >= 0 && n <= 2 ? { color: T.amber, fontWeight: 600 } : undefined);
+  // v162: the walkthrough: when, and what about it (who goes, or that it's over and nobody decided)
+  const visit = (s) => {
+    const v = visitOf(s, today);
+    const wait = v.past && !offerOut(s.oa, s.os);
+    return (
+      <div className="dt-two">
+        <span style={!v.set || wait ? { color: T.amber, fontWeight: 600 } : v.past ? undefined : near(v.days)}>{v.set ? `Walkthrough ${visitWhen(v)}` : "Walkthrough, no date yet"}</span>
+        <em>{!v.set ? "" : v.past ? (wait ? "waiting for a decision" : "done") : [v.days <= 6 ? relDays(v.days) : "", s.vw || "nobody set to go"].filter(Boolean).join(", ")}</em>
+      </div>
+    );
+  };
   const status = (d) => {
     const s = d.s;
+    if (s.st === "walk") return visit(s);
     const other = (d.att || []).filter((a) => !isBudgetAlert(a));
     const showBar = (s.st === "rehab" || s.st === "market") && s.rb > 0;
     const spent = s.rsp || 0;
@@ -1292,8 +1341,14 @@ function DealTable({ filter, deals, today, onOpen }) {
   const offers = (s) => {
     const due = s.oa ? null : daysBetween(today, s.fdu),
       show = nextShowing(s, today);
+    if (s.st === "walk")
+      return (
+        <React.Fragment>
+          {visit(s)}
+          {(s.oa || due != null) && <div className="dt-two dt-offers">{s.oa ? <em>{`Offer ${fmt(s.oa)}${s.os ? `, ${s.os.toLowerCase()}` : ""}`}</em> : <em style={near(due)}>{due >= 0 ? `Offers by ${fmtDateShort(s.fdu)}, ${relDays(due)}` : `Offers were due ${fmtDateShort(s.fdu)}`}</em>}</div>}
+        </React.Fragment>
+      );
     if (!s.oa && due == null && !show) return <span className="dt-mute">None yet</span>;
-    const near = (n) => (n != null && n >= 0 && n <= 2 ? { color: T.amber, fontWeight: 600 } : undefined);
     return (
       <div className="dt-two dt-offers">
         {s.oa ? <span>{fmt(s.oa)}</span> : due != null ? <span style={near(due)}>{due >= 0 ? `Offers by ${fmtDateShort(s.fdu)}, ${relDays(due)}` : `Offers were due ${fmtDateShort(s.fdu)}`}</span> : null}
@@ -1443,7 +1498,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Property", (d) => prop(d)],
       ["Reason", (d) => d.s.dr || "—"],
       ["Since", (d) => (d.s.dd ? fmtDate(d.s.dd) : "—")],
-      ["Was in", (d) => stageMeta(d.s.dfs || "analyzing").label],
+      ["Was in", (d) => (d.s.vd && d.s.dd && d.s.vd <= d.s.dd ? <div className="dt-two"><span>{stageMeta(d.s.dfs || "analyzing").label}</span><em>house seen {fmtDateShort(d.s.vd)}</em></div> : stageMeta(d.s.dfs || "analyzing").label)],
       ["Projected profit", (d) => profit(d.s, true), "num"],
     ],
   }[filter];
@@ -1468,16 +1523,21 @@ function DealTable({ filter, deals, today, onOpen }) {
       </span>
     );
     const body = {
-      overview: (d) => (
+      overview: (d) => {
+        // the visit has a line of its own, so its alert isn't said again
+        const att = d.s.st === "walk" ? (d.att || []).filter((a) => !/walkthrough/i.test(a.text)) : d.att || [];
+        return (
         <React.Fragment>
-          {d.s.st === "analyzing" ? buy(d.s) : d.s.st === "sold" ? soldLine(d) : <span className="dl-line">{timeline(d.s)}</span>}
-          {(d.att || []).length > 0 && nextUp(d)}
+          {isEarly(d.s.st) ? buy(d.s) : d.s.st === "sold" ? soldLine(d) : <span className="dl-line">{timeline(d.s)}</span>}
+          {d.s.st === "walk" && <span className="dl-line">{visit(d.s)}</span>}
+          {att.length > 0 && nextUp({ ...d, att })}
         </React.Fragment>
-      ),
+        );
+      },
       leads: (d) => (
         <React.Fragment>
           {buy(d.s)}
-          {(d.s.oa || d.s.fdu || nextShowing(d.s, today)) && <span className="dl-line">{offers(d.s)}</span>}
+          {(d.s.st === "walk" || d.s.oa || d.s.fdu || nextShowing(d.s, today)) && <span className="dl-line">{offers(d.s)}</span>}
         </React.Fragment>
       ),
       active: (d) => (
@@ -1511,7 +1571,7 @@ function DealTable({ filter, deals, today, onOpen }) {
               <React.Fragment>
                 {filter !== "dead" && (
                   <div className="dl-pills">
-                    {(filter === "overview" || filter === "active") && <StagePill st={d.s.st} />}
+                    {(filter === "overview" || filter === "active" || d.s.st === "walk") && <StagePill st={d.s.st} />}
                     {d.h && d.h.key !== "ok" && <HealthPill h={d.h} />}
                     {gradeChip(d.s)}
                   </div>
@@ -1599,7 +1659,7 @@ function OvStat({ k, v, h, tone, big }) {
 const CHECKLIST_OF = { contract: "contract", rehab: "rehab", market: "market", sold: "market" };
 // What matters now, by stage: [label, value, tone, hint, where a click goes]
 // projected: the deal's forecast (Forecast tab) — { profit, name, monthCost } — when it has one to give
-function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs, projected }) {
+function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs, projected, address }) {
   const today = todayISO();
   const dead = stage === "dead";
   const curKey = dead ? (mgmt.dead && mgmt.dead.fromStage) || "analyzing" : stage;
@@ -1623,13 +1683,21 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
       ["Was in", stageMeta(curKey).label, stageMeta(curKey).color, "", "stage:" + curKey],
       ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), T.txtDim, "", "underwrite"],
     ];
-  if (stage === "analyzing") {
+  if (isEarly(stage)) {
     const lo = mgmt.offers[mgmt.offers.length - 1];
+    const v = visitState(mgmt.visit, houseZone(address));
+    const offer = ["Last offer", lo ? fmt(num(lo.amount)) : "—", T.blue, lo ? `${lo.status}, ${fmtDateShort(lo.date)}` : "none sent", "stage:" + stage];
+    // v162: the walkthrough leads, until it's over (or called off) and an offer is out
+    const visit = !v.set
+      ? ["Walkthrough", "—", T.amber, "no date yet", "stage:walk"]
+      : ["Walkthrough", fmtDateShort(v.date), v.past || v.days <= 2 ? T.amber : T.txt, v.past ? "waiting for a decision" : `${v.days <= 6 ? `${relDays(v.days)}, ` : ""}${v.time ? fmtClock(v.time) : "no hour yet"}`, "stage:walk"];
+    const seen = (v.past || !v.set) && lo && offerOut(lo.amount, lo.status);
     return [
+      ...(stage === "walk" ? [seen ? offer : visit] : []),
       ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, !deal.incomplete ? `risk level ${deal.riskLevel} of 5` : "", "underwrite"],
       ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), m.netProfit > 0 ? T.green : T.red, "", "underwrite"],
       ["Max allowable offer", deal.incomplete || mao.target == null ? "—" : fmt(mao.target), T.teal, deal.incomplete ? "add rehab and hold time" : mao.walk != null ? `walk away above ${fmt(mao.walk)}` : "", "underwrite"],
-      ["Last offer", lo ? fmt(num(lo.amount)) : "—", T.blue, lo ? `${lo.status}, ${fmtDateShort(lo.date)}` : "none sent", "stage:analyzing"],
+      ...(stage === "walk" ? [] : [offer]),
     ];
   }
   if (stage === "contract") {
@@ -1693,9 +1761,11 @@ function uwMissing(di) {
   return [num(d.arv) > 0 ? "" : "ARV", num(d.purchase) > 0 ? "" : "purchase price", num(d.repair) > 0 ? "" : "rehab", num(d.holdMonths) > 0 ? "" : "hold time"].filter(Boolean);
 }
 const uwList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || "");
-function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact, dealInputs, deal }) {
+function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact, dealInputs, deal, address, onStage }) {
   const today = todayISO();
   const need = uwMissing(dealInputs);
+  const acc = !!acceptedOffer(mgmt.offers);
+  const seen = stage === "walk" && visitState(mgmt.visit, houseZone(address)).past;
   const open = (tasks || []).filter((t) => !t.from || t.from <= today).slice().sort(sortTasks);
   return (
     <section className="dcard nx">
@@ -1704,16 +1774,17 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact
           <Icon name="check" size={18} stroke={2} />
         </span>
         Next up
-        {stage !== "analyzing" && stage !== "dead" && <span className="dcard-r">{open.length === 1 ? "1 open task" : `${open.length} open tasks`}</span>}
+        {!isEarly(stage) && stage !== "dead" && <span className="dcard-r">{open.length === 1 ? "1 open task" : `${open.length} open tasks`}</span>}
         {PT_STAGES.includes(stage) && (
           <button className="dcard-link" onClick={() => onGo("tasks")}>
             All tasks <Icon name="chevron" size={14} />
           </button>
         )}
       </div>
-      {stage === "analyzing" ? (
+      {isEarly(stage) ? (
         <div className="nx-sec">
-          <div className="nx-row nx-uw">
+          {stage === "walk" && !acc && <WalkNext mgmt={mgmt} address={address} rehab={(dealInputs || {}).repair} onGo={onGo} onOpenStage={onOpenStage} />}
+          {(!seen || need.length > 0) && <div className="nx-row nx-uw">
             <span className="nx-l">
               {need.length ? `Fill in the ${uwList(need)}` : "Check the numbers"}
               <small>{need.length ? "The grade, the profit and the max offer come from them" : `In the Flip analysis${deal && deal.grade && deal.grade !== "—" ? `: grade ${deal.grade === "REJECT" ? "Reject" : deal.grade}` : ""}`}</small>
@@ -1721,10 +1792,22 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact
             <button className={"nx-uw-btn" + (need.length ? " go" : "")} onClick={() => onGo("underwrite")}>
               Flip analysis <Icon name="chevron" size={14} />
             </button>
-          </div>
-          <div className="nx-row">
-            <span className="nx-l">{(mgmt.offers || []).some((o) => o.status === "Accepted") ? "Offer accepted: mark the deal under contract" : (mgmt.offers || []).length ? "Follow up on the last offer" : "Make an offer"}</span>
-            <button className="link-btn" onClick={() => onOpenStage("analyzing")}>
+          </div>}
+          {/* v162: the visit comes before the offer, for a deal that goes that way */}
+          {stage === "analyzing" && !acc && onStage && (
+            <div className="nx-row" data-nx="walk">
+              <span className="nx-l">
+                Schedule a walkthrough
+                {visitSaid(mgmt) && <small>The deal email says: “{visitSaid(mgmt)}”</small>}
+              </span>
+              <button className="link-btn" onClick={() => onStage("walk")}>
+                Schedule
+              </button>
+            </div>
+          )}
+          <div className="nx-row" data-nx="offer">
+            <span className="nx-l">{acc ? "Offer accepted: mark the deal under contract" : (mgmt.offers || []).length ? "Follow up on the last offer" : "Make an offer"}</span>
+            <button className="link-btn" onClick={() => onOpenStage(stage)}>
               Offers
             </button>
           </div>
@@ -1764,10 +1847,12 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact
     </section>
   );
 }
-function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, photosUrl, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact }) {
+function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao, uwBaseline, actuals, actualSale, analysisDate, health, onGo, onOpenStage, addLog, dealInputs, projected, photosCard, photosUrl, tasks, onToggleTask, directory, onDirAdd, onOpenDirectory, onOpenContact, onStage }) {
   const today = todayISO();
+  const V = mgmt.visit || {};
   const dates = {
     analyzing: analysisDate,
+    walk: V.date,
     contract: mgmt.contract.date,
     rehab: mgmt.closing.date,
     market: mgmt.listing.date,
@@ -1776,13 +1861,14 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
   const dead = stage === "dead";
   const curKey = dead ? (mgmt.dead && mgmt.dead.fromStage) || "analyzing" : stage;
   const curIdx = Math.max(0, stageIdx(curKey));
-  const kpis = stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs: dealInputs || {}, projected });
+  const kpis = stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale, dealInputs: dealInputs || {}, projected, address });
   const go = (to) => (String(to).startsWith("stage:") ? onOpenStage(to.slice(6)) : onGo(to));
   const rc = rehabClock(mgmt, today);
   const sa = rehabStartActs(mgmt, setMgmt, addLog || (() => {}));
   // ---- key dates ----
   const c = mgmt.contract;
   const tx = [
+    ...(V.date && !isEarly(stage) ? [["Walkthrough", V.date]] : []),
     ["Contract signed", c.date],
     ["Inspection period ends", c.inspectionEnd],
     [mgmt.closing.date ? "Purchase closed" : "Expected closing", mgmt.closing.date || c.expectedClosing],
@@ -1797,13 +1883,14 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
     ["Rehab start", mgmt.rehab.startDate],
     [mgmt.rehab.endDate ? "Rehab completed" : "Target completion", mgmt.rehab.endDate || mgmt.rehab.targetEnd],
   ];
-  const dateRow = ([l, d]) => {
+  const dateRow = ([l, d, time]) => {
     const dd = d ? daysBetween(today, d) : null;
     return (
       <div key={l + (d || "")} className="ov-date">
         <span>{l}</span>
         <em>
           {d ? fmtDate(d) : "—"}
+          {d && time ? `, ${fmtClock(time)}` : ""}
           {d && dd > 0 && dd <= 30 ? <small>{relDays(dd)}</small> : null}
         </em>
       </div>
@@ -1813,9 +1900,11 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
   const alerts = health && health.all ? health.all : [];
   // v155: the dates and the next payments sit under Next up (half the screen was empty there). A deal still being analyzed
   // has only the days its email gave: the rest of the list was eight empty lines.
-  const early = stage === "analyzing" || (dead && curKey === "analyzing");
+  const early = isEarly(dead ? curKey : stage);
   const f = mgmt.found || {};
-  const offers = early ? [["Offers due", f.due], ...foundDates(f.showing, f.sent || f.at).map((d) => ["Showing", d])].filter((x) => x[1]).sort((a, b) => String(a[1]).localeCompare(String(b[1]))) : [];
+  // v162: once there's a walkthrough, it's the visit that counts, not the days the email offered
+  const visits = curKey === "walk" ? [["Walkthrough", V.date, V.time]] : foundDates(f.showing, f.sent || f.at).map((d) => ["Showing", d]);
+  const offers = early ? [["Offers due", f.due], ...visits].filter((x) => x[1]).sort((a, b) => String(a[1]).localeCompare(String(b[1]))) : [];
   const shownTx = early ? tx.filter((x) => x[1]) : tx,
     shownCx = early ? cx.filter((x) => x[1]) : cx;
   const datesCard = (offers.length > 0 || shownTx.length > 0 || shownCx.length > 0) && (
@@ -1832,7 +1921,7 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
     </OvCard>
   );
   const pays = dead ? [] : paymentsAhead({ stage, mgmt, actuals, m, uw: dealInputs, saleDate: projected && projected.saleDate, today });
-  const found = mgmt.found && (stage === "analyzing" || dead);
+  const found = mgmt.found && (isEarly(stage) || dead);
   const phone = usePhone();
   const statusCard = health && (
     <OvCard icon="alert" title="Status and risks" tone={health.key === "risk" ? "red" : health.key === "watch" ? "amber" : "green"} right={<HealthPill h={health} />}>
@@ -1854,25 +1943,26 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
   const printing = usePrinting();
   return (
     <div className="ov ov2">
-      {printing && <PrintDoc doc={printOverviewDoc({ address, stage, context, health, alerts, kpis, dates: [...offers, ...tx, ...cx], pays, tasks: dead || stage === "analyzing" ? [] : tasks, contacts: mgmt.contacts, today })} />}
+      {printing && <PrintDoc doc={printOverviewDoc({ address, stage, context, health, alerts, kpis, dates: [...offers, ...tx, ...cx], pays, tasks: dead || isEarly(stage) ? [] : tasks, contacts: mgmt.contacts, today })} />}
       <section className="dcard ovs" aria-label="Deal stages">
         <ol className="ovs-bar" ref={bar}>
           {STAGES.map((s, i) => {
             const on = i <= curIdx;
             const cur = i === curIdx && !dead;
+            const skip = s.key === "walk" && i < curIdx && !V.date; // v162: it went on with no walkthrough
             return (
               <li key={s.key} style={stageVars(s.key)}>
                 <button
-                  className={"ovs-st" + (on ? " on" : "") + (cur ? " cur" : "")}
+                  className={"ovs-st" + (skip ? " skip" : on ? " on" : "") + (cur ? " cur" : "")}
                   disabled={!on}
                   onClick={() => onOpenStage(s.key)}
                   aria-current={cur ? "step" : undefined}
-                  title={on ? `${s.label}: see or edit its prices, dates and offers` : `Not reached yet: use the stage button in the header when the deal gets there`}
+                  title={skip ? "No walkthrough was written down for this deal. Click to add one" : on ? `${s.label}: see or edit its prices, dates and offers` : `Not reached yet: use the stage button in the header when the deal gets there`}
                 >
                   <span className="ovs-n">{i + 1}</span>
                   <span className="ovs-t">
                     <b>{s.label}</b>
-                    <em>{on && dates[s.key] ? fmtDate(dates[s.key]) : on ? "No date yet" : "Not yet"}</em>
+                    <em>{on && dates[s.key] ? fmtDate(dates[s.key]) : skip ? "None" : on ? "No date yet" : "Not yet"}</em>
                   </span>
                 </button>
               </li>
@@ -1926,7 +2016,7 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
       </div>
       <div className="ov-ops">
         <div className="ov-main">
-          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} />
+          <NextUp stage={stage} mgmt={mgmt} tasks={tasks} onToggle={onToggleTask} onGo={onGo} onOpenStage={onOpenStage} onOpenContact={onOpenContact} dealInputs={dealInputs} deal={deal} address={address} onStage={onStage} />
           {phone && statusCard}
           {found && <FoundCard found={mgmt.found} now={{ arv: num((dealInputs || {}).arv), price: num((dealInputs || {}).purchase), repair: num(m && m.repair), hold: num((dealInputs || {}).holdMonths) }} onGo={onGo} photosUrl={photosUrl} />}
           {!found && (datesCard || pays.length > 0) && (

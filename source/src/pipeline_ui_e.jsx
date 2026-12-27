@@ -196,7 +196,7 @@ function stageCounts(files, summaries) {
   });
   c.active = ACTIVE_STAGES.reduce((n, k) => n + (c[k] || 0), 0);
   c.overview = c.all;
-  c.leads = c.analyzing || 0;
+  c.leads = EARLY_STAGES.reduce((n, k) => n + (c[k] || 0), 0);
   c.portfolio = c.sold || 0;
   return c;
 }

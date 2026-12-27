@@ -120,6 +120,9 @@ const STAGES = [
   // color = the dot and the strong accent; ink = text on the tint; tint / soft / line = backgrounds and border
   // (v99: On market pink, not teal, so it doesn't read as Sold green on the map and the pipeline)
   { key: "analyzing", label: "Analyzing", color: "#6D28D9", ink: "#5B21B6", tint: "#EDE9FE", soft: "#F7F5FF", line: "#DDD6FE", icon: "scan", dateLabel: "Analyzed" },
+  // v162: the visit to the house, set or done, until there's a decision. Still before a contract (isEarly): the deal keeps
+  // its grade and stays under Properties, with no plan, ledger or tasks yet. A deal can skip it.
+  { key: "walk", label: "Walkthrough", color: "#0E7490", ink: "#155E75", tint: "#CFFAFE", soft: "#F0FDFF", line: "#A5F3FC", icon: "cal", dateLabel: "Walkthrough" },
   { key: "contract", label: "Under contract", color: "#1D4ED8", ink: "#1E40AF", tint: "#DBEAFE", soft: "#F3F8FF", line: "#BFDBFE", icon: "contract", dateLabel: "Contract" },
   { key: "rehab", label: "Rehab", color: "#B45309", ink: "#92400E", tint: "#FEF3C7", soft: "#FFFBEB", line: "#FDE68A", icon: "hammer", dateLabel: "Closed" },
   { key: "market", label: "On market", color: "#DB2777", ink: "#9D174D", tint: "#FCE7F3", soft: "#FDF2F8", line: "#FBCFE8", icon: "tag", dateLabel: "Listed" },
@@ -139,10 +142,21 @@ const gradeTone = (g) => {
 const stageIdx = (k) => STAGES.findIndex((s) => s.key === k);
 const stageMeta = (k) => STAGES.find((s) => s.key === k) || DEAD_STAGE;
 const ACTIVE_STAGES = ["contract", "rehab", "market"];
-// v159: the grade is there to decide whether to buy, so a deal has one only while it's being analyzed (a dead one, when
-// that's where it died). From the contract on it's judged by its forecast, and after the sale by what it made, against
-// the plan. diedIn: the stage a dead deal was in.
-const isGraded = (st, diedIn) => (st === "dead" ? diedIn || "analyzing" : st) === "analyzing";
+// v162: before a contract: being analyzed, or with a walkthrough
+const EARLY_STAGES = ["analyzing", "walk"];
+const isEarly = (st) => EARLY_STAGES.includes(st);
+// the stage a deal goes back to. A walkthrough can be skipped, so from a contract it's the one the deal came from
+const stageBefore = (st, history) => {
+  const i = stageIdx(st);
+  if (i < 1) return null;
+  if (st !== "contract") return STAGES[i - 1];
+  const from = (history || []).filter((h) => h && isEarly(h.stage)).pop();
+  return stageMeta(from ? from.stage : "analyzing");
+};
+// v159: the grade is there to decide whether to buy, so a deal has one only until there's a contract (a dead one, when
+// it died before that). From the contract on it's judged by its forecast, and after the sale by what it made, against
+// the plan. diedIn: the stage a dead deal was in. v162: a walkthrough is before the decision too, and often moves it.
+const isGraded = (st, diedIn) => isEarly(st === "dead" ? diedIn || "analyzing" : st);
 const DEAL_SOURCES = ["MLS", "Wholesaler", "Off-market / direct", "Agent", "Auction", "Facebook group", "Probate", "Other"];
 const OFFER_STATUSES = ["Sent", "Countered", "Accepted", "Rejected", "Withdrawn"];
 // v157: the buyer under contract now: not one from before the house was listed this time
@@ -345,6 +359,7 @@ const emptyMgmt = () => ({
   buyer: { date: "", price: 0, expectedClosing: "", financing: "", inspectionEnd: "" },
   sale: { date: "" },
   dead: null,
+  visit: null,
   checklists: {
     contract: mkItems(CHECKLIST_TEMPLATES.contract),
     rehab: mkItems(CHECKLIST_TEMPLATES.rehab),
@@ -387,6 +402,7 @@ function mergeMgmt(x) {
     pm: x.pm && Array.isArray(x.pm.installments) ? x.pm : { ...e.pm, ...(x.pm || {}), installments: e.pm.installments },
     utilities: x.utilities && Array.isArray(x.utilities.items) ? x.utilities : null,
     dead: x.dead || null,
+    visit: syncObj(x.visit) ? x.visit : null,
   };
 }
 // Deals saved before v26 have no stage — infer one from what they hold.
@@ -810,6 +826,84 @@ function foundDates(text, sent) {
     .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(\d{4}))?/gi, (_, mn, b, y) => put(y ? +y : 0, MON.indexOf(mn.toLowerCase()) + 1, +b));
   return out.sort().slice(0, 3);
 }
+// v162: and its hour ("12.16.2026 at 3:30pm", "1230 to 1:30 PM": the start), as "15:30"; "" when there isn't one
+function foundTime(text) {
+  const m = /\b(\d{1,2})(?::?(\d{2}))?\s*(am|pm)?\s*(?:(?:-|–|to|until)\s*(\d{1,2})(?::?\d{2})?\s*(am|pm))?\b/gi;
+  let x;
+  while ((x = m.exec(String(text || "")))) {
+    const half = (x[3] || x[5] || "").toLowerCase();
+    let h = Number(x[1]);
+    if (!half || h < 1 || h > 12) continue;
+    // "11-1pm" starts in the morning
+    const pm = x[3] ? half === "pm" : half === "pm" && !(h < 12 && h > Number(x[4]) % 12);
+    h = (h % 12) + (pm ? 12 : 0);
+    return `${pad2(h)}:${x[2] || "00"}`;
+  }
+  return "";
+}
+// what it says about getting in ("Vacant on Lockbox", "Access with 24 hours notice"), and nothing from a bare date
+const foundAccess = (text) => (/lock\s*box|notice|appointment|\bkeys?\b|\bcode\b|\bcall\b|\btext\b|tenant|occupied/i.test(String(text || "")) ? String(text).trim() : "");
+// ---------- v162: the walkthrough ----------
+// mgmt.visit: { date, time ("12:30", by the clock at the house), going: [names], access, note (what was seen) }
+const fmtClock = (t) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(t || ""));
+  return m ? `${Number(m[1]) % 12 || 12}:${m[2]} ${Number(m[1]) < 12 ? "AM" : "PM"}` : "";
+};
+const visitWhen = (v, full) => (v && parseISO(v.date) ? `${(full ? fmtDate : fmtDateShort)(v.date)}${v.time ? `, ${fmtClock(v.time)}` : ""}` : "");
+// who goes, by first name: "Dana, Rico"
+const visitGoing = (l) => (Array.isArray(l) ? l : []).map((n) => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(", ");
+// The clock at the house. Ohio, and Indiana but for its corners by Chicago and Evansville, keep New York's time; where it
+// isn't certain there's none, and the hour is just what was typed.
+const houseZone = (address) => {
+  const m = /,?\s(OH|IN)\b,?\s*(\d{5})?(?:-\d{4})?\s*(?:,?\s*(?:USA?|United States))?\s*$/i.exec(String(address || "").trim());
+  if (!m) return "";
+  if (m[1].toUpperCase() === "OH") return "America/New_York";
+  const z = String(m[2] || "").slice(0, 3);
+  if (["463", "464", "476", "477"].includes(z)) return "America/Chicago";
+  return !z || z === "475" || z === "479" ? "" : "America/New_York";
+};
+// the moment it's that hour of that day there (ms); null when the zone isn't known or the browser doesn't have it
+function zoneMs(date, time, zone) {
+  const d = parseISO(date),
+    m = /^(\d{1,2}):(\d{2})/.exec(String(time || ""));
+  if (!d || !m || !zone) return null;
+  try {
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+    const wall = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), Number(m[1]), Number(m[2]));
+    const off = (ms) => {
+      const p = {};
+      f.formatToParts(new Date(ms)).forEach((x) => (p[x.type] = Number(x.value)));
+      return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ms;
+    };
+    const near = wall - off(wall);
+    return wall - off(near);
+  } catch (e) {
+    return null;
+  }
+}
+// the same moment on this computer's clock, when it isn't the house's: "7:30 PM", with the day when that differs too
+const visitHere = (v, address) => {
+  const at = v ? zoneMs(v.date, v.time, houseZone(address)) : null;
+  if (at == null) return "";
+  const d = new Date(at);
+  const t = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return isoOf(d) === String(v.date).slice(0, 10) && t === v.time ? "" : `${isoOf(d) === String(v.date).slice(0, 10) ? "" : `${fmtDateShort(isoOf(d))}, `}${fmtClock(t)}`;
+};
+// Where it stands: { set, date, time, days, past }. It's over an hour after it began, by the house's own clock (Israel is
+// seven hours ahead of it); with no hour, the day after. today: another day than this one, for a test.
+function visitState(v, zone, today) {
+  const date = v && parseISO(v.date) ? String(v.date).slice(0, 10) : "";
+  if (!date) return { set: false, past: false, days: null, date: "", time: "" };
+  const t = today || todayISO();
+  const at = zoneMs(date, v.time, zone);
+  const now = t === todayISO() ? Date.now() : parseISO(t).getTime() + 12 * 3600000;
+  const gap = daysBetween(t, date);
+  const past = at != null ? now > at + 3600000 : gap < 0;
+  return { set: true, date, time: v.time || "", past, days: past ? Math.min(0, gap) : Math.max(0, gap) };
+}
+const visitOf = (s, today) => visitState({ date: s && s.vd, time: s && s.vt }, s && s.vz, today);
+// an offer of ours the seller has: the decision was made
+const offerOut = (amount, status) => num(amount) > 0 && !/^(rejected|withdrawn)$/i.test(String(status || ""));
 // the next of a deal's visit dates (fsh), today included
 const nextShowing = (s, today) => String((s && s.fsh) || "").split(",").find((d) => d && d >= today) || "";
 function summarizeDeal(d) {
@@ -834,7 +928,8 @@ function summarizeDeal(d) {
   // v151: tasks past their date (the project manager's payments have an alert of their own), and when the rehab schedule ends
   const late = active ? dealTasks(d, day).open.filter((t) => !t.pm && t.due && t.due < day && (!t.from || t.from <= day)).map((t) => daysBetween(t.due, day)) : [];
   const schedEnd = st === "rehab" && !mg.rehab.endDate && gtIsSet(mg.rehab) && (mg.rehab.milestones || []).length ? schedOf(mg, day).end : "";
-  const found = st === "analyzing" ? mg.found || null : null;
+  const found = isEarly(st) ? mg.found || null : null;
+  const visit = isEarly(st) || st === "dead" ? mg.visit || {} : {};
   const lastLog = mg.log.reduce((mx, l) => (l.ts && l.ts > mx ? l.ts : mx), "");
   const lu = [d.savedAt || "", lastLog].sort().pop() || "";
   const lastOffer = mg.offers.length ? mg.offers[mg.offers.length - 1] : null;
@@ -858,7 +953,7 @@ function summarizeDeal(d) {
     gr: g.grade,
     // v132: a deal still being analyzed with no price, ARV or hold time has no projected profit yet (it has no grade
     // either); v151: nor does a dead one
-    np: g.incomplete && (st === "analyzing" || st === "dead") ? undefined : R0(m.netProfit),
+    np: g.incomplete && (isEarly(st) || st === "dead") ? undefined : R0(m.netProfit),
     fnp: fcast ? R0(fcast.profit) : undefined,
     fd: active ? day : undefined,
     bnp: base && base.m ? R0(base.m.netProfit) : undefined,
@@ -926,7 +1021,15 @@ function summarizeDeal(d) {
       return b ? b.labels[0].slice(0, 44) + (b.n > 1 ? ` and ${b.n - 1} more` : "") : undefined;
     })(),
     fdu: found && parseISO(found.due) ? String(found.due).slice(0, 10) : undefined,
-    fsh: found ? foundDates(found.showing, found.sent || found.at).join(",") || undefined : undefined,
+    fsh: found && st === "analyzing" ? foundDates(found.showing, found.sent || found.at).join(",") || undefined : undefined,
+    // v162: the walkthrough: its day, its hour there, whose clock that is and who goes; a dead deal, the day it had one.
+    // fv: a version that knows of it made this summary
+    fv: st === "walk" ? 1 : undefined,
+    vd: (st === "walk" || st === "dead") && parseISO(visit.date) ? String(visit.date).slice(0, 10) : undefined,
+    vt: st === "walk" ? visit.time || undefined : undefined,
+    vz: st === "walk" && visit.time ? houseZone(d.address) || undefined : undefined,
+    vw: st === "walk" ? visitGoing(visit.going).slice(0, 44) || undefined : undefined,
+    va: st === "walk" && String(visit.access || "").trim() ? 1 : undefined, // how they get in is written down
     // v151: how many things a sold deal's profit is still missing (saleMissing)
     nf: st === "sold" ? saleMissing({ mgmt: mg, actuals: acts, m, inputs: inp }).length || undefined : undefined,
     rsp: R0(sumActuals(acts, "Rehab / Construction")),
@@ -1010,11 +1113,25 @@ function attentionFor(s, today) {
     if (s.uo && dc != null && dc <= 7) out.push({ lvl: "amber", text: `${s.uo} utility task${s.uo === 1 ? "" : "s"} still open before closing` });
   }
   // v151: a deal from an email: the last day for offers, and a visit, from two days before
-  if (st === "analyzing") {
+  if (isEarly(st)) {
     const df = daysBetween(t, s.fdu);
     if (df != null && df >= 0 && df <= 2 && !s.oa) out.push({ lvl: "amber", text: `Offers due ${relDays(df)}` });
+  }
+  if (st === "analyzing") {
     const dv = daysBetween(t, nextShowing(s, t));
     if (dv != null && dv <= 2) out.push({ lvl: "amber", text: `Showing ${relDays(dv)}` });
+  }
+  // v162: the walkthrough, from two days before, with what's still missing for it; and after it, until there's a decision
+  if (st === "walk") {
+    const v = visitOf(s, today);
+    if (!v.set) {
+      if (s.os !== "Accepted") out.push({ lvl: "amber", text: "The walkthrough has no date" });
+    } else if (v.past) {
+      if (!offerOut(s.oa, s.os)) out.push({ lvl: "amber", text: `The walkthrough was ${relDays(v.days)}: waiting for a decision` });
+    } else if (v.days <= 2) {
+      const miss = [v.time ? "" : "the time", s.vw ? "" : "who's going", s.va ? "" : "how to get in"].filter(Boolean);
+      out.push({ lvl: "amber", text: `Walkthrough ${relDays(v.days)}${v.time ? `, ${fmtClock(v.time)}` : ""}${miss.length ? `. Missing: ${miss.join(", ")}` : ""}` });
+    }
   }
   // v151: the lender's loan: past its date, or in its last 30 days
   if (ACTIVE_STAGES.includes(st) && s.lm) {
@@ -2153,7 +2270,7 @@ function syncKeys(a, name) {
   return keys.every(Boolean) ? keys : null;
 }
 // a set of words (a contact's roles): what either side added stays, what either side took off goes
-const SYNC_SETS = { roles: 1, was: 1 };
+const SYNC_SETS = { roles: 1, was: 1, going: 1 };
 const syncWords = (a) => Array.isArray(a) && a.every((x) => typeof x === "string");
 // rec: inside a record of a list (a document, a contact, an expense). There a key one side removed is a deletion
 // (untagging a document removes its "who"); elsewhere in the deal a key one side lacks is no opinion (a file saved
@@ -2279,6 +2396,17 @@ const CH_FIELDS = {
   drawCount: ["Draws", CH_PLAIN], drawMonths: ["Draw months", CH_PLAIN], drawFee: ["Draw fee", CH_MONEY],
   fundAuto: ["Takes the rest of the money", (v) => (v === "lender" ? "the lender" : v === "kappa" ? "Kappa" : "the investor")],
   kappaAmount: ["Kappa's money", (v) => (v == null ? "the rehab" : fmt(num(v)))], kappaRate: ["Kappa's loan rate", CH_PCT],
+  // v162: the walkthrough's, which sit in mgmt.visit (VISIT_CH reads them)
+  "visit.when": ["Walkthrough", (v) => visitWhen(v, true) || "no date"],
+  "visit.going": ["Going to the walkthrough", (v) => (v && v.length ? v.join(", ") : "nobody")],
+  "visit.access": ["Getting in to the house", CH_PLAIN],
+  "visit.note": ["What the walkthrough found", (v) => (v ? `“${String(v).length > 80 ? String(v).slice(0, 79) + "…" : v}”` : "empty")],
+};
+const VISIT_CH = {
+  "visit.when": (v) => ({ date: (v && v.date) || "", time: (v && v.time) || "" }),
+  "visit.going": (v) => (v && v.going) || [],
+  "visit.access": (v) => (v && v.access) || "",
+  "visit.note": (v) => (v && v.note) || "",
 };
 const CH_SECTIONS = {
   buyTxn: "Buying costs", sellTxn: "Selling costs", repairs: "Repair estimate", rehabFunding: "Rehab funding", purchaseLender: "Purchase lender", pm: "Project manager pay",
@@ -2364,6 +2492,13 @@ function dealChanges(a, b) {
     if (k === "liens" || syncSame(ma[k], mb[k])) return;
     out.push({ k: "m:" + k, text: `${CH_MGMT[k]} updated` });
   });
+  Object.keys(VISIT_CH).forEach((k) => {
+    const x = VISIT_CH[k](ma.visit),
+      y = VISIT_CH[k](mb.visit);
+    if (syncSame(x, y)) return;
+    const [label, show] = CH_FIELDS[k];
+    out.push({ k, text: `${label}: ${show(x)} → ${show(y)}`, from: x, to: y, show: k });
+  });
   return out;
 }
 // a save's changes in the log: one entry per editing session — the same person's edits within 10 minutes collapse
@@ -2405,6 +2540,8 @@ function logChanges(log, changes, who, now) {
 // already tell this change? A rule names the line and what comes with it. rec: the ledger entry of an expense's change;
 // without it (an entry read back from the log) its description says which one it is.
 const LOG_STAGE_TELLS = [
+  [/^Walkthrough set for /, ["stage", "visit.when", "visit.going", "visit.access"], []],
+  [/^The walkthrough of .+ didn't take place/, ["visit.when"], []],
   [/^Under contract at /, ["stage", "uwBaseline", "m:contract", "m:offers"], ["emd"]],
   [/^Closed on /, ["stage", "m:closing", "rehab"], ["purchase_price"]],
   [/^Listed at /, ["stage", "m:listing", "m:buyer", "rehab"], []],

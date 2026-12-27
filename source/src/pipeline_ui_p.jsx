@@ -1056,6 +1056,7 @@ const cpProjHint = (ps) => {
     [n((p) => ["contract", "rehab", "market"].includes(p.st)), "active"],
     [n((p) => p.st === "sold"), "sold"],
     [n((p) => p.st === "analyzing"), "analyzing"],
+    [n((p) => p.st === "walk"), "with a walkthrough"],
     [n((p) => p.st === "dead"), "dead"],
   ].filter(([k]) => k > 0);
   return parts.map(([k, l]) => `${k} ${l}`).join(", ") || `${ps.length}`;
@@ -1731,7 +1732,7 @@ function acKind(r) {
   const t = String(r.text || "").replace(/^(Undone|Redone): /, "");
   if (/lien waiver/i.test(t)) return "liens";
   if (/^(Task|Milestone|Schedule)\b/i.test(t)) return "tasks";
-  if (/^(Under contract|Closed on|Listed at|List price|Sold on|Marked dead|Moved back|Restored|Rehab start|Buyer contract|Accepted offer|Offer )/i.test(t)) return "stage";
+  if (/^(Walkthrough set|The walkthrough of|Under contract|Closed on|Listed at|List price|Sold on|Marked dead|Moved back|Restored|Rehab start|Buyer contract|Accepted offer|Offer )/i.test(t)) return "stage";
   if (/^(Imported|Invoice|Draw #|Lender|Investor|Project manager|Contractor payment|Removed a duplicate|Forecast|Original (plan|underwriting))/i.test(t)) return "money";
   if (/^(Read |Work package)|photo|document|uploaded/i.test(t)) return "docs";
   return "other";

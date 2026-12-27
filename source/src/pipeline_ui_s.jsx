@@ -304,7 +304,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
               mgmt={mgmt}
               upd={upd}
               addLog={(text) => addLog(text)}
-              past={stage !== "analyzing"}
+              past={!isEarly(stage)}
               lead={
                 <LeadPerson
                   source={mgmt.source}

@@ -388,7 +388,8 @@ const day = (n) => {
   await click([...d.querySelectorAll("tr.dt-row")].find((r) => r.textContent.includes("77 New Rd")));
   await sleep(40);
   await settle(8);
-  await click(btn(/^Under contract|Mark under contract|contract/i, d.querySelector(".dh-actions") || d));
+  await click([...d.querySelectorAll("button")].find((b) => /^\s*More\s*$/.test(b.textContent)));
+  await click(btn(/^\s*Mark under contract$/, d.querySelector(".dh-actions") || d));
   md = modal();
   const emdIn = t.field("Earnest money (EMD)", md);
   await setVal(emdIn, "2000");
