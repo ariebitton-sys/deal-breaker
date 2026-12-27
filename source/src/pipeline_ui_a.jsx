@@ -434,7 +434,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
           </CheckRow>
         )}
         <Note>
-          The underwriting will be saved as the <b>original underwriting</b> ({pv.grade}, {fmt(pv.netProfit)} projected profit). Later edits to the
+          The underwriting will be saved as the <b>original underwriting</b> ({fmt(pv.netProfit)} projected profit). Later edits to the
           Flip analysis don't change it: the forecast and the final results always compare against this snapshot.
         </Note>
       </React.Fragment>
@@ -772,7 +772,7 @@ function GoneBanner({ gone, dirty, onRestore, onKeepNew, onLeave }) {
 // ---------- Original-underwriting banner (Underwrite tab) ----------
 // v151: result: what the deal is expected to make now (the Forecast tab's profit), or what it made once sold. The numbers
 // on the Flip analysis are not the forecast: they used to be called that here, beside another number on the Forecast tab
-function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreeze, result, onForecast }) {
+function BaselineBanner({ uwBaseline, current, stage, onRefreeze, onFreeze, result, onForecast }) {
   const now = !result ? null : result.sold ? (
     <React.Fragment>
       {" "}
@@ -797,7 +797,7 @@ function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreez
           <Icon name="alert" size={18} stroke={2} />
         </span>
         <div style={{ flex: "1 1 300px", fontSize: "calc(14.5px * var(--fs, 1))", color: T.txtDim, lineHeight: 1.5 }}>
-          <b style={{ color: T.txt, fontWeight: 600 }}>No original plan is saved for this deal.</b> Save the current numbers ({fmt(current)}, {grade}) as the plan; the overview and dashboards will show the change against it.
+          <b style={{ color: T.txt, fontWeight: 600 }}>No original plan is saved for this deal.</b> Save the current numbers ({fmt(current)}) as the plan; the overview and dashboards will show the change against it.
           {now}
         </div>
         <button onClick={onFreeze} title="Freeze the current underwriting as this deal's original plan" style={btnGhost()}>
@@ -814,11 +814,11 @@ function BaselineBanner({ uwBaseline, current, grade, stage, onRefreeze, onFreez
       </span>
       <div style={{ flex: "1 1 300px", fontSize: "calc(14.5px * var(--fs, 1))", color: T.txtDim, lineHeight: 1.5 }}>
         <b style={{ color: T.txt, fontWeight: 600 }}>Original underwriting</b>, frozen {fmtDate(uwBaseline.date)}
-        {uwBaseline.by ? ` by ${nameOnly(uwBaseline.by)}` : ""}: <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(uwBaseline.m.netProfit)}</b> ({uwBaseline.grade}).
+        {uwBaseline.by ? ` by ${nameOnly(uwBaseline.by)}` : ""}: <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(uwBaseline.m.netProfit)}</b>.
         {changed ? (
           <React.Fragment>
             {" "}
-            The numbers on this page now give <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(current)}</b> ({grade}),{" "}
+            The numbers on this page now give <b style={{ color: T.txt, fontWeight: 600 }}>{fmt(current)}</b>,{" "}
             <b style={{ color: diff >= 0 ? T.green : T.red, fontWeight: 600 }}>
               {fmt(Math.abs(diff))} {diff >= 0 ? "better" : "worse"}
             </b>

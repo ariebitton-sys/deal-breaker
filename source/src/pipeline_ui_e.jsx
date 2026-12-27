@@ -318,7 +318,7 @@ function Group({ id, title, sub, total, totalTone, actions, children }) {
 }
 
 // ---------- Underwriting: results rail ----------
-function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeRef, onGradeHover }) {
+function ResultsRail({ deal, graded, m, mao, purchase, arv, investorAmount, sqft, gradeRef, onGradeHover }) {
   const [more, setMore] = useState(false);
   const inc = deal.incomplete;
   const parts = [
@@ -348,16 +348,21 @@ function ResultsRail({ deal, m, mao, purchase, arv, investorAmount, sqft, gradeR
   }
   return (
     <aside className="rail">
-      <div ref={gradeRef} className="rail-grade" onMouseEnter={() => onGradeHover(true)} onMouseLeave={() => onGradeHover(false)} title="Hover to see how this grade was calculated">
-        <div className={"rail-letter" + (deal.grade === "REJECT" ? " word" : "") + (inc ? "" : " " + gradeTone(deal.grade))}>
-          {deal.grade === "REJECT" ? "Reject" : deal.grade}
-        </div>
-        <div className="rail-grade-meta">
-          <span>Risk {deal.riskLevel} deal</span>
-          <b style={!inc && gap < 0 ? { color: deal.grade === "REJECT" ? T.red : T.txt } : undefined}>{cushion}</b>
-        </div>
-      </div>
-      <div className="rail-verdict">{how}</div>
+      {/* v159: past the analysis the house is ours, so there's nothing left to grade */}
+      {graded && (
+        <React.Fragment>
+          <div ref={gradeRef} className="rail-grade" onMouseEnter={() => onGradeHover(true)} onMouseLeave={() => onGradeHover(false)} title="Hover to see how this grade was calculated">
+            <div className={"rail-letter" + (deal.grade === "REJECT" ? " word" : "") + (inc ? "" : " " + gradeTone(deal.grade))}>
+              {deal.grade === "REJECT" ? "Reject" : deal.grade}
+            </div>
+            <div className="rail-grade-meta">
+              <span>Risk {deal.riskLevel} deal</span>
+              <b style={!inc && gap < 0 ? { color: deal.grade === "REJECT" ? T.red : T.txt } : undefined}>{cushion}</b>
+            </div>
+          </div>
+          <div className="rail-verdict">{how}</div>
+        </React.Fragment>
+      )}
       <div className="rail-k">Net profit</div>
       <div className={"rail-profit" + (!inc && m.netProfit > 0 ? " pos" : "")} style={{ color: inc ? T.txtMute : m.netProfit > 0 ? T.txt : T.red }}>
         {inc ? "—" : fmt(m.netProfit)}

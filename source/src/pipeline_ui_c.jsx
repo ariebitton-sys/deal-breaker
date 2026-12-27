@@ -647,7 +647,7 @@ function MarketSection({ mgmt, upd, fcCtx, addLog }) {
 }
 
 // ----- Sold: original underwriting vs actual -----
-function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualSale, arv, holdMonths, purchase }) {
+function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualSale, arv, holdMonths }) {
   const cat = (c) => sumActuals(actuals, c);
   const plan = uwBaseline ? uwBaseline.m : m;
   const planArv = uwBaseline ? uwBaseline.inputs.arv : arv;
@@ -655,13 +655,6 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
   const spent = sumActuals(actuals);
   const actualProfit = actualSale - spent;
   const actualHold = monthsBetween(mgmt.closing.date, mgmt.sale.date);
-  const fg = gradeDeal({
-    repair: cat("Rehab / Construction"),
-    holdMonths: actualHold || 0,
-    netProfit: actualProfit,
-    purchase: num(mgmt.closing.price) || purchase,
-    arv: actualSale,
-  });
   const rows = [
     ["Sale price", planArv, actualSale, 1],
     ["Acquisition (price + closing)", plan.purchase + plan.totalBuying, cat("Acquisition"), -1],
@@ -742,16 +735,10 @@ function SoldSection({ mgmt, upd, m, uwBaseline, actuals, actualSale, setActualS
                 </React.Fragment>
               );
             })()}
-            <tr style={{ borderTop: `1px solid ${T.border}` }}>
-              <td style={{ fontSize: "calc(13.5px * var(--fs, 1))", color: T.txtDim, padding: "6px 4px" }}>Grade</td>
-              <td style={{ ...cell, fontWeight: 800, color: gradeColorOf(uwBaseline ? uwBaseline.grade : null) }}>{uwBaseline ? uwBaseline.grade : "—"}</td>
-              <td style={{ ...cell, fontWeight: 800, color: fg.gradeColor }}>{fg.grade}</td>
-              <td style={cell}></td>
-            </tr>
           </tbody>
         </table>
       </div>
-      {actualHold == null && <Note tone={T.amber}>Set the purchase closing date (Rehab section) and the sale closing date to measure the real hold time and final grade.</Note>}
+      {actualHold == null && <Note tone={T.amber}>Set the purchase closing date (Rehab section) and the sale closing date to measure the real hold time.</Note>}
       <label style={{ display: "block", marginTop: 12 }}>
         <span style={lblSt()}>Lessons learned</span>
         <textarea
@@ -1156,7 +1143,6 @@ function StagePanel(p) {
               setActualSale={p.setActualSale}
               arv={p.arv}
               holdMonths={p.holdMonths}
-              purchase={p.purchase}
             />
           )}
           {key === "dead" && (

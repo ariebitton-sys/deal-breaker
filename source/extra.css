@@ -1804,10 +1804,9 @@ body.gt-printing .gt-r,body.gt-printing .gt-bar,body.gt-printing .gt-dia{break-i
 .fc-main{background:#0E7C86;border-color:#0E7C86;color:#fff}
 .fc-profit{border-radius:12px;padding:11px 13px;border:1px solid transparent}
 .fc-profit b{font-weight:800}
-.fc-profit.g-a{background:#F0FDF4;border-color:#BBF7D0}
-.fc-profit.g-b{background:#EFF6FF;border-color:#BFDBFE}
-.fc-profit.g-c{background:#FFFBEB;border-color:#FDE68A}
-.fc-profit.g-d{background:#FEF2F2;border-color:#FECACA}
+.fc-profit.up{background:#F0FDF4;border-color:#BBF7D0}
+.fc-profit.down{background:#FFFBEB;border-color:#FDE68A}
+.fc-profit.loss{background:#FEF2F2;border-color:#FECACA}
 .fc .dcard-h{border-bottom:none;font-size:calc(16.5px*var(--fs,1));font-weight:700;padding:15px 18px 10px;gap:10px}
 .fc .dcard-h>svg:first-child{width:34px;height:34px;padding:8px;box-sizing:border-box;border-radius:10px;flex:0 0 auto}
 .fc-sens .dcard-h>svg:first-child{background:#CCFBF1;color:#0F766E}

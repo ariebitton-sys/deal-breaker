@@ -78,9 +78,11 @@ function DealCard({ d, today, onOpen }) {
       {/* v155: the column's title says the stage; the card's own room is for the name and the grade */}
       <div className="dc-top">
         <span className="dc-street">{d.street}</span>
-        <span className={"dc-grade " + gradeTone(dealGrade(s))} title={s.fgr ? `The forecast's grade; the plan it was bought on: ${dealPlanGrade(s) === "REJECT" ? "Reject" : dealPlanGrade(s)}` : "Deal grade"}>
-          {dealGrade(s) === "REJECT" ? "Reject" : dealGrade(s)}
-        </span>
+        {dealGrade(s) && (
+          <span className={"dc-grade " + gradeTone(dealGrade(s))} title="Deal grade">
+            {dealGrade(s) === "REJECT" ? "Reject" : dealGrade(s)}
+          </span>
+        )}
       </div>
       <div className="dc-id">
         <div className="dc-city">

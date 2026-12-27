@@ -139,6 +139,10 @@ const gradeTone = (g) => {
 const stageIdx = (k) => STAGES.findIndex((s) => s.key === k);
 const stageMeta = (k) => STAGES.find((s) => s.key === k) || DEAD_STAGE;
 const ACTIVE_STAGES = ["contract", "rehab", "market"];
+// v159: the grade is there to decide whether to buy, so a deal has one only while it's being analyzed (a dead one, when
+// that's where it died). From the contract on it's judged by its forecast, and after the sale by what it made, against
+// the plan. diedIn: the stage a dead deal was in.
+const isGraded = (st, diedIn) => (st === "dead" ? diedIn || "analyzing" : st) === "analyzing";
 const DEAL_SOURCES = ["MLS", "Wholesaler", "Off-market / direct", "Agent", "Auction", "Facebook group", "Probate", "Other"];
 const OFFER_STATUSES = ["Sent", "Countered", "Accepted", "Rejected", "Withdrawn"];
 // v157: the buyer under contract now: not one from before the house was listed this time
@@ -581,13 +585,6 @@ function gradeDeal({ repair, holdMonths, netProfit, purchase, arv }) {
     holdLvl,
   };
 }
-const gradeColorOf = (g) => {
-  if (!g || g === "—") return T.txtMute;
-  if (g === "REJECT") return T.red;
-  if (g[0] === "A") return T.green;
-  if (g[0] === "B") return T.lime;
-  return T.amber;
-};
 
 // ---------- original-underwriting snapshot ----------
 function makeUwSnapshot(inputs, by, date) {
@@ -662,15 +659,14 @@ function ledgerCarry(olds, news) {
 }
 
 // ---------- deal summary (powers the Portfolio and Drive appProperties) ----------
-// v151: the profit, grade and plan the dashboards show for a deal. Sold: what it made. Active: its forecast, the Forecast
+// v151: the profit and the plan the dashboards show for a deal. Sold: what it made. Active: its forecast, the Forecast
 // tab's main scenario, with the plan it was bought on beside it (it was the Flip analysis, a second number). Before that:
 // the analysis, and nothing until it's filled in.
 const dealProfit = (s) => (!s ? null : s.ap != null ? s.ap : ACTIVE_STAGES.includes(s.st) ? (s.fnp != null ? s.fnp : null) : s.gr === "—" || s.np == null ? null : s.np);
 // an active deal whose summary is from before v151: its forecast is being read from the file
 const dealWaiting = (s) => !!s && ACTIVE_STAGES.includes(s.st) && s.ap == null && !(s.fs >= 3);
 const dealPlan = (s) => (!s ? null : s.bnp != null ? s.bnp : s.gr === "—" || s.np == null ? null : s.np);
-const dealGrade = (s) => (s && s.fgr ? s.fgr : (s && s.gr) || "");
-const dealPlanGrade = (s) => (s && (s.bgr || s.gr)) || "";
+const dealGrade = (s) => (s && isGraded(s.st, s.dfs) ? s.gr || "" : "");
 // v151: the dates in what a wholesaler wrote about visits ("12/29", "12.16.2026 at 3:30pm", "Dec 28 and 1/3"), up to
 // three; none in "Lockbox" or "TBD". A date with no year is the one nearest to the email.
 function foundDates(text, sent) {
@@ -706,11 +702,11 @@ function summarizeDeal(d) {
   const day = todayISO();
   const active = ["contract", "rehab", "market"].includes(st);
   const fsc = forecastScenario(mg, st);
-  // v151: the forecast's profit and grade. It moves a little every day (interest and holding until the sale), so fd is
+  // v151: the forecast's profit. It moves a little every day (interest and holding until the sale), so fd is
   // the day it was worked out: on another day the dashboards read the file again
   const fcast = (() => {
     if (!active) return null;
-    const { f } = fcMain(fcCtxOf({ stage: st, inputs: inp, m, mgmt: mg, actuals: acts, uwBaseline: base, grade: g.grade, today: day }));
+    const { f } = fcMain(fcCtxOf({ stage: st, inputs: inp, m, mgmt: mg, actuals: acts, uwBaseline: base, today: day }));
     return f.price > 0 ? f : null;
   })();
   // v151: tasks past their date (the project manager's payments have an alert of their own), and when the rehab schedule ends
@@ -742,10 +738,8 @@ function summarizeDeal(d) {
     // either); v151: nor does a dead one
     np: g.incomplete && (st === "analyzing" || st === "dead") ? undefined : R0(m.netProfit),
     fnp: fcast ? R0(fcast.profit) : undefined,
-    fgr: fcast && fcast.grade !== "—" ? fcast.grade : undefined,
     fd: active ? day : undefined,
     bnp: base && base.m ? R0(base.m.netProfit) : undefined,
-    bgr: base ? base.grade : undefined,
     arv: R0(inp.arv),
     pp: R0(inp.purchase),
     rp: R0(m.repair),

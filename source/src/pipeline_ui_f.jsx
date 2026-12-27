@@ -1268,20 +1268,11 @@ function DealTable({ filter, deals, today, onOpen }) {
       </span>
     );
   };
-  // v151: an active deal's grade and profit are its forecast's, with the plan it was bought on under them
-  const gradeWord = (g) => (g === "REJECT" ? "Reject" : g);
+  // v159: only the deals being analyzed have a grade; on Overview the others' place stays empty, and with none of them on
+  // the list (a later stage picked in the Pipeline) there's no column
   const grade = (s) => {
-    const g = dealGrade(s),
-      was = dealPlanGrade(s);
-    const b = <b className="dt-grade" style={{ color: g === "REJECT" ? T.red : T.txt }}>{gradeWord(g)}</b>;
-    return s.fgr && was && was !== g ? (
-      <div className="dt-two">
-        {b}
-        <em>plan {gradeWord(was)}</em>
-      </div>
-    ) : (
-      b
-    );
+    const g = dealGrade(s);
+    return g ? <b className="dt-grade" style={{ color: g === "REJECT" ? T.red : T.txt }}>{g === "REJECT" ? "Reject" : g}</b> : null;
   };
   const money = (v) => (v == null ? <span className="dt-mute">—</span> : <span style={v < 0 ? { color: T.red } : undefined}>{fmt(v)}</span>);
   const profit = (s, plain) => {
@@ -1391,7 +1382,8 @@ function DealTable({ filter, deals, today, onOpen }) {
       ["Stage", (d) => <StagePill st={d.s.st} />],
       ["Budget & status", (d) => status(d)],
       ["Docs", (d) => docs(d.s)],
-      ["Grade", (d) => grade(d.s)],
+      ...(deals.some((d) => dealGrade(d.s)) ? [["Grade", (d) => grade(d.s)]] : []),
+      // v151: an active deal's profit is its forecast's, with the plan it was bought on under it
       ["Profit", (d) => profit(d.s), "num"],
       ["Updated", (d) => updated(d)],
     ],
@@ -1446,7 +1438,6 @@ function DealTable({ filter, deals, today, onOpen }) {
         "num",
       ],
       ["Docs", (d) => docs(d.s)],
-      ["Grade", (d) => grade(d.s)],
     ],
     dead: [
       ["Property", (d) => prop(d)],

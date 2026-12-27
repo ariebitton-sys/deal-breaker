@@ -4544,6 +4544,7 @@ function App() {
     () => gradeDeal({ repair: m.repair, holdMonths, netProfit: m.netProfit, purchase, arv }),
     [m.repair, m.netProfit, holdMonths, purchase, arv],
   );
+  const graded = isGraded(stage, mgmt.dead && mgmt.dead.fromStage); // v159: past the analysis the deal has no grade
   const mao = useMemo(
     () => ({
       target: solvePurchaseFor(dealInputs, deal.threshold),
@@ -5167,14 +5168,14 @@ function App() {
     if (!confirm("Replace the original underwriting with the current numbers?")) return;
     const snap = snapshotFor();
     setUwBaseline({ ...snap, date: (uwBaseline && uwBaseline.date) || todayISO() });
-    addLogEntry(`Original underwriting re-frozen: ${fmt(snap.m.netProfit)}, ${snap.grade}`);
+    addLogEntry(`Original underwriting re-frozen: ${fmt(snap.m.netProfit)} projected profit`);
   };
   // deals that reached a later stage without a frozen plan can freeze the current numbers as it
   const freezeBaseline = () => {
     if (uwBaseline) return;
     const snap = snapshotFor();
     setUwBaseline(snap);
-    addLogEntry(`Original plan saved from the current numbers: ${fmt(snap.m.netProfit)}, ${snap.grade}`);
+    addLogEntry(`Original plan saved from the current numbers: ${fmt(snap.m.netProfit)} projected profit`);
   };
   const applyTransition = (kind, f) => {
     const now = new Date().toISOString();
@@ -6239,7 +6240,7 @@ function App() {
   const pmFrom = forecastScenario(mgmt, stage === "sold" ? "market" : stage);
   // v96: the Forecast tab's numbers (its main scenario) and the plan, for the Overview and the Profit statement
   // v151: and for every other screen that shows the deal's expected profit
-  const forecastCtx = () => fcCtxOf({ stage, inputs: dealInputs, m, mgmt, actuals, uwBaseline, grade: deal.grade });
+  const forecastCtx = () => fcCtxOf({ stage, inputs: dealInputs, m, mgmt, actuals, uwBaseline });
   const forecastNow = () => {
     const ctx = forecastCtx();
     const plan = fcPlan(ctx);
@@ -6360,18 +6361,15 @@ function App() {
       ["Analysis date", analysisDate, "Exported", new Date().toISOString().slice(0, 10)],
       ["Year built", yearBuilt || "", "Sq ft", sqft || "", "Hold (months)", holdMonths],
       [],
-      ["GRADE"],
-      ["Grade", deal.grade, "Risk level", deal.riskLevel, "Target profit", n(deal.threshold)],
-      [
-        "Profit vs target",
-        pc(deal.ratio),
-        "Base grade",
-        deal.initialGrade,
-        "Adjustments",
-        deal.adj.map((a) => `${a.label} ${a.delta > 0 ? "+" : ""}${a.delta}`).join("; ") || "none",
-      ],
-      ["Verdict", deal.verdict],
-      [],
+      ...(graded
+        ? [
+            ["GRADE"],
+            ["Grade", deal.grade, "Risk level", deal.riskLevel, "Target profit", n(deal.threshold)],
+            ["Profit vs target", pc(deal.ratio), "Base grade", deal.initialGrade, "Adjustments", deal.adj.map((a) => `${a.label} ${a.delta > 0 ? "+" : ""}${a.delta}`).join("; ") || "none"],
+            ["Verdict", deal.verdict],
+            [],
+          ]
+        : []),
       ["KEY METRICS"],
       ["Net profit", n(m.netProfit), "ROI", pc(m.roi), "ROI annualized", pc(m.roiAnnual)],
       ["Cash-on-cash (ann.)", pc(m.cashOnCashAnnual), "Kappa cash in", n(m.kappaCash), "Loan amount", n(m.loanAmount)],
@@ -6380,7 +6378,7 @@ function App() {
       ...(FC_STAGES.includes(stage)
         ? (() => {
             const { fc } = forecastNow();
-            return [["Forecast profit (Forecast tab)", n(fc.profit), "Sale price", n(fc.price), "Sale date", fc.saleDate, "Grade", fc.grade]];
+            return [["Forecast profit (Forecast tab)", n(fc.profit), "Sale price", n(fc.price), "Sale date", fc.saleDate]];
           })()
         : []),
       ["Max allowable offer", n(mao.target), "Walk-away price", n(mao.walk), "Cost per sq ft", n(m.costPerSqft)],
@@ -6434,7 +6432,7 @@ function App() {
       [],
       ["ORIGINAL UNDERWRITING"],
       uwBaseline
-        ? ["Frozen", uwBaseline.date, "Net profit", n(uwBaseline.m.netProfit), "Grade", uwBaseline.grade, "By", uwBaseline.by || ""]
+        ? ["Frozen", uwBaseline.date, "Net profit", n(uwBaseline.m.netProfit), "By", uwBaseline.by || ""]
         : ["Not frozen yet (taken when the deal goes under contract)"],
       [],
       ["FLIP TIMELINE", "date"],
@@ -6485,7 +6483,7 @@ function App() {
         fontFamily: FONT,
       }}
     >
-      {view === "deal" && mode === "underwrite" && (
+      {view === "deal" && mode === "underwrite" && graded && (
         <GradeExplainer deal={deal} repair={m.repair} holdMonths={holdMonths} netProfit={m.netProfit} visible={gradeHover && !deal.incomplete} anchorRef={gradeCardRef} />
       )}
       {view === "deal" && briefOpen && (
@@ -6670,8 +6668,7 @@ function App() {
             intRatePurchase,
             inputs: dealInputs,
             preview: (p) => {
-              const s = snapshotFor({ purchase: p });
-              return { netProfit: s.m.netProfit, grade: s.grade };
+              return { netProfit: snapshotFor({ purchase: p }).m.netProfit };
             },
           }}
           onConfirm={(f) => applyTransition(transition, f)}
@@ -7234,7 +7231,6 @@ function App() {
             <BaselineBanner
               uwBaseline={uwBaseline}
               current={m.netProfit}
-              grade={deal.grade}
               stage={stage}
               onRefreeze={refreezeBaseline}
               onFreeze={freezeBaseline}
@@ -7477,7 +7473,7 @@ function App() {
                   </div>
                   <p className="pm-note">
                     Paid out of pocket in installments as the flip moves along (set them on the Expenses page), so no interest. It isn't part of the rehab
-                    budget, so it doesn't change the deal's size class; it does lower the profit, ROI and grade.
+                    {graded ? " budget, so it doesn't change the deal's size class; it does lower the profit, ROI and grade." : " budget; it does lower the profit and the ROI."}
                   </p>
                 </Group>
                 <Group id="financing" title="Financing" sub={financingSub} total={fmt(m.totalFinancing)}>
@@ -7853,6 +7849,7 @@ function App() {
               </div>
               <ResultsRail
                 deal={deal}
+                graded={graded}
                 m={m}
                 mao={mao}
                 purchase={purchase}

@@ -15,12 +15,12 @@ const FC_SELL_DAYS = 60;
 // v151: what the forecast needs, built from the deal itself in one place. The Overview, Expenses, the Profit statement,
 // this tab, the deal's stages and the summary the dashboards read all ask here, so they show the same profit.
 // calc(over): the plan's own arithmetic (calcDeal) with other numbers in it.
-function fcCtxOf({ stage, inputs, m, mgmt, actuals, uwBaseline, grade, today }) {
+function fcCtxOf({ stage, inputs, m, mgmt, actuals, uwBaseline, today }) {
   const t = today || todayISO();
   const acts = actuals || [];
   return {
     P: positionToday({ actuals: acts, mgmt, uw: inputs, m, stage, today: t }),
-    actuals: acts, mgmt, uw: inputs, m, today: t, uwBaseline, grade,
+    actuals: acts, mgmt, uw: inputs, m, today: t, uwBaseline,
     holdMonths: inputs.holdMonths, arv: inputs.arv, purchase: inputs.purchase,
     calc: (over) => calcDeal({ ...inputs, ...over }),
     sellingAt: (price) => calcDeal({ ...inputs, arv: price }).totalSelling,
@@ -169,7 +169,7 @@ function fcFinancing(ctx, x) {
   if (!kappa && !byDraws) v += rehabLoan();
   return { total: v, notes };
 }
-// One scenario's numbers: cost by category, profit, return, break-even, months held and grade.
+// One scenario's numbers: cost by category, profit, return, break-even and months held.
 function fcCompute(sc, ctx) {
   const { P, actuals, mgmt, uw, sellingAt, today } = ctx;
   const catOf = (c) => P.cats.find((x) => x.cat === c) || { paid: 0, owed: 0, est: 0 };
@@ -218,14 +218,13 @@ function fcCompute(sc, ctx) {
   const total = Object.values(rows).reduce((t, v) => t + v, 0);
   const profit = price - total;
   const out = saleOutlook({ committed: total - selling + sellRecorded }, actuals, sellingAt, price);
-  const g = gradeDeal({ repair: rows.rehab, holdMonths: Math.round(held * 10) / 10, netProfit: profit, purchase: buy.price, arv: price });
   return {
-    price, saleDate, rows, total, profit, roc: total > 0 ? profit / total : 0, breakEven: out.breakEven, held, grade: g.grade,
+    price, saleDate, rows, total, profit, roc: total > 0 ? profit / total : 0, breakEven: out.breakEven, held,
     rehabIn, pmIn, notes, buy,
   };
 }
 function fcPlan(ctx) {
-  const { uwBaseline, m, holdMonths, arv, grade } = ctx;
+  const { uwBaseline, m, holdMonths, arv } = ctx;
   const p = uwBaseline ? uwBaseline.m : m;
   const rows = {
     acquisition: num(p.purchase) + num(p.totalBuying),
@@ -238,7 +237,7 @@ function fcPlan(ctx) {
   };
   const total = Object.values(rows).reduce((t, v) => t + v, 0);
   const price = uwBaseline ? num(uwBaseline.inputs.arv) : num(arv);
-  return { price, breakEven: saleOutlook({ committed: total - rows.selling }, [], ctx.sellingAt, price).breakEven, rows, total, profit: num(p.netProfit), roc: total > 0 ? num(p.netProfit) / total : 0, held: uwBaseline ? num(uwBaseline.inputs.holdMonths) : num(holdMonths), grade: uwBaseline ? uwBaseline.grade : grade, saved: !!uwBaseline };
+  return { price, breakEven: saleOutlook({ committed: total - rows.selling }, [], ctx.sellingAt, price).breakEven, rows, total, profit: num(p.netProfit), roc: total > 0 ? num(p.netProfit) / total : 0, held: uwBaseline ? num(uwBaseline.inputs.holdMonths) : num(holdMonths), saved: !!uwBaseline };
 }
 // the scenario marked as the deal's forecast (or the derived one): the deal's expected profit on every screen
 function fcMain(ctx) {
@@ -398,10 +397,11 @@ function ForecastTab({ ctx, setMgmt, addLog, onGo }) {
                 </button>
               )}
             </div>
-            <div className={"fc-profit " + gradeTone(f.grade)}>
+            {/* v159: its color says how it stands against the plan, not a grade */}
+            <div className={"fc-profit " + (f.profit < 0 ? "loss" : f.profit - plan.profit < -0.5 ? "down" : "up")}>
               <span>Net profit</span>
               <b className={f.profit < 0 ? "neg" : ""}>{fmt(f.profit)}</b>
-              <em className={f.profit - plan.profit < 0 ? "neg" : "pos"}>{fcSigned(f.profit - plan.profit)} vs plan · grade {f.grade === "REJECT" ? "Reject" : f.grade}</em>
+              <em className={f.profit - plan.profit < 0 ? "neg" : "pos"}>{fcSigned(f.profit - plan.profit)} vs plan</em>
             </div>
             <div className="fc-fields">
               <label>

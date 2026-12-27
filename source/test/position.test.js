@@ -79,7 +79,7 @@ const deal = {
   console.log("1b. The numbers strip under the address");
   const kpi = (k) => [...doc.querySelectorAll(".kpi-tile")].find((x) => x.querySelector(".kpi-k").textContent === k);
   assert(doc.querySelectorAll(".kpi-strip .kpi-tile").length === 6 && doc.querySelector(".kpi-strip + .xd"), "six tiles, above the ledger on Expenses (v95; were on the overview)");
-  assert(/^Profit at analysis\$[\d,]+Grade .+plan not saved$/.test(kpi("Profit at analysis").textContent), "profit at analysis, flagged when no plan is saved");
+  assert(/^Profit at analysis\$[\d,]+Current analysis, plan not saved$/.test(kpi("Profit at analysis").textContent), "profit at analysis, flagged when no plan is saved");
   assert(kpi("Spent so far").textContent === "Spent so far" + money(paid) + "+ " + money(owed) + " owed, not paid yet", "spent so far, with what is owed");
   assert(kpi("Paying interest on").textContent === "Paying interest on$90,0001.5% a month, $44.38 a day", "paying interest on $90,000");
   const perDay = (90000 * 0.18) / 365 + 2129 / 365 + 425 / 30.4375;

@@ -100,12 +100,11 @@ function saleOutlook(P, actuals, sellingAt, price) {
 // ---------- the numbers strip at the top of the project overview ----------
 // ctx: the forecast's (fcCtxOf), so the profit here is the Forecast tab's
 function KpiStrip({ ctx, actualSale, stage }) {
-  const { P, uw, m, uwBaseline, grade, actuals, mgmt, today } = ctx;
+  const { P, uw, m, uwBaseline, actuals, mgmt, today } = ctx;
   const close = (mgmt.closing && mgmt.closing.date) || "";
   if (!close || close > today || stage === "dead") return null;
   const plan = uwBaseline ? uwBaseline.m.netProfit : m.netProfit;
-  const planGrade = uwBaseline ? uwBaseline.grade : grade;
-  const planHint = uwBaseline ? `Grade ${planGrade}, saved ${fmtDate(uwBaseline.date)}` : `Grade ${planGrade}, current analysis, plan not saved`;
+  const planHint = uwBaseline ? `Plan saved ${fmtDate(uwBaseline.date)}` : "Current analysis, plan not saved";
   const end = stage === "sold" && mgmt.sale.date ? mgmt.sale.date : today;
   const held = finDays(close, end);
   const plannedDays = Math.round(num(uw.holdMonths) * 30.4375);

@@ -170,9 +170,10 @@ function printAnalysisDoc({ address, stage, mgmt, date, yearBuilt, m, deal, mao,
     ["Selling costs", m.totalSelling],
   ];
   const gap = num(m.netProfit) - num(deal.threshold);
+  const graded = isGraded(stage, mgmt.dead && mgmt.dead.fromStage);
   const lines = [];
   if (fc && fc.price > 0) lines.push(`The forecast today: ${fmt(fc.profit)} profit, selling for ${fmt(fc.price)}${fc.saleDate ? ` on ${fmtDate(fc.saleDate)}` : ""}, with what was spent so far.`);
-  if (baseline && baseline.m) lines.push(`The plan the deal was bought on, saved ${fmtDate(baseline.date)}: ${fmt(baseline.m.netProfit)} profit, grade ${baseline.grade === "REJECT" ? "Reject" : baseline.grade}.`);
+  if (baseline && baseline.m) lines.push(`The plan the deal was bought on, saved ${fmtDate(baseline.date)}: ${fmt(baseline.m.netProfit)} profit.`);
   const holdRows = [
     ["Property taxes", num(uw.taxAnnual) / 12],
     ["Insurance", num(uw.insMonthly)],
@@ -188,8 +189,8 @@ function printAnalysisDoc({ address, stage, mgmt, date, yearBuilt, m, deal, mao,
     title: "Flip analysis",
     sub: [stageMeta(stage).label, mgmt.source].filter(Boolean).join(", "),
     facts: [
-      ["Net profit", inc ? "—" : fmt(m.netProfit), inc ? "" : gap >= 0 ? `${fmt(gap)} above the target` : `${fmt(-gap)} short of the target`],
-      ["Grade", inc ? "—" : deal.grade === "REJECT" ? "Reject" : deal.grade, `risk level ${deal.riskLevel} of 5, target ${fmt(deal.threshold)}`],
+      ["Net profit", inc ? "—" : fmt(m.netProfit), inc || !graded ? "" : gap >= 0 ? `${fmt(gap)} above the target` : `${fmt(-gap)} short of the target`],
+      ...(graded ? [["Grade", inc ? "—" : deal.grade === "REJECT" ? "Reject" : deal.grade, `risk level ${deal.riskLevel} of 5, target ${fmt(deal.threshold)}`]] : []),
       ["Return on cost", inc ? "—" : pct(m.roi), inc ? "" : `${pct(m.roiAnnual)} a year`],
       ["Max offer", inc || mao.target == null ? "—" : fmt(mao.target), inc || mao.walk == null ? "" : `walk away above ${fmt(mao.walk)}`],
       ["Kappa cash", inc ? "—" : fmt(m.kappaCash), !inc && m.kappaLoan > 0 ? `${fmt(m.kappaLoan)} of it lent by Kappa` : ""],
