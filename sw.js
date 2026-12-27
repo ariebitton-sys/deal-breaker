@@ -1,7 +1,7 @@
 // Deal Breaker service worker: makes the app installable and opens it without a connection.
 // The app page is network-first, so a new version reaches the phone as soon as it's online; the icons and
 // the logo come from the cache. Google, Drive and the AI service are never cached: they go straight out.
-const CACHE = "deal-breaker-v162";
+const CACHE = "deal-breaker-v163";
 // v157: and what the page is built with (lib/), so it really opens offline: they came from an outside site
 const SHELL = ["./", "./lib/react-18.3.1.min.js", "./lib/react-dom-18.3.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png", "./kappa-logo.png"];
 

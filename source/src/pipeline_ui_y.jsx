@@ -469,7 +469,7 @@ function slWaterTest(h, list, k, today) {
 }
 
 // ---------- the recorded sales near this house, graded ----------
-// rows: [{ s, g, worth, mine }], the best matches first. One whose price can't fit its old size (slOdd) is shown without it.
+// rows: [{ s, g, x, worth, mine }], the best matches first; x: what cmpGrade was given, to grade it again (v163: SaleCheck). One whose price can't fit its old size (slOdd) is shown without it.
 // The house's own sales aren't in it. mine: it's in the comps already, so it isn't offered again; v154: it still counts in
 // the estimate by the recorded sales (each comp that was added used to move that estimate).
 function slRows({ list, h, homeAt, homeOn, roads, some, address, comps, k, months = CMP_MAX_MONTHS }) {
@@ -486,7 +486,7 @@ function slRows({ list, h, homeAt, homeOn, roads, some, address, comps, k, month
       if (!s.sqft) c.newer = true;
       const x = { mi: s.mi, roads: !!roads, some, homeOn, between: roads ? cmpBetween(homeAt, s.at, roads) : [], on: roads ? cmpOnRoad(s.at, s.address, roads) : null };
       const g = cmpGrade(h, c, x);
-      return { s: c, g, worth: slAt(c.price, c.sqft, size, k), mine };
+      return { s: c, g, x, worth: slAt(c.price, c.sqft, size, k), mine };
     })
     .sort((a, b) => b.g.pct - a.g.pct || b.s.date.localeCompare(a.s.date));
 }
@@ -554,133 +554,6 @@ const SL_FROM = {
   other: "Size, levels and basement are from a federal list of houses, and the year is the middle of its block. Garages aren't in it, and the size of a house with a basement can include some of it.",
 };
 const SL_FIRST = 8;
-function RecordedSales({ sales, rows, older, list, two, k, h, onAdd }) {
-  const [all, setAll] = useState(false);
-  const [open, setOpen] = useState(null);
-  const ix = sales.index;
-  const one = slRange(rows, h, ix, sales.county);
-  const r = one || slRange(older || [], h, ix, sales.county);
-  const info = (ix && ix.info && ix.info[sales.county]) || {};
-  const part = info.share > 0 && info.share < 0.75 ? Math.max(1, Math.round(info.share * 10)) : 0;
-  const old = ix && daysBetween(ix.made, todayISO()) > SL_OLD_DAYS;
-  const fresh = rows.filter((x) => !x.mine).length;
-  const added = (one ? rows : older || []).some((x) => x.mine);
-  const shown = all ? list : list.slice(0, SL_FIRST);
-  return (
-    <section className="dcard cmp-rec">
-      <div className="dcard-h">
-        <Icon name="building" size={18} />
-        Other recorded sales nearby
-        {sales.busy && <span className="dcard-r">Reading the county's sales…</span>}
-        {sales.err && (
-          <button className="link-btn dcard-r" onClick={sales.retry}>
-            Try again
-          </button>
-        )}
-        {ix && <span className="dcard-r">{two ? `${fresh ? `Only ${cmpN(fresh, "sale", "sales")}` : "No sales"} in the last 12 months, so here are ${list.length} of the last 2 years` : `${cmpN(fresh, "sale", "sales")} to add, last 12 months`}</span>}
-      </div>
-      {sales.err && <div className="dcard-empty">The recorded sales didn't load.</div>}
-      {ix && (
-        <div className="cmp-rec-top">
-          <p className="cmp-rec-r">
-            {r ? (
-              <React.Fragment>
-                {`The ${r.n} sales here that are like this house${added ? ", with the ones already in your comps" : ""}${one ? (added ? "," : "") : `${added ? " and" : ","} from the last two years because one year has too few,`} make the estimate `}
-                <b>Value from the state's recorded sales</b>
-                {` above: a fixed-up house like this one would likely sell for about ${fmt(r.mid)}, and half land between ${fmt(r.lo)} and ${fmt(r.hi)}. `}
-              </React.Fragment>
-            ) : (
-              "Too few sales here are like this house to make an estimate. "
-            )}
-            Add the ones that fit to your comps.
-          </p>
-          <p className="cmp-hint">
-            {part > 0 && <b>{`The state has only about ${part} of every 10 sales in ${sales.county} County for the last year so far, so check Zillow too. `}</b>}
-            {`Every house sale the state recorded, up to ${fmtDate(info.last || ix.last)}. Beds, baths, style and condition aren't in it, so open the house on Zillow before you count on it. ${SL_FROM[sales.county] || SL_FROM.other}`}
-            {old && <b>{` The weekly update hasn't run since ${fmtDate(ix.made)}.`}</b>}
-          </p>
-        </div>
-      )}
-      {ix && list.length === 0 && <div className="dcard-empty">No other house sale was recorded within half a mile in the last 2 years.</div>}
-      {shown.length > 0 && (
-        <div className="dt-wrap flush">
-          <table className="dt cmp-t">
-            <thead>
-              <tr>
-                <th>House</th>
-                <th title={CMP_MEANS}>Match</th>
-                <th className="num">Distance</th>
-                <th className="num">Sold</th>
-                <th className="num">Size</th>
-                <th className="num">At this house's size</th>
-                <th aria-label="Add to the comps" />
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map(({ s, g, worth }) => (
-                <React.Fragment key={s.id}>
-                  <tr className={(g.v === "weak" ? "cmp-off" : "") + (open === s.id ? " cmp-open" : "")} data-sale={s.id}>
-                    <td className="cmp-house">
-                      <a href={cmpUrl({ address: slAddr(s) })} target="_blank" rel="noopener noreferrer">
-                        {s.address}
-                      </a>
-                      {g.why.length > 0 && <div className="cmp-why">{g.why.slice(0, 3).join(" · ")}</div>}
-                      {(slStory(s) || s.odd || s.newer) && (
-                        <div className="cmp-sub">
-                          {slStory(s) && <span className={slFlip(s) ? "cmp-flip" : ""}>{slStory(s)}</span>}
-                          {s.newer && <span>Its size isn't on record, so it was likely built lately</span>}
-                          {s.odd && <span>The price doesn't fit its recorded size, so it was likely rebuilt or extended</span>}
-                        </div>
-                      )}
-                    </td>
-                    <td className="c-match">
-                      <button className={"cmp-v " + g.v} onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id} aria-label={`${g.pct}% match, all checks of ${s.address}`}>
-                        {`${g.pct}%`}
-                        <em>{" match"}</em>
-                        <Icon name="chevron" size={12} stroke={2.4} style={{ transform: open === s.id ? "rotate(90deg)" : "none" }} />
-                      </button>
-                      <span className="cmp-kn" title="How many of the facts we compare are known for this house">{`${g.known} of ${g.total} facts known`}</span>
-                    </td>
-                    <td className="num c-dist" data-l="Distance">{cmpMi(s.mi)}</td>
-                    <td className="num c-sold" data-l="Sold">
-                      <b>{fmt(s.price)}</b>
-                      <span>{cmpDate(s.date)}</span>
-                    </td>
-                    <td className="num c-size" data-l="Size">
-                      <b>{s.sqft ? `${s.sqft.toLocaleString("en-US")} sq ft` : "—"}</b>
-                      <span>{[s.sqft ? `${fmt(s.price / s.sqft)} per sq ft` : "", s.year ? `built ${s.yearAbout ? "about " : ""}${s.year}` : ""].filter(Boolean).join(", ")}</span>
-                    </td>
-                    <td className="num c-worth" data-l="At this house's size">
-                      <b>{worth ? fmt(Math.round(worth / 1000) * 1000) : "—"}</b>
-                    </td>
-                    <td className="num cmp-acts">
-                      <button className="cmp-add" onClick={() => onAdd(slToComp(s))} aria-label={`Add ${s.address} to the comps`}>
-                        <Icon name="plus" size={13} /> Add
-                      </button>
-                    </td>
-                  </tr>
-                  {open === s.id && (
-                    <tr className="cmp-ckr">
-                      <td colSpan={7}>
-                        <CompChecks g={g} rec />
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {list.length > SL_FIRST && (
-        <button className="link-btn cmp-more" onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${list.length}`}
-        </button>
-      )}
-    </section>
-  );
-}
-
 // ---------- what the water is worth, on the sales themselves ----------
 // Shown when this house, a comp or a recorded sale near it is on the water.
 function WaterCheck({ h, sales, k, wetComps }) {

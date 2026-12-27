@@ -9,10 +9,12 @@
 // src "web" is one the daily deal search found online; use: true or false when Arie ticked it in or out of the average;
 // raw: the found page's own words for the style, levels, basement and garage (cmpComp reads them). pipeline_ui_x.jsx
 // grades them. mgmt.compHome: this house's facts typed here; mgmt.compLook: what he saw around it on
-// the map. The files (a CMA, MLS sheets,
-// screenshots) are the deal's documents of the kind Comps, so they also show in Documents › Comps.
+// the map; v163: mgmt.compAfter: the house after the rehab, which is what the comps are matched to (pipeline_ui_zd.jsx).
+// The files (a CMA, MLS sheets, screenshots) are the deal's documents of the kind Comps, so they also show in Documents › Comps.
 const cmpDate = (d) => (/^\d{4}-\d{2}$/.test(d || "") ? `${d.slice(5)}/${d.slice(0, 4)}` : fmtDate(d));
 const cmpUrl = (c, where) => (/^https?:\/\//i.test(c.url || "") ? c.url : c.address ? `https://www.zillow.com/homes/${encodeURIComponent(where || c.address)}_rb/` : "");
+// v163: the list is of one neighborhood, so a house in this house's own city is shown by its street alone
+const cmpStreet = (a, home) => (slCity(a) && slCity(a) === slCity(home) ? splitAddress(a)[0] : a);
 const cmpFiles = (mgmt) => (mgmt.docs || []).filter((d) => docFolderOf(d.kind) === "comps");
 const cmpCount = (mgmt) => (mgmt.comps || []).length + cmpFiles(mgmt).length;
 // the average sale per square foot, and what it makes this house at its size
@@ -339,7 +341,7 @@ function CompsMap({ home, homeAt, rows, busy, missing, area, sales, retry }) {
         ))}
         {(sales || []).length > 0 && (
           <span>
-            <i className="rec" /> Recorded sales, not in the comps
+            <i className="rec" /> From the state's record, not counted
           </span>
         )}
         {homeAt && (
@@ -480,7 +482,7 @@ function HouseForm({ auto, own, more, onSave, onCancel }) {
 }
 
 // ---------- v134: this house, as the comps are matched to it ----------
-function CompHome({ home, own, onSave, onGo, researched, last }) {
+function CompHome({ home, own, onSave, onGo, researched, last, after, onAfter }) {
   const [edit, setEdit] = useState(false);
   const h = home.facts;
   // v154: where the sources say something else, it's written next to the number that is used
@@ -549,6 +551,7 @@ function CompHome({ home, own, onSave, onGo, researched, last }) {
               {!researched && onGo ? " can find most of it." : ""}
             </p>
           )}
+          <AfterHome today={h} after={after} onSave={onAfter} />
         </div>
       )}
     </section>
@@ -630,9 +633,10 @@ function CompAround({ place, lost, area, busy, retry, address, look, onLook }) {
   );
 }
 
-// every check of one comp, next to this house, with what each one takes off the match. rec: a recorded sale, not a comp yet
+// every check of one comp, next to this house, with what each one takes off the match. rec: a sale from the state's record
+// that isn't counted yet; after: the facts that are of the house after the rehab (v163)
 const CMP_MEANS = `100% is a house that's the same in everything that's compared. What's different takes off by how much it matters, and what isn't known by what houses nearby usually lose on it.`;
-function CompChecks({ g, rec }) {
+function CompChecks({ g, rec, after }) {
   const ic = { ok: "check", warn: "alert", bad: "x", na: "minus" };
   const less = [g.off ? `${g.off} for what's different` : "", g.un ? `${g.un} for what isn't known` : ""].filter(Boolean);
   return (
@@ -641,9 +645,9 @@ function CompChecks({ g, rec }) {
         <b>{`${g.pct}% match`}</b>
         {less.length ? `: 100, less ${less.join(" and ")}. ` : ": the same in everything that's compared. "}
         {!g.fits
-          ? `${g.items.some((i) => i.s === "bad") ? "It's outside your rules" : "Too much is different"}, so ${rec ? "if you add it, it counts only when you tick it" : "it counts in the value only if you tick it"}.`
+          ? `${g.items.some((i) => i.s === "bad") ? "It's outside your rules" : "Too much is different"}, so it counts in the value only if you tick it.`
           : g.un
-            ? "What isn't known takes off what houses nearby usually lose on it, so finding it out can move the match up or down."
+            ? `What isn't known takes off what houses nearby usually lose on it, so finding it out can move the match up or down.${rec ? " It counts only once you tick it." : ""}`
             : ""}
       </p>
       <div className="cmp-ck-g">
@@ -657,7 +661,7 @@ function CompChecks({ g, rec }) {
               {i.m > 0 && <small title="What it takes off the match">{`\u2212${i.m}%`}</small>}
             </span>
             <b>{i.s === "na" && i.c === "—" ? "Not known" : i.c}</b>
-            {i.h !== "—" && <em>{i.k === "mi" || i.k === "date" ? i.h : `this house: ${i.h}`}</em>}
+            {i.h !== "—" && <em>{i.k === "mi" || i.k === "date" ? i.h : `${after && after.includes(i.k) ? "after the rehab" : "this house"}: ${i.h}`}</em>}
           </div>
         ))}
       </div>
@@ -665,9 +669,11 @@ function CompChecks({ g, rec }) {
   );
 }
 
-function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploadDocs, openAttachment, connected, uploading, onGo }) {
+function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, rehab, onUploadDocs, openAttachment, connected, uploading, onGo }) {
   const [edit, setEdit] = useState(null); // "new" or a comp's id
   const [open, setOpen] = useState(null); // the comp whose checks are open
+  const [check, setCheck] = useState(null); // v163: the sale from the state's record whose listing is being checked
+  const [all, setAll] = useState(false); // every sale of the record, not only the best ones
   const [drag, setDrag] = useState(false);
   const [link, setLink] = useState(null); // { name, url } while adding
   const fileRef = useRef(null);
@@ -689,30 +695,40 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   // where no map names the subdivision, its neighbors' sales do
   const mySub = homePlace && !homePlace.sub && sales.list ? slSubNear(sales.list) : "";
   const me = cmpHomeOf(hfHere(mgmt, address), sqft, yearBuilt, mySub ? { ...homePlace, sub: mySub } : homePlace);
-  const size = num(me.facts.sqft);
+  // v163: the ARV is the price after the rehab, so the comps are matched to the house as it will be then
+  const aim = cmpAfter(me.facts, mgmt.compAfter);
+  const changed = afDiff(me.facts, mgmt.compAfter).map((x) => x.k);
+  const adds = mgmt.compAfter ? null : rehabAdds(rehab, me.facts);
+  const size = num(aim.sqft);
   const roads = area && area.roads;
   const homeOn = homeAt && roads ? cmpOnRoad(homeAt, address, roads) : null;
   const busy = places.busy > 0 || around.busy;
+  // v163: once every house was checked, one that's added is checked where it stands, and the list doesn't start over
+  const settled = useRef(false);
+  if (!busy && homeAt) settled.current = true;
+  const first = busy && !settled.current;
   const some = !!(area && !area.all); // only the state roads are on this map
   const graded = comps.map((c, i) => {
     const w = where(c);
     const pl = places.of(w);
-    const at = pl ? pl.at : null;
+    const hit = slMatch(c, sales.list);
+    const own = !pl && c.src === "rec" && hit ? hit.s : null; // the record knows where its own sale is, before the maps answer
+    const at = pl ? pl.at : own ? own.at : null;
     const mi = homeAt && at ? cmpMiles(homeAt, at) : null;
     const x = { mi, roads: !!roads, some, homeOn, between: homeAt && at && roads ? cmpBetween(homeAt, at, roads) : [], on: at && roads ? cmpOnRoad(at, c.address, roads) : null };
-    const hit = slMatch(c, sales.list);
-    const f = cmpFactsOf(hit ? { sub: hit.s.sub, ...(hit.s.later ? { later: hit.s.later } : {}), ...(hit.s.before ? { before: hit.s.before } : {}), ...c } : c, pl);
-    const g = cmpGrade(me.facts, f, x);
+    const f = cmpFactsOf(hit ? { sub: hit.s.sub, ...(own ? { school: own.school, water: own.water } : {}), ...(hit.s.later ? { later: hit.s.later } : {}), ...(hit.s.before ? { before: hit.s.before } : {}), ...c } : c, pl);
+    const g = cmpGrade(aim, f, x);
     // v154: the same sale further up the list: it counts once
     const twin = comps.slice(0, i).find((o) => slTwice(o, c)) || null;
     // v154: the county's size, when it's far from the listing's: the price per foot rests on it
-    const rec = hit && num(hit.s.sqft) ? hit.s : pl && pl.house && num(pl.house.sqft) ? pl.house : null;
+    // (v163: one ticked from the state's record has the size that was read in its listing, next to the recorded one)
+    const rec = c.src === "rec" ? null : hit && num(hit.s.sqft) ? hit.s : pl && pl.house && num(pl.house.sqft) ? pl.house : null;
     const size2 = rec && num(c.sqft) > 0 && Math.abs(num(rec.sqft) / num(c.sqft) - 1) > 0.15 ? { v: num(rec.sqft), src: rec.src || 0 } : null;
-    return { c, f, hit, at, mi, g, where: w, twin, size2, used: cmpUsed(c, g, twin), worth: slAt(c.price, f.sqft, size, k) };
+    return { c, f, x, hit, at, mi, g, where: w, twin, size2, used: cmpUsed(c, g, twin), worth: slAt(c.price, f.sqft, size, k), wait: first || (busy && !at) };
   });
   // the best matches first (by date alone until every house is checked, so rows don't jump)
   const rows = graded
-    .sort((a, b) => (busy ? 0 : b.g.pct - a.g.pct) || String(b.c.date || "").localeCompare(String(a.c.date || "")))
+    .sort((a, b) => (first ? 0 : b.g.pct - a.g.pct) || String(b.c.date || "").localeCompare(String(a.c.date || "")))
     .map((r, i) => ({ ...r, n: i + 1 }));
   const used = rows.filter((r) => r.used);
   const st = cmpStats(used.map((r) => r.f), size, k);
@@ -721,11 +737,11 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   const [rec, older] = useMemo(
     () => {
       if (!homeAt || !sales.list) return [[], []];
-      const a = { list: sales.list, h: me.facts, homeAt, homeOn, roads, some, address, comps, k };
+      const a = { list: sales.list, h: aim, homeAt, homeOn, roads, some, address, comps, k };
       const one = slRows(a);
-      return [one, slRange(one, me.facts, sales.index, sales.county) ? [] : slRows({ ...a, months: 24 })];
+      return [one, slRange(one, aim, sales.index, sales.county) ? [] : slRows({ ...a, months: 24 })];
     },
-    [sales.list, JSON.stringify(me.facts), homeAt && homeAt.join(), area, address, comps.map((c) => [c.address, c.price, c.date, c.sqft].join()).join("|"), k],
+    [sales.list, JSON.stringify(aim), homeAt && homeAt.join(), area, address, comps.map((c) => [c.address, c.price, c.date, c.sqft].join()).join("|"), k],
   );
   // to add: the ones that aren't in the comps yet; fewer than four in a year: two years are listed
   const [fresh, freshOld] = [rec, older].map((v) => v.filter((r) => !r.mine));
@@ -734,8 +750,9 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   const lastSale = (sales.list || []).filter((s) => slSame(slStreet(address), slStreet(s.address))).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
   const rules = sales.index && { pairs: (slRule(sales.index, sales.county, "pairs") || {}).v, smaller_higher: (slRule(sales.index, sales.county, "smaller_higher") || {}).v };
   const gap = st && st.value && num(arv) > 0 ? (num(arv) - st.value) / st.value : null;
-  // v138: the second estimate, from every similar sale the state recorded around the house (as in "More sales nearby")
-  const recR = sales.index && homeAt ? slRange(rec, me.facts, sales.index, sales.county) || slRange(older, me.facts, sales.index, sales.county) : null;
+  // v138: the second estimate, from every similar sale the state recorded around the house, ticked or not
+  const recOne = sales.index && homeAt ? slRange(rec, aim, sales.index, sales.county) : null;
+  const recR = recOne || (sales.index && homeAt ? slRange(older, aim, sales.index, sales.county) : null);
   const recGap = recR && num(arv) > 0 ? (num(arv) - recR.mid) / recR.mid : null;
   const vs = (g, what) => (g == null ? "" : Math.abs(g) < 0.005 ? `same as ${what}` : `${Math.max(1, Math.round(Math.abs(g) * 100))}% ${g > 0 ? "above" : "below"} ${what}`);
   const recHint = recR
@@ -754,6 +771,11 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   // how far the value can be relied on: the match of the houses it's made of
   const match = used.length ? Math.round(used.reduce((a, r) => a + r.g.pct, 0) / used.length) : 0;
   const tick = (c, on, g, twin) => upd("comps", kept.map((x) => (x.id === c.id ? { ...x, use: on === cmpCounts(c, g, twin) ? undefined : on } : x)));
+  // v163: one list: the deal's comps, and the sales of the state's record that aren't counted, the best matches first (the
+  // record's best ones, or all of them)
+  const nearby = all ? listed : listed.slice(0, SL_FIRST);
+  const lines = [...rows.map((r) => ({ r, pct: r.g.pct, date: r.c.date })), ...nearby.map((x) => ({ x, pct: x.g.pct, date: x.s.date }))];
+  if (!first) lines.sort((a, b) => b.pct - a.pct || !!b.r - !!a.r || String(b.date || "").localeCompare(String(a.date || "")));
   // a sale that is in the list already isn't added again
   const taken = (c) => comps.find((x) => x.id !== edit && slTwice(x, c)) || null;
   const take = async (list) => {
@@ -763,6 +785,17 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
   const saveComp = (c) => {
     upd("comps", edit === "new" ? [...kept, { ...c, id: uid() }] : kept.map((x) => (x.id === edit ? { ...cmpComp(x), ...c } : x)));
     setEdit(null);
+  };
+  // v163: a sale of the state's record that was ticked: with what its listing says, or as it was recorded (typed: null)
+  const countSale = (s, typed, g) => {
+    const c = { ...slToComp(s), ...(typed || {}) };
+    if (!taken(c)) upd("comps", [...kept, { ...c, use: cmpCounts(c, g, null) ? undefined : true }]);
+    setCheck(null);
+  };
+  // what its listing says, for one that's in the comps already
+  const saveListing = (c, typed) => {
+    upd("comps", kept.map((x) => (x.id === c.id ? { ...cmpComp(x), ...typed } : x)));
+    setCheck(null);
   };
   const removeComp = (c) => {
     if (confirm(`Remove ${c.address} from the comps?`)) upd("comps", kept.filter((x) => x.id !== c.id));
@@ -791,7 +824,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
         icon="trend"
         tone="teal"
         title="Comps"
-        sub="Similar houses that sold within half a mile in the last year, how well each one matches this house, and every sale the state recorded around it."
+        sub="Houses that sold within half a mile in the last year, the best matches first. The ones you tick make the value."
         right={
           <div className="dsc-acts">
             {homeAt && (
@@ -816,14 +849,16 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
             "Value from your ticked comps",
             st && st.value ? fmt(st.value) : "—",
             st && st.value
-              ? `${st.n > 1 ? `${fmt(st.vlo)} to ${fmt(st.vhi)} by ` : "by "}${st.n === comps.length ? cmpN(st.n, "house", "houses") : `${st.n} of ${comps.length} houses`}, ${fmt(st.value / size)} per sq ft`
+              ? `${st.n > 1 ? `${fmt(st.vlo)} to ${fmt(st.vhi)} by ` : "by "}${cmpN(st.n, "house", "houses")}, ${fmt(st.value / size)} per sq ft`
               : st
                 ? "add its square feet"
                 : used.length
                   ? "add their square feet"
                   : comps.length
                     ? "no house matches well enough yet"
-                    : "add sold houses below",
+                    : listed.length
+                      ? "tick the houses like this one below"
+                      : "add sold houses below",
             comps.length && !st && !used.length ? "warn" : "",
           )}
           <div className="kpi-tile t-teal" role="listitem" title={recR ? `Most recorded sales weren't renovated, so this is where fixed-up houses land among the similar sales around it${recR.seen ? ` (measured on ${recR.seen.toLocaleString("en-US")} houses in ${recR.county} County that were bought, fixed and sold)` : ""}.` : undefined}>
@@ -844,7 +879,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
           )}
         </div>
       )}
-      {verdict && !busy && !sales.busy && (
+      {verdict && !first && !sales.busy && (
         <p className={"cmp-verdict " + verdict.tone} role="status">
           <Icon name={verdict.tone === "ok" ? "check" : verdict.tone === "na" ? "minus" : "alert"} size={16} stroke={2.4} />
           <span>
@@ -852,6 +887,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
           </span>
         </p>
       )}
+      {comps.length + listed.length > 0 && <AfterNote adds={adds} today={me.facts} onSet={(v) => upd("compAfter", v)} />}
       {((st && st.value) || recR) && (
         <p className="cmp-rule">
           {`Smaller houses sell for more per sq ft${rules && rules.pairs ? `: ${Math.round(rules.smaller_higher * 100)}% of the time, in ${rules.pairs.toLocaleString("en-US")} pairs of sales from one subdivision` : ""}. So in both estimates each sale's price is moved to this house's size before it counts.`}
@@ -922,7 +958,7 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
       )}
       {prReady(address) && (
         <div className="cmp-two">
-          <CompHome home={me} own={mgmt.compHome || {}} onSave={onHome} onGo={onGo} researched={!!hfHere(mgmt, address).research} last={lastSale} />
+          <CompHome home={me} own={mgmt.compHome || {}} onSave={onHome} onGo={onGo} researched={!!hfHere(mgmt, address).research} last={lastSale} after={mgmt.compAfter} onAfter={(v) => upd("compAfter", v)} />
           <CompAround place={homePlace} lost={!homePlace && places.missed(home)} area={area} busy={busy} retry={homePlace ? around.retry : places.retry} address={address} look={mgmt.compLook} onLook={(v) => upd("compLook", v)} />
         </div>
       )}
@@ -930,14 +966,25 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
       <section className="dcard cmp-houses">
         <div className="dcard-h">
           <Icon name="home" size={18} />
-          Your comps
-          {comps.length > 0 && (
-            <span className="dcard-r">{busy ? "Checking each house…" : used.length ? `${used.length} counted, ${match}% match${used.length > 1 ? " on average" : ""}` : "None counted yet"}</span>
+          Sold houses
+          {comps.length + listed.length > 0 ? (
+            <span className="dcard-r">{first ? "Checking each house…" : used.length ? `${used.length} counted, ${match}% match${used.length > 1 ? " on average" : ""}` : "None counted yet"}</span>
+          ) : (
+            sales.busy && <span className="dcard-r">Reading the state's record…</span>
           )}
         </div>
+        {sales.err && (
+          <p className="cmp-err">
+            The state's record of sales didn't load.{" "}
+            <button className="link-btn" onClick={sales.retry}>
+              Try again
+            </button>
+          </p>
+        )}
+        {listed.length > 0 && <p className="cmp-how">Tick the houses that count in the value. For one from the state's record, you first write what its listing says.</p>}
         {edit === "new" && <CompForm start={{}} taken={taken} onSave={saveComp} onCancel={() => setEdit(null)} />}
-        {comps.length === 0 && edit !== "new" && <div className="dcard-empty">{listed.length ? "No comps yet. Add the ones that fit from the sales nearby below, or upload the files above." : "No comps yet. Add each one with its price, date and size, or just upload the files above."}</div>}
-        {comps.length > 0 && (
+        {comps.length + listed.length === 0 && edit !== "new" && !sales.busy && <div className="dcard-empty">No sold houses yet. Add each one with its price, date and size, or just upload the files above.</div>}
+        {comps.length + listed.length > 0 && (
           <div className="dt-wrap flush">
             <table className="dt cmp-t">
               <thead>
@@ -956,8 +1003,30 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ c, f, hit, n, at, mi, g, where, twin, size2, worth, used: on }) =>
-                  edit === c.id ? (
+                {lines.map(({ r, x }) => {
+                  if (x)
+                    return (
+                      <SaleRow key={x.s.id} row={x} size={size} open={open === x.s.id} check={check === x.s.id} onOpen={() => setOpen(open === x.s.id ? null : x.s.id)} onCheck={() => setCheck(check === x.s.id ? null : x.s.id)}>
+                        {check === x.s.id && (
+                          <tr className="cmp-ckr">
+                            <td colSpan={9} className="cmp-edit">
+                              <SaleCheck row={x} h={aim} size={size} k={k} onCount={(typed, g) => countSale(x.s, typed, g)} onCancel={() => setCheck(null)} />
+                            </td>
+                          </tr>
+                        )}
+                        {open === x.s.id && (
+                          <tr className="cmp-ckr">
+                            <td colSpan={9}>
+                              <CompChecks g={x.g} rec after={changed} />
+                            </td>
+                          </tr>
+                        )}
+                      </SaleRow>
+                    );
+                  const { c, f, hit, n, at, mi, g, where, twin, size2, worth, wait, used: on } = r;
+                  const from = cmpFrom(c);
+                  const bare = c.src === "rec" && !(num(c.beds) > 0 && num(c.baths) > 0); // nobody looked at its listing yet
+                  return edit === c.id ? (
                     <tr key={c.id}>
                       <td colSpan={9} className="cmp-edit">
                         <CompForm start={c} taken={taken} onSave={saveComp} onCancel={() => setEdit(null)} />
@@ -965,52 +1034,48 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                     </tr>
                   ) : (
                     <React.Fragment key={c.id}>
-                      <tr data-comp={c.id} className={(on ? "" : "cmp-off") + (open === c.id ? " cmp-open" : "")}>
+                      <tr data-comp={c.id} className={(on ? "" : "cmp-off") + (open === c.id || (bare && check === c.id) ? " cmp-open" : "")}>
                         <td className="cmp-n">{n}</td>
                         <td className="cmp-house">
-                          <a href={cmpUrl(c, where)} target="_blank" rel="noopener noreferrer">
-                            {c.address}
+                          <a href={cmpUrl(c, where)} target="_blank" rel="noopener noreferrer" title={c.address}>
+                            {cmpStreet(c.address, address)}
                           </a>
                           {g.why.length > 0 && <div className="cmp-why">{g.why.slice(0, 4).join(" · ")}</div>}
-                          {(c.src || c.note || hit || twin || far.some((x) => x.c.id === c.id) || slStory(f)) && (
-                            <div className="cmp-sub">
-                              {twin && (
-                                <span className="cmp-no" title="Both are in the list, so this one is left out of the average">
-                                  {`The same sale as ${splitAddress(twin.address)[0]}, counted once`}
-                                </span>
-                              )}
-                              {far.some((x) => x.c.id === c.id) && (
-                                <span className="cmp-no" title="Most of the comps come to about the same. Check this one: its size, its condition, or that it really is like this house">
-                                  {`Far from the rest: ${fmt(Math.round(worth / 1000) * 1000)} at this size`}
-                                </span>
-                              )}
-                              {hit && hit.same && (
-                                <span className="cmp-ok" title="The state recorded this sale at this price">
-                                  Price confirmed by the state
-                                </span>
-                              )}
-                              {hit && !hit.same && (
-                                <span className="cmp-no" title="The state's record of this sale is different from what's written here">
-                                  {`The state recorded ${fmt(hit.s.price)} on ${fmtDate(hit.s.date)}`}
-                                </span>
-                              )}
-                              {slStory(f) && <span className={slFlip(f) ? "cmp-flip" : ""}>{slStory(f)}</span>}
-                              {c.src === "web" && !(hit && hit.same) && (
-                                <span className="cmp-web" title="The daily deal search found this sale online. Check it before you rely on it.">
-                                  Found online
-                                </span>
-                              )}
-                              {c.note && <span dir="auto">{c.note}</span>}
-                            </div>
-                          )}
+                          <div className="cmp-sub">
+                            <span className={"cmp-from " + from.k} title={from.t}>
+                              {from.l}
+                            </span>
+                            {twin && (
+                              <span className="cmp-no" title="Both are in the list, so this one is left out of the average">
+                                {`The same sale as ${splitAddress(twin.address)[0]}, counted once`}
+                              </span>
+                            )}
+                            {far.some((x) => x.c.id === c.id) && (
+                              <span className="cmp-no" title="Most of the comps come to about the same. Check this one: its size, its condition, or that it really is like this house">
+                                {`Far from the rest: ${fmt(Math.round(worth / 1000) * 1000)} at this size`}
+                              </span>
+                            )}
+                            {hit && hit.same && c.src !== "rec" && (
+                              <span className="cmp-ok" title="The state recorded this sale at this price">
+                                Price confirmed by the state
+                              </span>
+                            )}
+                            {hit && !hit.same && (
+                              <span className="cmp-no" title="The state's record of this sale is different from what's written here">
+                                {`The state recorded ${fmt(hit.s.price)} on ${fmtDate(hit.s.date)}`}
+                              </span>
+                            )}
+                            {slStory(f) && <span className={slFlip(f) ? "cmp-flip" : ""}>{slStory(f)}</span>}
+                            {c.note && <span dir="auto">{c.note}</span>}
+                          </div>
                         </td>
                         <td className="c-match">
-                          <button className={"cmp-v " + (busy ? "" : g.v)} onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id} aria-label={`${busy ? "Checking the match" : `${g.pct}% match`}, all checks of ${c.address}`}>
-                            {busy ? "…" : `${g.pct}%`}
-                            {!busy && <em>{" match"}</em>}
+                          <button className={"cmp-v " + (wait ? "" : g.v)} onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id} aria-label={`${wait ? "Checking the match" : `${g.pct}% match`}, all checks of ${c.address}`}>
+                            {wait ? "…" : `${g.pct}%`}
+                            {!wait && <em>{" match"}</em>}
                             <Icon name="chevron" size={12} stroke={2.4} style={{ transform: open === c.id ? "rotate(90deg)" : "none" }} />
                           </button>
-                          <span className="cmp-kn" title="How many of the facts we compare are known for this house">{`${g.known} of ${g.total} facts known`}</span>
+                          {!wait && <MatchParts g={g} />}
                         </td>
                         <td className="num c-dist" data-l="Distance" title={at && at[2] ? "Its street was found, not the exact house" : "In a straight line"}>
                           {mi == null ? "—" : `${at[2] ? "about " : ""}${cmpMi(mi)}`}
@@ -1033,7 +1098,13 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                           {size > 0 && num(c.price) > 0 && num(f.sqft) > 0 && Math.abs(num(f.sqft) / size - 1) > 0.03 && <span title="Its price moved to this house's size">{`${fmt(Math.round(slAt(c.price, f.sqft, size, k) / 1000) * 1000)} at this size`}</span>}
                         </td>
                         <td className="num c-beds" data-l="Beds / baths">
-                          <b>{num(c.beds) || num(c.baths) ? `${num(c.beds) || "—"} / ${num(c.baths) || "—"}` : "—"}</b>
+                          {bare ? (
+                            <button className="link-btn cmp-chkb" onClick={() => setCheck(check === c.id ? null : c.id)} aria-label={`Check the listing of ${c.address}`}>
+                              Check listing
+                            </button>
+                          ) : (
+                            <b>{num(c.beds) || num(c.baths) ? `${num(c.beds) || "—"} / ${num(c.baths) || "—"}` : "—"}</b>
+                          )}
                           <span>{num(f.year) ? `built ${f.yearAbout ? "about " : ""}${num(f.year)}` : ""}</span>
                         </td>
                         <td className="num c-use">
@@ -1051,23 +1122,30 @@ function CompsScreen({ address, mgmt, upd, onHome, sqft, yearBuilt, arv, onUploa
                           </button>
                         </td>
                       </tr>
+                      {bare && check === c.id && (
+                        <tr className="cmp-ckr">
+                          <td colSpan={9} className="cmp-edit">
+                            <SaleCheck row={{ s: { ...f, full: c.address, src: hit ? hit.s.src || 0 : 1 }, g, x: r.x, worth }} h={aim} size={size} k={k} counted onCount={(typed) => saveListing(c, typed)} onCancel={() => setCheck(null)} />
+                          </td>
+                        </tr>
+                      )}
                       {open === c.id && (
                         <tr className="cmp-ckr">
                           <td colSpan={9}>
-                            <CompChecks g={g} />
+                            <CompChecks g={g} after={changed} />
                           </td>
                         </tr>
                       )}
                     </React.Fragment>
-                  ),
-                )}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
+        {homeAt && !sales.off && homePlace && <RecordNote sales={sales} rec={recR} wide={!recOne} listed={listed} two={two} all={all} onAll={() => setAll(!all)} added={(recOne ? rec : older).some((x) => x.mine)} />}
       </section>
-      {homeAt && !sales.off && homePlace && (sales.busy || sales.err || sales.index) && <RecordedSales sales={sales} rows={rec} older={older} list={listed} two={two} k={k} h={me.facts} onAdd={(c) => !taken(c) && upd("comps", [...kept, c])} />}
-      {sales.index && <WaterCheck h={me.facts} sales={sales} k={k} wetComps={rows.some((r) => slOn(r.f.water) === "yes")} />}
+      {sales.index && <WaterCheck h={aim} sales={sales} k={k} wetComps={rows.some((r) => slOn(r.f.water) === "yes")} />}
       {files.length > 0 && (
         <section className="dcard cmp-files">
           <div className="dcard-h">

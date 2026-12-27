@@ -7250,6 +7250,7 @@ function App() {
             sqft={sqft}
             yearBuilt={yearBuilt}
             arv={arv}
+            rehab={rehabSays(repairs, useRepairBuilder, mgmt)}
             onGo={goProject}
             onUploadDocs={uploadDealDocs}
             openAttachment={openAttachment}

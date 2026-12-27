@@ -4029,3 +4029,44 @@ body.prt-on>*:not(.prt){display:none!important}
 .pf-stg button.on{background:#0B1F3A;border-color:#0B1F3A;color:#fff}
 .pf-stg button.on b{color:#fff}
 @media (min-width:641px) and (max-width:1530px){.board.six .dc-row{font-size:calc(13px*var(--fs,1))}.board.six .dc-city{font-size:calc(12.5px*var(--fs,1))}}
+/* ---------- v163: comps: one list, the house after the rehab, and what the match is made of ---------- */
+.cmp-houses{margin-top:16px}
+.cmp-how{margin:-2px 18px 12px;font-size:calc(14px*var(--fs,1));line-height:1.5;color:var(--mut)}
+.cmp-err{margin:-2px 18px 12px;font-size:calc(14px*var(--fs,1));color:#92400E}
+.cmp-from{font-weight:600;font-size:calc(12.5px*var(--fs,1));color:#475569;background:#EEF1F5;border-radius:999px;padding:1px 8px}
+.cmp-from.web{color:#6D28D9;background:#F5F3FF}
+.cmp-from.rec{color:#1E40AF;background:#EAF1FF}
+.cmp-kn i{display:block;font-style:normal;white-space:nowrap}
+.cmp-kn i.off{color:#92400E}
+.cmp-dot{display:inline-block;width:9px;height:9px;border-radius:50%;border:1.5px solid #64748B;background:rgba(100,116,139,.2);box-sizing:border-box;vertical-align:1px}
+.cmp-dot.strong{border-color:#0F766E;background:rgba(15,118,110,.35)}
+.cmp-dot.fair{border-color:#B45309;background:rgba(180,83,9,.35)}
+.cmp-t td.num b.none{font-weight:400;color:var(--soft)}
+.cmp-t td.c-size{min-width:168px}
+.cmp-t .cmp-chkb{font-size:calc(14px*var(--fs,1));white-space:nowrap}
+@media (min-width:641px) and (max-width:1330px){.cmp-t td.c-size{min-width:136px}.cmp-house{min-width:200px}}
+/* a house that counts stands out in the list */
+.cmp-t tr[data-comp]:not(.cmp-off)>td:first-child{box-shadow:inset 3px 0 0 #0F766E}
+/* what its listing says, before it counts */
+.cmp-chk{border:1px solid var(--line);border-radius:12px}
+.cmp-edit .cmp-chk{border:none;border-radius:0}
+.cmp-chk .cmp-form-g{grid-template-columns:repeat(6,minmax(0,1fr))}
+.cmp-chk-h{margin:2px 0 12px;font-size:calc(14px*var(--fs,1));line-height:1.5;color:var(--mut)}
+.cmp-chk-h b{color:var(--ink)}
+.cmp-chk-h a{white-space:nowrap}
+.cmp-chk-r{margin:0 0 12px;font-size:calc(14.5px*var(--fs,1));color:var(--ink)}
+.cmp-chk .cmp-form-a span,.cmp-af-f .cmp-form-a span{margin-right:auto}
+.cmp-recn{padding:0 18px 16px}
+.cmp-recn .cmp-more{margin:12px 0 0}
+.cmp-recn .cmp-hint{margin-top:12px}
+.cmp-recn .cmp-hint b{color:var(--ink2)}
+/* the house after the rehab */
+.cmp-aft{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.cmp-aft-h{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:calc(14.5px*var(--fs,1));color:var(--ink)}
+.cmp-aft p{margin:5px 0 0;font-size:calc(14px*var(--fs,1));line-height:1.5;color:var(--mut)}
+.cmp-aft p b{color:var(--ink)}
+.cmp-aft .cmp-form{margin-top:10px;border:1px solid var(--line);border-radius:12px}
+.cmp-af-a{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:10px}
+.cmp-af .link-btn{font-size:calc(14px*var(--fs,1))}
+@media (max-width:1180px){.cmp-chk .cmp-form-g{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.cmp-t .cmp-chkb,.cmp-af .link-btn,.cmp-aft-h .link-btn,.cmp-recn .cmp-more{min-height:38px}.cmp-t td.c-size{min-width:0}.cmp-chk .cmp-form-g{grid-template-columns:repeat(2,minmax(0,1fr))}.cmp-form-a{flex-wrap:wrap}.cmp-kn i{white-space:normal}.cmp-t tr[data-comp]:not(.cmp-off)>td:first-child{box-shadow:none}.cmp-t tr[data-comp]:not(.cmp-off){box-shadow:inset 3px 0 0 #0F766E}}

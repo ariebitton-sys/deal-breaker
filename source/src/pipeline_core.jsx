@@ -360,6 +360,7 @@ const emptyMgmt = () => ({
   sale: { date: "" },
   dead: null,
   visit: null,
+  compAfter: null,
   checklists: {
     contract: mkItems(CHECKLIST_TEMPLATES.contract),
     rehab: mkItems(CHECKLIST_TEMPLATES.rehab),
@@ -403,6 +404,7 @@ function mergeMgmt(x) {
     utilities: x.utilities && Array.isArray(x.utilities.items) ? x.utilities : null,
     dead: x.dead || null,
     visit: syncObj(x.visit) ? x.visit : null,
+    compAfter: syncObj(x.compAfter) ? x.compAfter : null,
   };
 }
 // Deals saved before v26 have no stage — infer one from what they hold.
@@ -2401,6 +2403,8 @@ const CH_FIELDS = {
   "visit.going": ["Going to the walkthrough", (v) => (v && v.length ? v.join(", ") : "nobody")],
   "visit.access": ["Getting in to the house", CH_PLAIN],
   "visit.note": ["What the walkthrough found", (v) => (v ? `“${String(v).length > 80 ? String(v).slice(0, 79) + "…" : v}”` : "empty")],
+  // v163: mgmt.compAfter, in words
+  compAfter: ["Comps: the house after the rehab", (v) => v || "as it is today"],
 };
 const VISIT_CH = {
   "visit.when": (v) => ({ date: (v && v.date) || "", time: (v && v.time) || "" }),
@@ -2492,6 +2496,8 @@ function dealChanges(a, b) {
     if (k === "liens" || syncSame(ma[k], mb[k])) return;
     out.push({ k: "m:" + k, text: `${CH_MGMT[k]} updated` });
   });
+  const [afA, afB] = [afterSay(ma.compAfter), afterSay(mb.compAfter)];
+  if (afA !== afB) out.push({ k: "compAfter", text: `${CH_FIELDS.compAfter[0]}: ${CH_FIELDS.compAfter[1](afA)} → ${CH_FIELDS.compAfter[1](afB)}`, from: afA, to: afB, show: "compAfter" });
   Object.keys(VISIT_CH).forEach((k) => {
     const x = VISIT_CH[k](ma.visit),
       y = VISIT_CH[k](mb.visit);
