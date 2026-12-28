@@ -74,33 +74,41 @@ const fmtK = (n) => {
 // v142: Kappa's price list, checked in Dec 2026 against two Indianapolis contractor quotes (J and M for 7555 Haven Ct,
 // a contractor's bid for a house in Indianapolis) and published Indianapolis prices. per "sqft": the price is per square foot
 // of the house; per "roof": per square foot of the house over its levels; per "pct": a percent of the other lines.
+// v166: every line is material (Home Depot in Indianapolis, with the 7% tax), the subcontractor's labor there, and 15% for the
+// general contractor. src: where the two come from and when. price is the three together, what the estimate uses.
 const DEFAULT_REPAIRS = [
   { group: "Exterior", label: "Clean landscape", price: 1000, lump: true, qty: 1 },
   { group: "Exterior", label: "All new landscape", price: 2000, lump: true, qty: 0 },
-  { group: "Exterior", label: "Windows ($600 ea)", price: 600, lump: false, qty: 0 },
-  { group: "Exterior", label: "New garage door", price: 1700, lump: false, qty: 0 },
-  { group: "Exterior", label: "Siding and trim", price: 7500, lump: true, qty: 0 },
-  { group: "Exterior", label: "Exterior paint", price: 4000, lump: true, qty: 0 },
-  { group: "Interior", label: "Kitchen", price: 12000, lump: true, qty: 1 },
-  { group: "Interior", label: "Light kitchen update", price: 6000, lump: true, qty: 0 },
-  { group: "Interior", label: "Full bathroom ($5k ea)", price: 5000, lump: false, qty: 1 },
-  { group: "Interior", label: "Tile shower bath ($6.5k ea)", price: 6500, lump: false, qty: 0 },
-  { group: "Interior", label: "Half bathroom ($3k ea)", price: 3000, lump: false, qty: 0 },
-  { group: "Interior", label: "Flooring", price: 5, per: "sqft", lump: true, qty: 1 },
+  { group: "Exterior", label: "Windows", price: 690, mat: 272, lab: 330, lump: false, qty: 0, src: "Homewyse, zip 46220, May 2026; an order of 13 windows, Dec 2026" },
+  { group: "Exterior", label: "Entry door", price: 1180, mat: 725, lab: 300, lump: false, qty: 0, src: "Home Depot, Oct 2026; Angi Indianapolis, Aug 2026" },
+  { group: "Exterior", label: "New garage door", price: 2030, mat: 1318, lab: 450, lump: false, qty: 0, src: "Home Depot, Dec 2026; Angi Indianapolis" },
+  { group: "Exterior", label: "Siding and trim", price: 6.05, mat: 1.54, lab: 3.72, per: "wall", lump: true, qty: 0, src: "Home Depot, Oct 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Exterior", label: "Gutters", price: 830, mat: 346, lab: 375, lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026" },
+  { group: "Exterior", label: "Exterior paint", price: 2.69, mat: 0.39, lab: 1.95, per: "wall", lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Kitchen", price: 11780, mat: 7057, lab: 3184, lump: true, qty: 1, src: "Home Depot, Nov 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Light kitchen update", price: 6150, mat: 3750, lab: 1600, lump: true, qty: 0, src: "Home Depot, Nov 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Full bathroom", price: 7200, mat: 2136, lab: 4121, lump: false, qty: 1, src: "Home Depot, Oct 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Tile shower bath", price: 8720, mat: 2564, lab: 5021, lump: false, qty: 0, src: "Home Depot, Oct 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Half bathroom", price: 2250, mat: 704, lab: 1250, lump: false, qty: 0, src: "Home Depot, Oct 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Add a bathroom", price: 12000, mat: 4200, lab: 6235, lump: false, qty: 0, src: "Angi Indianapolis, Aug 2026" },
+  { group: "Interior", label: "Add a bedroom", price: 5100, mat: 1600, lab: 2835, lump: false, qty: 0, src: "Angi Indianapolis, Feb 2026" },
+  { group: "Interior", label: "Flooring", price: 4.89, mat: 2.76, lab: 1.49, per: "sqft", lump: true, qty: 1, src: "Home Depot, Dec 2026; Homewyse, zip 46220, May 2026" },
   { group: "Interior", label: "Tile work", price: 3500, lump: true, qty: 0 },
-  { group: "Interior", label: "Drywall repair and finish", price: 5000, lump: true, qty: 0 },
-  { group: "Interior", label: "Interior paint", price: 2.75, per: "sqft", lump: true, qty: 1 },
-  { group: "Interior", label: "New doors and trim", price: 3000, lump: true, qty: 0 },
-  { group: "Mechanicals", label: "Furnace and A/C", price: 8500, lump: true, qty: 0 },
-  { group: "Mechanicals", label: "Roof", price: 6, per: "roof", lump: true, qty: 0 },
-  { group: "Mechanicals", label: "All new lighting", price: 2500, lump: true, qty: 1 },
-  { group: "Mechanicals", label: "New panel", price: 3000, lump: true, qty: 0 },
-  { group: "Mechanicals", label: "Rewire with 200A panel", price: 9000, lump: true, qty: 0 },
+  { group: "Interior", label: "Drywall repair and finish", price: 7.92, mat: 2.12, lab: 4.77, per: "sqft", lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Interior paint", price: 4.86, mat: 1.06, lab: 3.17, per: "sqft", lump: true, qty: 1, src: "Homewyse, zip 46220, May 2026; Angi, Jul 2026" },
+  { group: "Interior", label: "Interior doors", price: 540, mat: 148, lab: 319, lump: false, qty: 0, src: "Home Depot, Nov 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Interior", label: "Baseboard and trim", price: 2.91, mat: 0.78, lab: 1.75, per: "sqft", lump: true, qty: 0, src: "Home Depot, Nov 2026; Homewyse, zip 46220, May 2026" },
+  { group: "Mechanicals", label: "Furnace and A/C", price: 8500, mat: 4400, lab: 2990, lump: true, qty: 0, src: "Angi Indianapolis, Oct 2026; HVAC cost guide, Apr 2026" },
+  { group: "Mechanicals", label: "Roof", price: 8.61, mat: 3.39, lab: 4.1, per: "roof", lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026; Indy Roof & Restoration jobs" },
+  { group: "Mechanicals", label: "All new lighting", price: 2500, mat: 900, lab: 1275, lump: true, qty: 1, src: "Angi Indianapolis, Aug 2026" },
+  { group: "Mechanicals", label: "New panel", price: 2300, mat: 350, lab: 1650, lump: true, qty: 0, src: "Angi Indianapolis; Homewyse, zip 46220, May 2026" },
+  { group: "Mechanicals", label: "Rewire with 200A panel", price: 9200, mat: 2732, lab: 5270, lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026; Angi Indianapolis, Feb 2026" },
   { group: "Mechanicals", label: "Plumbing relocation", price: 3000, lump: true, qty: 0 },
-  { group: "Mechanicals", label: "New PEX lines and drains", price: 8900, lump: true, qty: 0 },
-  { group: "Mechanicals", label: "New hot water tank", price: 1500, lump: true, qty: 0 },
+  { group: "Mechanicals", label: "New PEX lines and drains", price: 8150, mat: 1522, lab: 5564, lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026" },
+  { group: "Mechanicals", label: "New hot water tank", price: 1430, mat: 694, lab: 550, lump: true, qty: 0, src: "Home Depot, Dec 2026; This Old House, Jun 2026" },
   { group: "Other", label: "Finish basement", price: 8000, lump: true, qty: 0 },
-  { group: "Other", label: "Cosmetic demo", price: 3000, lump: true, qty: 1 },
+  { group: "Other", label: "Cosmetic demo", price: 3000, mat: 1360, lab: 1250, lump: true, qty: 1, src: "Dumpsters.com Indianapolis, Dec 2026" },
+  { group: "Other", label: "Mold treatment (per 100 sq ft)", price: 2070, mat: 540, lab: 1260, lump: false, qty: 0, src: "This Old House, Mar 2026" },
   { group: "Other", label: "Cleaning", price: 350, lump: true, qty: 1 },
   { group: "Other", label: "Permits (allowance)", price: 2000, lump: true, qty: 0 },
   { group: "Other", label: "Contingency", price: 10, per: "pct", lump: true, qty: 1 },
@@ -4497,6 +4505,8 @@ function App() {
     if (!useRepairBuilder) return manualRepair;
     return priced.total;
   }, [priced, useRepairBuilder, manualRepair]);
+  const splitOf = (r) => repairSplit(r, priced.cost(r));
+  const splitAll = useMemo(() => repairSplitAll(repairs, priced.cost), [repairs, priced]);
   const repairsPriced = useMemo(() => repairs.map((r) => ({ ...r, amount: priced.cost(r) })), [repairs, priced]);
   const dealInputs = {
     rehabFunding,
@@ -7356,6 +7366,7 @@ function App() {
                       </button>
                     ))}
                   </div>
+                  {useRepairBuilder && splitAll && <p className="rp-all">{splitAll.rest > 0 ? `${splitSays(splitAll)} · other ${fmt(splitAll.rest)}` : splitSays(splitAll)}</p>}
                   {!useRepairBuilder ? (
                     <div
                       style={{
@@ -7436,10 +7447,11 @@ function App() {
                                       <small className="rp-per">
                                         {r.per === "pct"
                                           ? `${num(r.price)}% of the other lines`
-                                          : `$${num(r.price)} a sq ft × ${repairArea(r, sqft, repairLevelsNow) ? repairArea(r, sqft, repairLevelsNow).toLocaleString("en-US") : "?"} sq ft${r.per === "roof" ? (repairLevelsNow > 1 ? `, the house over ${repairLevelsNow} levels` : ", one level") : ""}`}
+                                          : `$${num(r.price)} a sq ft × ${repairArea(r, sqft, repairLevelsNow) ? repairArea(r, sqft, repairLevelsNow).toLocaleString("en-US") : "?"} sq ft${r.per === "roof" ? (repairLevelsNow > 1 ? `, the house over ${repairLevelsNow} levels` : ", one level") : r.per === "wall" ? " of outside walls" : ""}${repairShare(r) < 1 && num(r.qty) > 0 ? `, ${Math.round(repairShare(r) * 100)}% of it` : ""}`}
                                       </small>
                                     )}
                                     {/* v143: why the line is in, from the seller's photos (the daily deal email workflow) */}
+                                    {num(r.qty) > 0 && splitOf(r) && <small className="rp-split" title={r.src ? `Prices from: ${r.src}` : undefined}>{splitSays(splitOf(r))}</small>}
                                     {r.note && num(r.qty) > 0 && <small className="rp-note">{r.note}</small>}
                                   </span>
                                   <div

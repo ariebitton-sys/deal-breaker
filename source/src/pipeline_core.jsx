@@ -467,19 +467,47 @@ function repairLevels(mgmt) {
   const v = num((m.compHome || {}).levels) || num(cmpLevels(rs.stories ? rs.stories.v : "")) || num(cmpLevels((m.found || {}).levels));
   return v >= 1 && v <= 4 ? v : 1;
 }
+// v166: "wall" is the outside walls, from the footprint: a rectangle's perimeter with a few corners, 9 ft a level, with the
+// gables and without the windows and doors.
 function repairArea(r, sqft, levels) {
   const s = num(sqft);
-  if (r.per === "roof") return s > 0 ? Math.round(s / (num(levels) >= 1 ? num(levels) : 1)) : 0;
+  const lv = num(levels) >= 1 ? num(levels) : 1;
+  if (r.per === "roof") return s > 0 ? Math.round(s / lv) : 0;
+  if (r.per === "wall") return s > 0 ? Math.round(36.8 * Math.sqrt(s / lv) * lv) : 0;
   return s > 0 ? s : 0;
 }
-const repairUnit = (r) => (r.per === "pct" ? "% of the rest" : r.per === "roof" ? "per sq ft of roof" : r.per === "sqft" ? "per sq ft" : r.lump ? "lump" : "each");
+// v166: on a line priced by area, a quantity under 1 is the part of the house it covers (0.3: floors in a third of it)
+const repairShare = (r) => (num(r.qty) > 0 && num(r.qty) < 1 ? num(r.qty) : 1);
+const repairUnit = (r) => (r.per === "pct" ? "% of the rest" : r.per === "roof" ? "per sq ft of roof" : r.per === "wall" ? "per sq ft of outside walls" : r.per === "sqft" ? "per sq ft" : r.lump ? "lump" : "each");
 function repairPriced(repairs, sqft, levels) {
   const rs = repairs || [];
-  const one = (r) => (!(num(r.qty) > 0) ? 0 : r.per === "sqft" || r.per === "roof" ? Math.round(num(r.price) * repairArea(r, sqft, levels)) : r.lump ? num(r.price) : num(r.qty) * num(r.price));
+  const one = (r) => (!(num(r.qty) > 0) ? 0 : r.per === "sqft" || r.per === "roof" || r.per === "wall" ? Math.round(num(r.price) * repairArea(r, sqft, levels) * repairShare(r)) : r.lump ? num(r.price) : num(r.qty) * num(r.price));
   const base = rs.filter((r) => r.per !== "pct").reduce((t, r) => t + one(r), 0);
   const cost = (r) => (r.per === "pct" ? (num(r.qty) > 0 ? Math.round((base * num(r.price)) / 100) : 0) : one(r));
   return { total: rs.reduce((t, r) => t + cost(r), 0), cost, base };
 }
+// v166: a line's amount as material, labor and the general contractor. A price typed over the list's is split the same way.
+// null for a line with no split (an allowance, or a deal saved before v166).
+function repairSplit(r, amount) {
+  const m = num(r.mat);
+  const l = num(r.lab);
+  if (!(m + l > 0) || !(num(amount) > 0)) return null;
+  const mat = Math.round((num(amount) * m) / ((m + l) * 1.15));
+  const lab = Math.round((num(amount) * l) / ((m + l) * 1.15));
+  return { mat, lab, gc: Math.round(num(amount)) - mat - lab };
+}
+// all the lines in use together, the contingency aside; rest: the lines with no split
+function repairSplitAll(repairs, cost) {
+  const t = { mat: 0, lab: 0, gc: 0, rest: 0 };
+  for (const r of repairs || []) {
+    if (r.per === "pct") continue;
+    const s = repairSplit(r, cost(r));
+    if (s) ["mat", "lab", "gc"].forEach((k) => (t[k] += s[k]));
+    else t.rest += cost(r);
+  }
+  return t.mat + t.lab > 0 ? t : null;
+}
+const splitSays = (s) => `Material ${fmt(s.mat)} · labor ${fmt(s.lab)} · general contractor ${fmt(s.gc)}`;
 const repairTotalOf = (d) => {
   if (!d.useRepairBuilder) return d.manualRepair || 0;
   return repairPriced(d.repairs || DEFAULT_REPAIRS, d.sqft, repairLevels(d.mgmt)).total;

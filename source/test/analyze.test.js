@@ -81,7 +81,23 @@ const assert = (c, msg) => {
   assert(t.win.repairLevels({ found: { levels: "1.5" } }) === 1.5 && t.win.repairLevels({}) === 1, "levels from what is known, else one");
   const L = t.win.eval("DEFAULT_REPAIRS");
   const price = (re) => (L.find((r) => re.test(r.label)) || {}).price;
-  assert(price(/^Furnace and A\/C$/) === 8500 && price(/^New hot water tank$/) === 1500 && price(/^Full bathroom/) === 5000 && price(/^Flooring$/) === 5 && price(/^Interior paint$/) === 2.75 && price(/^Roof$/) === 6 && price(/^Contingency$/) === 10 && !L.some((r) => /^Miscellaneous/.test(r.label)), "the price list as checked in December 2026");
+  assert(price(/^Kitchen$/) === 11780 && price(/^Full bathroom$/) === 7200 && price(/^Flooring$/) === 4.89 && price(/^Interior paint$/) === 4.86 && price(/^Furnace and A\/C$/) === 8500 && price(/^Contingency$/) === 10, "the price list of December 28, 2026");
+  const split = L.filter((r) => r.mat + r.lab > 0);
+  assert(split.length >= 25 && split.every((r) => Math.abs(r.price / ((r.mat + r.lab) * 1.15) - 1) < 0.01 && r.src), "every priced line is material and labor with 15% for the general contractor, and says where they come from: " + split.length);
+  assert(L.filter((r) => !(r.mat + r.lab > 0) && r.per !== "pct").every((r) => !r.src), "an allowance has no split and names no source");
+  const Q = t.win.repairPriced(
+    [
+      { label: "Flooring", price: 5, per: "sqft", lump: true, qty: 0.3 },
+      { label: "Interior paint", price: 5, per: "sqft", lump: true, qty: 2 },
+      { label: "Siding", price: 6, per: "wall", lump: true, qty: 0.5 },
+    ],
+    1600,
+    1,
+  );
+  assert(Q.total === 2400 + 8000 + Math.round(6 * 1472 * 0.5), "a third of the floors is priced as a third, 2 is still the whole house, and siding goes by the outside walls: " + Q.total);
+  assert(t.win.repairArea({ per: "wall" }, 1890, 2) === 2263, "two levels have twice the walls of their footprint");
+  const S = t.win.repairSplit({ mat: 2136, lab: 4121 }, 7200);
+  assert(S.mat + S.lab + S.gc === 7200 && S.gc === 939 && t.win.repairSplit({ label: "Kitchen" }, 12000) === null, "a line splits to the dollar; a deal saved before has no split");
 
   console.log("3c. A deal drafted from the seller's photos: every number is in, and the lines say why");
   await t.dash(/^Properties/);
