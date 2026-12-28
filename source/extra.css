@@ -184,6 +184,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}
 .rail-letter.word{font-size:40px;letter-spacing:-.03em}
 .rail-grade-meta{display:flex;flex-direction:column;gap:3px;font-size:calc(14px*var(--fs,1));color:var(--soft);flex:1 1 140px;min-width:0}
 .rail-grade-meta b{color:var(--ink);font-weight:600}
+.rail-over{display:block;margin-top:6px}
 .rail-verdict{font-size:calc(13.5px*var(--fs,1));color:var(--mut);line-height:1.55;margin:12px 0 14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
 .rail-k{font-size:calc(13.5px*var(--fs,1));color:var(--soft);margin-bottom:4px}
 .rail-profit{font-size:34px;line-height:1.1;font-weight:600;letter-spacing:-.025em;display:inline-block}

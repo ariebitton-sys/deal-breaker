@@ -318,7 +318,7 @@ function Group({ id, title, sub, total, totalTone, actions, children }) {
 }
 
 // ---------- Underwriting: results rail ----------
-function ResultsRail({ deal, graded, m, mao, purchase, arv, sqft, gradeRef, onGradeHover }) {
+function ResultsRail({ deal, graded, m, mao, over, purchase, arv, sqft, gradeRef, onGradeHover }) {
   const [more, setMore] = useState(false);
   const inc = deal.incomplete;
   const parts = [
@@ -360,7 +360,15 @@ function ResultsRail({ deal, graded, m, mao, purchase, arv, sqft, gradeRef, onGr
               <b style={!inc && gap < 0 ? { color: deal.grade === "REJECT" ? T.red : T.txt } : undefined}>{cushion}</b>
             </div>
           </div>
-          <div className="rail-verdict">{how}</div>
+          <div className="rail-verdict">
+            {how}
+            {/* v167: what a rehab $10,000 over does to the deal; in red when it takes it to Reject */}
+            {!inc && over && deal.grade !== "REJECT" && (
+              <span className="rail-over" style={over.grade === "REJECT" ? { color: T.red } : undefined}>
+                {`If the rehab costs ${fmt(10000)} more: ${over.netProfit < 0 ? "a loss of " : ""}${fmt(Math.abs(over.netProfit))}${over.netProfit < 0 ? "" : " profit"}, ${over.grade === "REJECT" ? "Reject" : over.grade === deal.grade ? `still ${over.grade}` : over.grade}.`}
+              </span>
+            )}
+          </div>
         </React.Fragment>
       )}
       <div className="rail-k">Net profit</div>

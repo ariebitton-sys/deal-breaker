@@ -19,6 +19,10 @@ const assert = (c, msg) => {
     mgmt: { found: { at: "2026-12-21T08:00:00Z", by: "Sample Wholesale", sent: "2026-12-20", ask: 140000, arv: 250000, ours: 240000, rehabFrom: "photos", hold: { months: 5, rehab: 2.5, dom: 30 },
       photos: { total: 29150, n: 30, of: 64, overall: "moderate", finish: "standard_flip", basis: "Two renovated sales nearby had white cabinets and LVP.", notSeen: ["Roof from above", "Electrical panel"], risks: ["A stain in the hall bath ceiling", "The water heater has no label"], summary: "A dated 1997 ranch in sound shape." } } } });
   drive.add(B + ".json", { address: B, sqft: 1400, yearBuilt: 1975, holdMonths: 5, arv: 240000, purchase: 110000, repairs: [], useRepairBuilder: false, manualRepair: 40000, stage: "analyzing" });
+  // v167: no photos could be read: the workflow's rehab is a guess by the size
+  const G = "400 Guess Ln, Indianapolis, IN 46227";
+  drive.add(G + ".json", { address: G, sqft: 1500, yearBuilt: 1989, holdMonths: 6, arv: 275000, purchase: 95000, taxAnnual: 3000, pm: { type: "flat", val: 3500 }, repairs: [], useRepairBuilder: false, manualRepair: 77000, stage: "analyzing", savedBy: "automation",
+    mgmt: { found: { at: "2026-12-28T08:00:00Z", by: "Sample Wholesale", sent: "2026-12-27", ask: 95000, arv: 275000, ours: 278000, rehabFrom: "size", guess: 77000, hold: { months: 6, rehab: 3.5, dom: 43 } } } });
   const t = await boot({ drive, settings: { clientId: "c", folderId: "f" } });
   const { doc, click, btn, settle, sleep, nav } = t;
   const wait = async (n = 10) => {
@@ -83,7 +87,7 @@ const assert = (c, msg) => {
   const price = (re) => (L.find((r) => re.test(r.label)) || {}).price;
   assert(price(/^Kitchen$/) === 11780 && price(/^Full bathroom$/) === 7200 && price(/^Flooring$/) === 4.89 && price(/^Interior paint$/) === 4.86 && price(/^Furnace and A\/C$/) === 8500 && price(/^Contingency$/) === 10, "the price list of December 28, 2026");
   const split = L.filter((r) => r.mat + r.lab > 0);
-  assert(split.length >= 25 && split.every((r) => Math.abs(r.price / ((r.mat + r.lab) * 1.15) - 1) < 0.01 && r.src), "every priced line is material and labor with 15% for the general contractor, and says where they come from: " + split.length);
+  assert(split.length >= 25 && split.every((r) => Math.abs(r.price / ((r.mat + r.lab) * (r.direct ? 1 : 1.15)) - 1) < 0.01 && r.src) && split.filter((r) => r.direct).map((r) => r.label).join() === "Roof", "every priced line is material and labor with 15% for the general contractor (the roof is hired directly), and says where they come from: " + split.length);
   assert(L.filter((r) => !(r.mat + r.lab > 0) && r.per !== "pct").every((r) => !r.src), "an allowance has no split and names no source");
   const Q = t.win.repairPriced(
     [
@@ -97,6 +101,8 @@ const assert = (c, msg) => {
   assert(Q.total === 2400 + 8000 + Math.round(6 * 1472 * 0.5), "a third of the floors is priced as a third, 2 is still the whole house, and siding goes by the outside walls: " + Q.total);
   assert(t.win.repairArea({ per: "wall" }, 1890, 2) === 2263, "two levels have twice the walls of their footprint");
   const S = t.win.repairSplit({ mat: 2136, lab: 4121 }, 7200);
+  const RF = t.win.repairSplit({ mat: 3.28, lab: 3.28, direct: true }, 8672);
+  assert(RF.mat + RF.lab === 8672 && RF.gc === 0 && /hired directly/.test(t.win.eval("splitSays")(RF)), "v167: the roof is a roofer's price, with no general contractor in it");
   assert(S.mat + S.lab + S.gc === 7200 && S.gc === 939 && t.win.repairSplit({ label: "Kitchen" }, 12000) === null, "a line splits to the dollar; a deal saved before has no split");
 
   console.log("3c. A deal drafted from the seller's photos: every number is in, and the lines say why");
@@ -125,6 +131,19 @@ const assert = (c, msg) => {
   assert(/Our ARV\$240,000, from the recorded sales, entered in the analysis/.test(fc) && /Rehab from the photos\$29,150, a moderate rehab, entered in the analysis/.test(fc) && /Hold time5 months: about 2.5 for the rehab, 30 days on the market here and a month to close/.test(fc), "the deal email card: our ARV, the rehab from the photos and the hold time");
   assert(/estimated for you: check them in the Flip analysis/.test(fc), "it says the numbers were estimated, to be checked");
   assert(doc.querySelector(".nx-uw") && /Check the numbers/.test(doc.querySelector(".nx-uw").textContent), "nothing missing: Next up only asks to check the numbers");
+
+  console.log("3d. v167: a rehab guessed by the size says so, and the rail says what $10,000 more does");
+  await t.dash(/^Properties/);
+  await click(row(/400 Guess/).querySelector(".dt-go"));
+  await wait();
+  assert(/\$77,000 is a guess by the size of the house/.test(doc.querySelector(".uw-found").textContent), "by the rehab: it's a guess, look at the photos");
+  const ov = doc.querySelector(".rail-over");
+  const say = doc.querySelector(".rail-letter").textContent;
+  assert(ov && /If the rehab costs \$10,000 more: \$[\d,]+ profit, /.test(ov.textContent) && !/Reject/.test(say), "the rail: " + say + "; " + (ov && ov.textContent));
+  await click(nav(/^Overview$/));
+  await wait();
+  const gc = doc.querySelector(".fnd").textContent;
+  assert(/only a guess by the size of the house/.test(gc) && /Rehab, a guess by size\$77,000/.test(gc), "the deal email card says it too");
 
   console.log("4. Settings › Text size, on this device");
   const root = () => t.win.document.documentElement.style.getPropertyValue("--fs");

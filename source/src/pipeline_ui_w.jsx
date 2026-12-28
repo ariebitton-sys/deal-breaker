@@ -1209,7 +1209,7 @@ function UwFound({ found, photosUrl, repair }) {
   const moved = (v) => num(repair) > 0 && Math.abs(num(v) - num(repair)) > 1;
   const photos = /^https?:\/\//i.test(String(photosUrl || "")) ? photosUrl : "";
   const ph = f.photos && num(f.photos.total) > 0 ? f.photos : null;
-  if (!f.condition && !photos && !(num(f.rehab) > 0) && !ph) return null;
+  if (!f.condition && !photos && !(num(f.rehab) > 0) && !ph && f.rehabFrom !== "size") return null;
   const list = (a) => (Array.isArray(a) ? a.filter(Boolean) : []);
   return (
     <section className="uw-found">
@@ -1220,6 +1220,8 @@ function UwFound({ found, photosUrl, repair }) {
         <b>For the rehab estimate, from the deal email</b>
         {f.condition ? <p dir="auto">{f.condition}</p> : <p className="mute">The email says nothing about the condition.</p>}
         {num(f.rehab) > 0 && <p>{`The seller's rehab estimate: ${fmt(num(f.rehab))}${f.rehabFrom === "seller" ? (moved(f.rehab) ? `. Below it's ${fmt(num(repair))} now` : ", entered below") : ""}`}</p>}
+        {/* v167: no photos to read: the email workflow's guess by the size, until a real estimate replaces it */}
+        {f.rehabFrom === "size" && !moved(f.guess) && <p style={{ color: T.amber, fontWeight: 600 }}>{`No photos could be read, so ${fmt(num(repair))} is a guess by the size of the house. Look at the photos before relying on the grade.`}</p>}
         {/* v143: the estimate from the seller's photos, which filled the lines below */}
         {ph && (
           <div className="uw-ph">
@@ -1279,7 +1281,9 @@ function FoundCard({ found, now, onGo, photosUrl }) {
   const months = (v) => cmpN(v, "month", "months");
   // v154: what's left to fill in, not what was when the email came
   const toFill = f.hold
-    ? f.rehabFrom
+    ? f.rehabFrom === "size"
+      ? "The rehab is only a guess by the size of the house, because no photos could be read."
+      : f.rehabFrom
       ? "The rehab and hold time were estimated for you: check them in the Flip analysis."
       : `The hold time was estimated for you.${n(N.repair) ? "" : " The rehab is yours to fill in."}`
     : !n(N.repair) && !n(N.hold)
@@ -1299,6 +1303,7 @@ function FoundCard({ found, now, onGo, photosUrl }) {
     ["Days on market in the zip", n(f.dom) && `${num(f.dom)}${n(f.domArea) ? `, area median ${num(f.domArea)}` : ""}`],
     ["Our ARV", n(f.ours) && `${fmt(num(f.ours))}, from the recorded sales${low ? (off(f.arv, N.arv) ? `; the analysis has ${fmt(num(N.arv))}` : "; the seller's lower ARV is the one entered") : still(f.ours, N.arv, fmt)}`],
     ["Rehab from the photos", f.photos && n(f.photos.total) && `${fmt(num(f.photos.total))}, ${UW_LEVEL[f.photos.overall] || "a rehab"}${still(f.photos.total, N.repair, fmt)}`],
+    ["Rehab, a guess by size", f.rehabFrom === "size" && n(f.guess) && `${fmt(num(f.guess))}${still(f.guess, N.repair, fmt)}`],
     ["Seller's rehab estimate", n(f.rehab) && `${fmt(num(f.rehab))}${f.rehabFrom === "seller" ? still(f.rehab, N.repair, fmt) : ", not entered in the analysis"}`],
     ["Hold time", f.hold && n(f.hold.months) && `${num(f.hold.months)} months: about ${num(f.hold.rehab)} for the rehab, ${num(f.hold.dom)} days on the market here and a month to close${off(f.hold.months, N.hold) ? `. Changed to ${months(num(N.hold))} since` : ""}`],
     ["Rent", n(f.rent) && `${fmt(num(f.rent))} a month`],

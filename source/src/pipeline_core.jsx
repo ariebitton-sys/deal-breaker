@@ -492,8 +492,9 @@ function repairSplit(r, amount) {
   const m = num(r.mat);
   const l = num(r.lab);
   if (!(m + l > 0) || !(num(amount) > 0)) return null;
-  const mat = Math.round((num(amount) * m) / ((m + l) * 1.15));
-  const lab = Math.round((num(amount) * l) / ((m + l) * 1.15));
+  const all = (m + l) * (r.direct ? 1 : 1.15); // v167: direct: a trade hired without the general contractor
+  const mat = Math.round((num(amount) * m) / all);
+  const lab = Math.round((num(amount) * l) / all);
   return { mat, lab, gc: Math.round(num(amount)) - mat - lab };
 }
 // all the lines in use together, the contingency aside; rest: the lines with no split
@@ -507,7 +508,7 @@ function repairSplitAll(repairs, cost) {
   }
   return t.mat + t.lab > 0 ? t : null;
 }
-const splitSays = (s) => `Material ${fmt(s.mat)} · labor ${fmt(s.lab)} · general contractor ${fmt(s.gc)}`;
+const splitSays = (s) => `Material ${fmt(s.mat)} · labor ${fmt(s.lab)}${s.gc > 1 ? ` · general contractor ${fmt(s.gc)}` : ", hired directly"}`;
 const repairTotalOf = (d) => {
   if (!d.useRepairBuilder) return d.manualRepair || 0;
   return repairPriced(d.repairs || DEFAULT_REPAIRS, d.sqft, repairLevels(d.mgmt)).total;

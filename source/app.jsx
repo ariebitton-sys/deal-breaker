@@ -99,7 +99,9 @@ const DEFAULT_REPAIRS = [
   { group: "Interior", label: "Interior doors", price: 540, mat: 148, lab: 319, lump: false, qty: 0, src: "Home Depot, Nov 2026; Homewyse, zip 46220, May 2026" },
   { group: "Interior", label: "Baseboard and trim", price: 2.91, mat: 0.78, lab: 1.75, per: "sqft", lump: true, qty: 0, src: "Home Depot, Nov 2026; Homewyse, zip 46220, May 2026" },
   { group: "Mechanicals", label: "Furnace and A/C", price: 8500, mat: 4400, lab: 2990, lump: true, qty: 0, src: "Angi Indianapolis, Oct 2026; HVAC cost guide, Apr 2026" },
-  { group: "Mechanicals", label: "Roof", price: 8.61, mat: 3.39, lab: 4.1, per: "roof", lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026; Indy Roof & Restoration jobs" },
+  // v167: a roofer is hired directly, so there's no general contractor in it (direct). $5.25 a sq ft of roof, and a roof is about
+  // 1.25 times the footprint. It was 8.61 with the contractor's 15%, and Arie said it's too much.
+  { group: "Mechanicals", label: "Roof", price: 6.56, mat: 3.28, lab: 3.28, direct: true, per: "roof", lump: true, qty: 0, src: "Three Indianapolis roofers, Jul to Dec 2026: $450 to $600 a square with the tear-off" },
   { group: "Mechanicals", label: "All new lighting", price: 2500, mat: 900, lab: 1275, lump: true, qty: 1, src: "Angi Indianapolis, Aug 2026" },
   { group: "Mechanicals", label: "New panel", price: 2300, mat: 350, lab: 1650, lump: true, qty: 0, src: "Angi Indianapolis; Homewyse, zip 46220, May 2026" },
   { group: "Mechanicals", label: "Rewire with 200A panel", price: 9200, mat: 2732, lab: 5270, lump: true, qty: 0, src: "Homewyse, zip 46220, May 2026; Angi Indianapolis, Feb 2026" },
@@ -4602,6 +4604,11 @@ function App() {
     }),
     [m, deal.threshold, deal.clear],
   );
+  // v167: a rehab that comes out $10,000 over is what most often sinks a deal, so the rail says what it does to this one
+  const over = useMemo(() => {
+    const x = calcDeal({ ...dealInputs, repair: m.repair + 10000 });
+    return { netProfit: x.netProfit, grade: gradeDeal({ repair: x.repair, holdMonths, netProfit: x.netProfit, purchase, arv }).grade };
+  }, [m, holdMonths, purchase, arv]);
   const pctNum = (x) => `${+((x || 0) * 100).toFixed(2)}%`;
   // the terms the Financing card and the Position today statement read
   const posUw = { intRatePurchase, intRateRehab, kappaRate, rehabFunding, purchaseLender, investorRate, points, holdMonths, taxAnnual, insMonthly, utilGas, utilWater, utilElec, hoaMonthly, miscHold };
@@ -7615,6 +7622,7 @@ function App() {
                 graded={graded}
                 m={m}
                 mao={mao}
+                over={over}
                 purchase={purchase}
                 arv={arv}
                 sqft={sqft}
