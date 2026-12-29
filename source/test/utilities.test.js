@@ -310,6 +310,88 @@ async function healthText(t) {
   const all = await t8.win.utilTogether([Promise.resolve(null), Promise.resolve([])], 120);
   assert(all[0] === null && Array.isArray(all[1]), "none of them has anything: it waits for all");
   assert(t8.errors.length === 0, "no errors " + t8.errors.join(" | "));
+  console.log("13. v168: a company where there's already an account number shows it after the search");
+  {
+    const u0 = (items) => ({ at: "2026-11-01T10:00:00Z", address: "x", state: "IN", items: items.map(([type, id, name, account, more]) => ({ type, id, name, account, source: "map", confirmed: true, phone: "", website: "", alt: [], note: "", ...(more || {}) })), warn: [] });
+    const other = (address, items, more) => ({ ...deal, address, stage: "rehab", ...(more || {}), mgmt: { ...deal.mgmt, utilities: u0(items) } });
+    const first = other("10 Sample St, Indianapolis, IN 46201", [["electric", "aes-indiana", "AES Indiana", "TEST-E1"], ["gas", "citizens", "Citizens Energy Group", "TEST-C1"], ["water", "citizens", "Citizens Energy Group", "TEST-C1"]]);
+    const start = async (others, target) => {
+      const d = makeDrive();
+      const ids = others.map((o) => d.add(o.address + ".json", o));
+      const id = d.add("4517 Marlowe Ave, Indianapolis, IN 46205.json", target || deal);
+      const x = await boot({ drive: d, settings: { clientId: "c", folderId: "f" } });
+      await openDeal(x);
+      return { x, d, ids, id };
+    };
+    const search = async (x, b) => {
+      await x.click(x.btn(b || "Find utilities", utilCard(x)));
+      await x.sleep(400);
+      await x.settle(10);
+    };
+    const acct = (x, l) => row(x, l).querySelector("input.util-acct");
+    const cell = (x, l) => row(x, l).querySelectorAll("td")[3].textContent;
+    const pillOf = (x, l) => row(x, l).querySelector(".util-st").textContent;
+    const items = (d, id) => JSON.parse(d.files[id].content).mgmt.utilities.items;
+    const by = (d, id, type) => items(d, id).find((i) => i.type === type);
+    const save = async (x) => {
+      await x.saveKey();
+      await x.sleep(30);
+      await x.settle(10);
+    };
+
+    const { x, d, ids, id } = await start([first]);
+    const before = d.files[ids[0]].content;
+    await search(x);
+    assert(acct(x, "Electric").value === "TEST-E1" && acct(x, "Gas").value === "TEST-C1" && acct(x, "Water").value === "TEST-C1", "electric, gas and water: the numbers of the other house");
+    assert(acct(x, "Sewer").value === "TEST-C1", "sewer, which has no number there: the company's one");
+    assert(/From 10 Sample St\. Right for this house\?/.test(cell(x, "Electric")) && acct(x, "Electric").classList.contains("auto"), "it says which house it came from");
+    assert(/Filled in the account numbers you already have for water, sewer, gas and electric/.test(utilCard(x).textContent) && /Added 4 tasks/.test(utilCard(x).textContent), "and the message says what was filled in");
+    assert(pillOf(x, "Electric") === "To do" && /verify/.test(row(x, "Electric").textContent), "a number that was filled in doesn't confirm the company");
+    assert(!acct(x, "Trash"), "the city's trash has no account");
+    await x.click(x.btn("Yes", row(x, "Electric")));
+    assert(acct(x, "Electric").value === "TEST-E1" && !/Right for this house/.test(cell(x, "Electric")), "Yes: the number stays and the question goes");
+    await x.setVal(acct(x, "Gas"), "TEST-OWN");
+    assert(!/Right for this house/.test(cell(x, "Gas")) && /Use TEST-OWN \(gas here\)/.test(cell(x, "Water")), "a number typed over it is this house's; the same company's other services offer it");
+    await x.click(x.btn("Use TEST-OWN", row(x, "Water")));
+    assert(acct(x, "Water").value === "TEST-OWN" && /Same as gas here/.test(cell(x, "Water")), "one click takes it");
+    await search(x, /Check again/);
+    assert(acct(x, "Gas").value === "TEST-OWN" && acct(x, "Electric").value === "TEST-E1" && acct(x, "Water").value === "TEST-OWN", "Check again replaces none of them");
+    await save(x);
+    assert(by(d, id, "sewer").accountFrom === first.address && !by(d, id, "gas").accountFrom && !by(d, id, "electric").accountFrom, "the file keeps where a number came from");
+    assert(d.files[ids[0]].content === before, "the other deal's file wasn't touched");
+    await x.click(x.btn("Change", row(x, "Sewer")));
+    await x.setVal(row(x, "Sewer").querySelector('input[placeholder="Provider name"]'), "Made Up Sewer Co");
+    await x.click(x.btn("Save", row(x, "Sewer")));
+    assert(acct(x, "Sewer").value === "", "another company: the first one's number goes with it");
+    assert(x.errors.length === 0, "no errors " + x.errors.join(" | "));
+
+    // two numbers with one company; a sold house; a deal that fell through; a typed number
+    const second = other("20 Sample St, Indianapolis, IN 46202", [["electric", "aes-indiana", "AES Indiana", "TEST-E2"]]);
+    const sold = other("30 Sample St, Indianapolis, IN 46203", [["gas", "x-citizens-gas", "Citizens Gas", "TEST-C3"]], { stage: "sold" });
+    const dead = other("40 Sample St, Indianapolis, IN 46204", [["gas", "citizens", "Citizens Energy Group", "TEST-C4"]], { stage: "dead" });
+    const only = other("10 Sample St, Indianapolis, IN 46201", [["electric", "aes-indiana", "AES Indiana", "TEST-E1"], ["gas", "citizens", "Citizens Energy Group", "TEST-AUTO", { accountFrom: "somewhere" }]]);
+    const b = await start([only, second, sold, dead]);
+    await search(b.x);
+    assert(acct(b.x, "Electric").value === "" && /Use TEST-E1 \(10 Sample St\)/.test(cell(b.x, "Electric")) && /Use TEST-E2 \(20 Sample St\)/.test(cell(b.x, "Electric")), "two numbers with one company: none goes in, both are offered with their houses");
+    assert(/more than one account number with AES Indiana: pick one/.test(utilCard(b.x).textContent), "and the message says so");
+    assert(acct(b.x, "Gas").value === "" && /Use TEST-C3 \(30 Sample St, closed there\)/.test(cell(b.x, "Gas")), "a sold house's number is offered, not filled in; its company is known by another name");
+    assert(!/TEST-C4|TEST-AUTO/.test(utilCard(b.x).textContent), "nothing from a deal that fell through, nor a number nobody checked");
+    await b.x.click(b.x.btn("Use TEST-E2", row(b.x, "Electric")));
+    assert(acct(b.x, "Electric").value === "TEST-E2" && /From 20 Sample St/.test(cell(b.x, "Electric")) && /Use TEST-E1/.test(cell(b.x, "Electric")), "picking one");
+    assert(b.x.errors.length === 0, "no errors " + b.x.errors.join(" | "));
+
+    // a deal that was searched before: nothing changes by itself
+    const was = { ...deal, mgmt: { ...deal.mgmt, utilities: { ...u0([["electric", "aes-indiana", "AES Indiana", ""], ["gas", "citizens", "Citizens Energy Group", "TEST-MINE"]]), address: deal.address } } };
+    const c = await start([first], was);
+    const file = c.d.files[c.id].content;
+    await c.x.sleep(300);
+    await c.x.settle(10);
+    assert(acct(c.x, "Electric").value === "" && /Use TEST-E1 \(10 Sample St\)/.test(cell(c.x, "Electric")), "searched before: the field stays empty and the number is one click away");
+    assert(c.d.files[c.id].content === file, "opening the deal writes nothing");
+    await search(c.x, /Check again/);
+    assert(acct(c.x, "Electric").value === "TEST-E1" && acct(c.x, "Gas").value === "TEST-MINE" && acct(c.x, "Water").value === "TEST-MINE", "Check again fills the empty ones; this house's own number goes first for its company");
+    assert(c.x.errors.length === 0, "no errors " + c.x.errors.join(" | "));
+  }
   console.log("\nALL UTILITIES TESTS PASSED");
   process.exit(0);
 })().catch((e) => {

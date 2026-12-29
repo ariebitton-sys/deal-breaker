@@ -4830,6 +4830,22 @@ function App() {
       setTaskBusy(null);
     };
   }, [accessToken, driveFiles, summaries]);
+  // v168: the account numbers the other deals have with the utilities, and the same once those deals were read (they're
+  // read when the app opens, so a search hardly ever waits for them; never more than 12 seconds)
+  const utilRows = () =>
+    Object.entries(taskIndex)
+      .filter(([id, e]) => e && (e.ua || []).length && !(loadedRef.current && loadedRef.current.id === id) && ((summaries[id] && summaries[id].st) || e.st) !== "dead")
+      .map(([, e]) => ({ address: e.address || String(e.name || "").replace(/\.json$/i, ""), ua: e.ua }));
+  const utilRef = useRef(null);
+  utilRef.current = {
+    rows: utilRows,
+    ready: () => !accessToken || driveFiles.every((f) => summaries[f.id] && (!TASK_STAGES.includes(summaries[f.id].st) || (taskIndex[f.id] && taskIndex[f.id].mt === f.modifiedTime && taskIndex[f.id].v === TASK_INDEX_V))),
+  };
+  const utilRowsNow = async () => {
+    const until = Date.now() + 12000;
+    while (!utilRef.current.ready() && Date.now() < until) await new Promise((r) => setTimeout(r, 150));
+    return utilRef.current.rows();
+  };
   // One deal's file (not the one on screen): read fresh from Drive, changed by fn and written back with its summary, so
   // nothing else in it is touched. Returns the deal before and after, or null when fn changed nothing.
   const writeDeal = async (fid, fn) => {
@@ -7223,6 +7239,8 @@ function App() {
             onUploadDoc={(f, kind) => uploadDealDoc(f, kind)}
             openAttachment={openAttachment}
             connected={!!accessToken && !!settings.folderId}
+            acctRows={utilRows()}
+            acctNow={utilRowsNow}
             onGo={goProject}
             onOpenFolder={(k) => {
               setDocFolderSel(k);

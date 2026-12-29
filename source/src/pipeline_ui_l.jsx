@@ -10,7 +10,7 @@ const TASK_INDEX_KEY = "kappa_task_index_v1";
 const TASK_SEEN_KEY = "kappa_tasks_seen_v1";
 const TASK_CKS = ["contract", "rehab", "market"];
 const TASK_CK_LABEL = { contract: "Under contract", rehab: "Rehab", market: "On market", pm: "Project manager", sched: "Rehab schedule", liens: "Lien waivers", insur: "Contractor's insurance" };
-const TASK_INDEX_V = 6; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to; v153: the dates follow what happened, and waivers still out; v157: one utilities check on the market. Older entries are read again
+const TASK_INDEX_V = 7; // v69: entries carry the schedule's tasks; v72: lien waivers; v95: who a task is assigned to; v153: the dates follow what happened, and waivers still out; v157: one utilities check on the market; v168: the utilities' account numbers. Older entries are read again
 const TASK_STAGES = ["contract", "rehab", "market", "sold"];
 const readTaskIndex = () => {
   try {
@@ -215,10 +215,11 @@ function insuranceTasks(con, cards, today) {
 }
 // sg (v153): the lien waiver requests still out, so their signatures can be checked for every project at once;
 // con: its contractors, for their insurance (the certificates are on the team's contacts, not in the deal)
+// ua (v168): its utilities' account numbers, for the utilities search of the other deals
 const taskIndexEntry = (d, mt, name) => {
   const x = dealTasks(d);
   const mg = mergeMgmt(d.mgmt);
-  return { v: TASK_INDEX_V, mt, name: name || "", address: d.address || "", st: x.st, open: x.open, done: x.done, sg: lwWaiting(mg).map((w) => w.token), con: dealContractors(mg, x.st, todayISO()) };
+  return { v: TASK_INDEX_V, mt, name: name || "", address: d.address || "", st: x.st, open: x.open, done: x.done, sg: lwWaiting(mg).map((w) => w.token), con: dealContractors(mg, x.st, todayISO()), ua: utilAccountsOf(mg, x.st) };
 };
 const taskDueState = (t, today) => (!t.due ? "none" : t.due < today ? "overdue" : t.due <= addDaysISO(today, 3) ? "soon" : t.due <= addDaysISO(today, 7) ? "week" : "later");
 const taskDueLabel = (t, today) => {

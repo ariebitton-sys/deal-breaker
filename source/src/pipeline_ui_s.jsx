@@ -170,7 +170,7 @@ function LeadPerson({ source, contacts, upd, directory, onDirAdd, onOpenContact,
   );
 }
 
-function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onResearch, googleOn, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder, directory, onDirAdd, onOpenContact }) {
+function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onResearch, googleOn, sqft, setSqft, yearBuilt, setYearBuilt, photosUrl, setPhotosUrl, mgmt, setMgmt, stage, userEmail, addLog, onUploadDoc, openAttachment, connected, onGo, onOpenFolder, directory, onDirAdd, onOpenContact, acctRows, acctNow }) {
   const [mapType, setMapType] = useState("roadmap");
   const [photoEdit, setPhotoEdit] = useState(null);
   const a = (address || "").trim();
@@ -324,7 +324,7 @@ function PropertyData({ address, mapsKey, recStatus, onRecords, rsStatus, onRese
         <WebResearch address={address} rs={mgmt.research || null} status={rsStatus} onRun={onResearch} connected={!!googleOn} sqft={sqft} yearBuilt={yearBuilt} mgmt={here} onOwn={(v) => setMgmt((mm) => hfKeep(mm, v))} />
         {stage !== "dead" && (
           <div className="pd-util">
-            <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} />
+            <UtilitiesCard address={address} stage={stage} mgmt={mgmt} setMgmt={setMgmt} by={userEmail || ""} onUploadDoc={onUploadDoc} openAttachment={openAttachment} connected={connected} acctRows={acctRows} acctNow={acctNow} />
           </div>
         )}
       </div>

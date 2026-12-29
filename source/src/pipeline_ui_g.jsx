@@ -844,20 +844,107 @@ function mergeUtilities(old, fresh) {
   const items = fresh.items.map((f) => {
     const o = old.items.find((x) => x.type === f.type);
     if (!o || !o.name) return f;
-    const acct = String(o.account || "").trim();
+    const acct = o.accountFrom ? "" : utilAcct(o); // v168: a number the app filled in isn't one that someone set
     const mine = o.source === "manual" || !!o.confirmed || !!acct;
     if (moved && !mine) return f;
     if (mine) kept.push(o);
     if (f.name && (f.id === o.id || f.name.toLowerCase() === o.name.toLowerCase()))
-      return { ...f, name: o.name, id: o.id, phone: (o.source === "manual" && o.phone) || f.phone || o.phone || "", account: o.account || "", confirmed: !!o.confirmed, source: o.source === "manual" ? "manual" : f.source };
+      return { ...f, name: o.name, id: o.id, phone: (o.source === "manual" && o.phone) || f.phone || o.phone || "", account: o.account || "", ...(o.accountFrom ? { accountFrom: o.accountFrom } : {}), confirmed: !!o.confirmed, source: o.source === "manual" ? "manual" : f.source };
     if (mine || !f.name) return { ...o, alt: [...new Set([f.name, ...(o.alt || [])])].filter((n) => n && n !== o.name).slice(0, 3) };
     changed.push({ type: f.type, from: o.name, to: f.name });
     return f;
   });
   return { u: { ...fresh, items }, kept, changed };
 }
+// ---------- account numbers the team already has (v168) ----------
+// Arie, Dec 29, 2026: after the search, a company where there's already an account number shows it by itself. The numbers
+// are in the deals, one by one, so they come from the other deals (the task index carries them: `ua`), or from another
+// service of the same company on this house. A number that was filled in says where from (accountFrom) until someone
+// types over it or says it's right: some companies give one number to a customer, others one to each house. Until then it
+// doesn't count as set by hand, and it isn't passed on to a third deal. A number that's there is never replaced.
+const utilAcct = (x) => String((x && x.account) || "").trim();
+const utilNoAcct = (it) => {
+  const d = dirById(it.id);
+  return !!(d && d.noAccount);
+};
+// The same company however it was written: by the directory, else by its name without Inc., LLC and the like, in its state
+// ("City of Columbus" in Ohio isn't the one in Indiana).
+function utilCompany(type, id, name, state) {
+  const d = dirById(id) || (name ? dirFor(type, name, state) : null);
+  if (d) return d.noAccount ? "" : d.id;
+  const n = String(name || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['’.]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter((w) => w && !/^(inc|llc|ltd|co|corp|corporation|company|the)$/.test(w))
+    .join(" ");
+  return n ? `${state || ""}|${n}` : "";
+}
+// what a deal knows, compact: [service, id, company, state, number, 1 when the service was stopped or the house sold]
+function utilAccountsOf(mg, st) {
+  const u = mg && mg.utilities;
+  if (!u || !Array.isArray(u.items)) return [];
+  const groups = utilGroups(u);
+  return u.items
+    .filter((it) => it.name && utilAcct(it) && !it.accountFrom && !utilNoAcct(it))
+    .map((it) => {
+      const g = groups.find((x) => x.types.includes(it.type));
+      return [it.type, it.id || "", it.name, u.state || "", utilAcct(it), st === "sold" || utilState(mg, it, g && g.key) === "stopped" ? 1 : 0];
+    });
+}
+// rows: [{ address, ua }], one for each other deal. The numbers there are for this service's company, each once, with the
+// houses it's from; the open ones first. A number typed on this house for the company goes before the other deals', and in
+// each deal the number of the same service goes before the company's others.
+function utilAcctChoices(u, it, rows) {
+  const key = it && it.name ? utilCompany(it.type, it.id, it.name, u.state) : "";
+  if (!key) return [];
+  const out = [];
+  const put = (account, from, closed) => {
+    const k = account.replace(/[\s-]/g, "").toLowerCase();
+    let c = out.find((x) => x.k === k);
+    if (!c) out.push((c = { k, account, from: [], closed: true }));
+    if (!c.from.includes(from)) c.from.push(from);
+    c.closed = c.closed && !!closed;
+  };
+  const own = u.items.filter((x) => x.type !== it.type && utilAcct(x) && !x.accountFrom && utilCompany(x.type, x.id, x.name, u.state) === key);
+  if (own.length) own.forEach((x) => put(utilAcct(x), `here:${x.type}`, false));
+  else
+    (rows || []).forEach((d) => {
+      const all = (d.ua || []).filter((a) => utilCompany(a[0], a[1], a[2], a[3]) === key);
+      const same = all.filter((a) => a[0] === it.type);
+      (same.length ? same : all).forEach((a) => put(String(a[4]), d.address || "another deal", a[5]));
+    });
+  return [...out.filter((c) => !c.closed), ...out.filter((c) => c.closed)];
+}
+// Fills the empty ones after a search. One open number for the company: it goes in. Several: nobody can tell which one
+// is this house's, so none does, and they're offered under the field.
+function fillAccounts(u, rows) {
+  const filled = [],
+    several = [];
+  const items = u.items.map((it) => {
+    if (!it.name || utilAcct(it)) return it;
+    const open = utilAcctChoices(u, it, rows).filter((c) => !c.closed);
+    if (open.length > 1) several.push(it);
+    if (open.length !== 1) return it;
+    filled.push(it);
+    return { ...it, account: open[0].account, accountFrom: open[0].from[0] };
+  });
+  return { u: { ...u, items }, filled, several };
+}
+const utilFromText = (from) => (/^here:/.test(from) ? `${UTIL_LABEL[from.slice(5)].toLowerCase()} here` : splitAddress(from)[0]);
+const filledMessage = ({ filled, several }) => {
+  const names = [...new Set(several.map((x) => x.name))];
+  return [
+    filled.length ? `Filled in the account number${filled.length === 1 ? "" : "s"} you already have for ${joinTypes(filled.map((x) => x.type))}. Check ${filled.length === 1 ? "it's" : "they're"} right for this house.` : "",
+    names.length ? `You have more than one account number with ${names.join(" and ")}: pick one under Account #.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
 const recheckMessage = (old, fresh, kept, changed, added) => {
-  const n = kept.filter((x) => String(x.account || "").trim()).length;
+  const n = kept.filter((x) => utilAcct(x) && !x.accountFrom).length;
   return [
     "Checked again.",
     kept.length ? `Kept as you set ${kept.length === 1 ? "it" : "them"}: ${joinTypes(kept.map((x) => x.type))}${n ? ` (${n} account number${n === 1 ? "" : "s"})` : ""}.` : "",
@@ -995,7 +1082,38 @@ function UtilitySummary({ u, mgmt }) {
     </div>
   );
 }
-function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAttachment, connected }) {
+// v168: under an account number: where it was filled in from, or the numbers there are to pick from
+function AccountHelp({ u, it, rows, onSet }) {
+  const auto = it.accountFrom || "";
+  if (utilAcct(it) && !auto) return null;
+  const now = utilAcct(it).replace(/[\s-]/g, "").toLowerCase();
+  const more = utilAcctChoices(u, it, rows).filter((c) => c.k !== now && (!auto || !c.closed));
+  if (!auto && !more.length) return null;
+  return (
+    <div className="util-acct-n">
+      {auto && (
+        <span>
+          {/^here:/.test(auto) ? "Same as " : "From "}
+          {utilFromText(auto)}. Right for this house?{" "}
+          <button className="link-btn" onClick={() => onSet({ accountFrom: "" })} title="Keep this number and stop asking">
+            Yes
+          </button>
+        </span>
+      )}
+      {more.slice(0, 4).map((c) => (
+        <span key={c.k}>
+          <button className="link-btn" onClick={() => onSet({ account: c.account, accountFrom: c.from[0] })} title={`Use ${c.account}, from ${c.from.map(utilFromText).join(", ")}`}>
+            Use {c.account}
+          </button>{" "}
+          ({utilFromText(c.from[0])}
+          {c.from.length > 1 ? ` and ${c.from.length - 1} more` : ""}
+          {c.closed ? ", closed there" : ""})
+        </span>
+      ))}
+    </div>
+  );
+}
+function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAttachment, connected, acctRows, acctNow }) {
   const docRef = useRef(null);
   const docFor = useRef(null);
   const [open, setOpenState] = useState(readUtilOpen);
@@ -1016,12 +1134,13 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
     setBusy(true);
     setMsg("");
     try {
-      const res = await findUtilities(address.trim());
+      const [res, rows] = await Promise.all([findUtilities(address.trim()), acctNow ? acctNow().catch(() => acctRows) : acctRows]);
       const cur = mgmtRef.current;
       const mrg = mergeUtilities(cur.utilities, res);
-      const { added } = applyUtilityTasks(cur, mrg.u);
-      setMgmt((mg) => applyUtilityTasks(mg, mergeUtilities(mg.utilities, res).u).mgmt);
-      setMsg(cur.utilities ? recheckMessage(cur.utilities, res, mrg.kept, mrg.changed, added) : addedMessage(added));
+      const fill = fillAccounts(mrg.u, rows);
+      const { added } = applyUtilityTasks(cur, fill.u);
+      setMgmt((mg) => applyUtilityTasks(mg, fillAccounts(mergeUtilities(mg.utilities, res).u, rows).u).mgmt);
+      setMsg([filledMessage(fill), cur.utilities ? recheckMessage(cur.utilities, res, mrg.kept, mrg.changed, added) : addedMessage(added)].filter(Boolean).join(" "));
     } catch (e) {
       setMsg("Couldn't look up utilities: " + e.message);
     }
@@ -1030,7 +1149,16 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
   const updItem = (type, patch, retask) =>
     setMgmt((mg) => {
       const items = mg.utilities.items.map((x) => (x.type === type ? { ...x, ...patch } : x));
-      const nu = { ...mg.utilities, items };
+      let nu = { ...mg.utilities, items };
+      // v168: another company: a number that was filled in was the first one's, and this one may have its own
+      if ("name" in patch) {
+        const it = items.find((x) => x.type === type);
+        const was = mg.utilities.items.find((x) => x.type === type);
+        const same = was && utilCompany(type, was.id, was.name, nu.state) === utilCompany(type, it.id, it.name, nu.state);
+        const bare = it.accountFrom && !same ? { ...it, account: "", accountFrom: "" } : it;
+        const put = (y) => ({ ...nu, items: items.map((x) => (x.type === type ? y : x)) });
+        nu = put(fillAccounts(put(bare), acctRows).u.items.find((x) => x.type === type));
+      }
       return retask ? applyUtilityTasks(mg, nu).mgmt : { ...mg, utilities: nu };
     });
   // Swap in one of the "also possible" providers; the one it replaces becomes the alternative.
@@ -1223,7 +1351,10 @@ function UtilitiesCard({ address, stage, mgmt, setMgmt, by, onUploadDoc, openAtt
                       </td>
                       <td>
                         {it.name && !(dir && dir.noAccount) ? (
-                          <input className="util-acct" value={it.account || ""} onChange={(e) => updItem(it.type, { account: e.target.value })} placeholder="Account #" aria-label={`${UTIL_LABEL[it.type]} account number`} />
+                          <React.Fragment>
+                            <input className={"util-acct" + (it.accountFrom ? " auto" : "")} value={it.account || ""} onChange={(e) => updItem(it.type, { account: e.target.value, accountFrom: "" })} placeholder="Account #" aria-label={`${UTIL_LABEL[it.type]} account number`} />
+                            <AccountHelp u={u} it={it} rows={acctRows} onSet={(p) => updItem(it.type, p)} />
+                          </React.Fragment>
                         ) : (
                           <span className="dt-mute">—</span>
                         )}
