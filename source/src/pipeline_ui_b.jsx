@@ -61,6 +61,7 @@ function cardRows(s, today) {
   if (st === "dead")
     return [
       ["Reason", s.dr || "—"],
+      ...(s.lpr ? [["Went for", fmt(s.lpr), null, s.lpr > (s.lbo || 0) && s.lbo ? `our best ${fmtK(s.lbo)}` : ""]] : []),
       ["Since", fmtDate(s.dd)],
       ["Was", stageMeta(s.dfs || "analyzing").label],
     ];

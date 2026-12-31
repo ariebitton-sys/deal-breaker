@@ -1149,10 +1149,14 @@ function StagePanel(p) {
           )}
           {key === "dead" && (
             <div className="field-grid-2" style={grid2}>
-              <SelectIn label="Reason" value={mgmt.dead && mgmt.dead.reason} onChange={(v) => upd("dead.reason", v)} options={DEAD_REASONS} />
+              <SelectIn label="Reason" value={mgmt.dead && mgmt.dead.reason} onChange={(v) => upd("dead.reason", v)} options={deadReasons(mgmt.dead && mgmt.dead.reason)} />
+              {mgmt.dead && mgmt.dead.reason === DEAD_TOOK && (
+                <TookField value={mgmt.lost && mgmt.lost.price} onChange={(v) => upd("lost", { date: (mgmt.dead && mgmt.dead.date) || todayISO(), ...(mgmt.lost || {}), price: v })} mgmt={mgmt} />
+              )}
               <TextIn label="Note" value={mgmt.dead && mgmt.dead.note} onChange={(v) => upd("dead.note", v)} />
             </div>
           )}
+          {key === "dead" && mgmt.offers.length > 0 && <OffersMade mgmt={mgmt} upd={upd} addLog={addLog} past bare />}
           {ck && items.length > 0 && onGoTasks && (
             <div className="stp-ck">
               <span>

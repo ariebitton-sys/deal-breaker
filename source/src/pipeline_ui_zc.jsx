@@ -111,6 +111,7 @@ function WalkSection({ mgmt, upd, addLog, address, directory, cur, onGo, onStage
   const st = visitState(V, houseZone(address));
   const lo = mgmt.offers[mgmt.offers.length - 1];
   const out = !!lo && offerOut(lo.amount, lo.status);
+  const no = !!lo && !out; // v169: turned down (or taken back): the wait is over
   const said = visitSaid(mgmt);
   const notDone = () => {
     addLog(`The walkthrough of ${fmtDate(V.date)} didn't take place`);
@@ -122,13 +123,19 @@ function WalkSection({ mgmt, upd, addLog, address, directory, cur, onGo, onStage
         <div className="wk-now" role="note">
           <b>
             The walkthrough was {relDays(st.days)}
-            {out ? ", and an offer is out" : ": what now?"}
+            {out ? ", and an offer is out" : no ? `, and our last offer was ${String(lo.status).toLowerCase()}` : ": what now?"}
           </b>
-          {!out && <p>Write what they saw and bring the rehab up to date: the grade and the profit follow it. Then log an offer, or mark the deal dead.</p>}
+          {no && <p>Make a new offer below, or mark the deal dead.</p>}
+          {!out && !no && <p>Write what they saw and bring the rehab up to date: the grade and the profit follow it. Then log an offer, or mark the deal dead.</p>}
           <div className="wk-acts">
             {onGo && (
               <button onClick={() => onGo("underwrite")} style={btnPrimary()}>
                 Update the rehab
+              </button>
+            )}
+            {onStage && out && openOffers(mgmt.offers).length > 0 && lo.status !== "Accepted" && (
+              <button onClick={() => onStage("rejected")} style={btnGhost()}>
+                Offer rejected
               </button>
             )}
             {onStage && (
@@ -165,6 +172,7 @@ function WalkNext({ mgmt, address, rehab, onGo, onOpenStage }) {
   const st = visitState(V, houseZone(address));
   const lo = mgmt.offers[mgmt.offers.length - 1];
   const out = !!lo && offerOut(lo.amount, lo.status);
+  const no = !!lo && !out; // v169: turned down (or taken back): the wait is over
   const row = (key, text, small, label, go, tone) => (
     <div key={key} className="nx-row" data-nx={key}>
       <span className="nx-l" style={tone ? { color: tone } : undefined}>
@@ -190,7 +198,7 @@ function WalkNext({ mgmt, address, rehab, onGo, onOpenStage }) {
       open,
     );
   }
-  if (out) return null;
+  if (out || no) return null;
   return (
     <React.Fragment>
       {row("visit", `The walkthrough was ${relDays(st.days)}: waiting for a decision`, V.note ? undoClip(V.note, 90) : "Write what they saw, then make an offer or mark the deal dead", "Details", open)}

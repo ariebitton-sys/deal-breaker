@@ -4080,3 +4080,7 @@ body.prt-on>*:not(.prt){display:none!important}
 /* v164: the map's signs are what's on the map */
 .cmp-map .dmap-legend i.rec.v-fair{background:rgba(180,83,9,.35);border-color:#B45309}
 .cmp-map .dmap-legend i.rec.v-weak{background:rgba(100,116,139,.15);border-color:#64748B}
+/* v169: the offers' line of Next up says what the seller did, in full */
+.nx-row[data-nx="offer"]{flex-wrap:wrap}
+.nx-row[data-nx="offer"] .nx-l{flex:1 1 220px}
+.nx-row[data-nx="offer"] .nx-l small{white-space:normal;overflow:visible}

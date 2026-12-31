@@ -5353,11 +5353,27 @@ function App() {
       setStage("sold");
       hist("sold", f.saleDate);
       addLogEntry(`Sold on ${fmtDate(f.saleDate)} for ${fmt(f.salePrice)}${add.length ? `; added to Expenses: ${add.map((x) => `${x.label} ${fmt(x.amount)}`).join(", ")}` : ""}`);
-    } else if (kind === "dead") {
-      setMgmt((mm) => ({ ...mm, dead: { date: todayISO(), reason: f.reason, note: f.note, fromStage: stage } }));
-      setStage("dead");
-      hist("dead");
-      addLogEntry(`Marked dead — ${f.reason}${f.note ? `: ${f.note}` : ""}`);
+    } else if (kind === "dead" || kind === "rejected") {
+      // v169: with the seller's answer: our open offers are marked rejected, and the price somebody else paid is kept
+      const dies = kind === "dead" || f.go === "dead";
+      const took = f.reason === DEAD_TOOK;
+      const no = f.no && (took || f.reason === DEAD_NO) ? openOffers(mgmt.offers) : [];
+      const ids = no.map((o) => o.id);
+      const ours = no.length ? `our ${uwList(no.map((o) => fmt(num(o.amount))))}` : "";
+      setMgmt((mm) => ({
+        ...mm,
+        ...(took ? { lost: { price: num(f.took), date: todayISO() } } : kind === "rejected" ? { lost: null } : {}),
+        ...(ids.length ? { offers: mm.offers.map((o) => (ids.includes(o.id) ? { ...o, status: "Rejected" } : o)) } : {}),
+        ...(dies ? { dead: { date: todayISO(), reason: f.reason, note: f.note, fromStage: stage } } : {}),
+      }));
+      if (dies) {
+        setStage("dead");
+        hist("dead");
+      }
+      const price = took && num(f.took) > 0 ? `, ${fmt(num(f.took))}` : "";
+      addLogEntry(
+        (dies ? `Marked dead — ${f.reason}${price}${ours ? ` (${ours} rejected)` : ""}` : took ? `The seller took a higher offer${price}${ours ? ` (${ours} rejected)` : ""}` : `The seller rejected ${ours || "our offer"}`) + (f.note ? `: ${f.note}` : ""),
+      );
     } else if (kind === "back") {
       const prev = stageBefore(stage, stageHistory);
       if (!prev) return;
@@ -5394,7 +5410,7 @@ function App() {
     setTransition(null);
     // v95: a new stage opens its details (prices, dates) over the Overview
     if (kind === "analyzing") setMode("underwrite");
-    else if (kind !== "dead" && kind !== "back" && kind !== "restore") {
+    else if (kind !== "dead" && kind !== "rejected" && kind !== "back" && kind !== "restore") {
       setMode("overview");
       if (kind !== "walk") setStagePanel(kind); // the walkthrough's window had all of its panel
     }

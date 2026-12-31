@@ -891,6 +891,12 @@ function Dashboard({ filter: rawFilter, files, summaries, busy, connected, hasCl
           .map(([n, l]) => `${n} ${l}`)
           .join(", ") || "kept for reference",
       ],
+      // v169: the ones somebody else bought, and how far our best offer was
+      ...(() => {
+        const l = S.filter((s) => s.st === "dead" && s.lt1);
+        const g = l.filter((s) => s.lpr > s.lbo && s.lbo > 0).map((s) => s.lpr - s.lbo);
+        return l.length ? [["Lost to a higher offer", String(l.length), g.length ? (g.length === 1 ? `${fmt(g[0])} above our offer` : `${fmt(g.reduce((a, b) => a + b, 0) / g.length)} above our offer, on average`) : "no price written down"]] : [];
+      })(),
     ],
   }[filter];
   const withDates = ["overview", "leads", "active"].includes(filter);
@@ -1496,7 +1502,7 @@ function DealTable({ filter, deals, today, onOpen }) {
     ],
     dead: [
       ["Property", (d) => prop(d)],
-      ["Reason", (d) => d.s.dr || "—"],
+      ["Reason", (d) => (d.s.lpr ? <div className="dt-two"><span>{d.s.dr}</span><em>{[fmt(d.s.lpr), lostGap(d.s.lpr, d.s.lbo)].filter(Boolean).join(", ")}</em></div> : d.s.dr || "—")],
       ["Since", (d) => (d.s.dd ? fmtDate(d.s.dd) : "—")],
       ["Was in", (d) => (d.s.vd && d.s.dd && d.s.vd <= d.s.dd ? <div className="dt-two"><span>{stageMeta(d.s.dfs || "analyzing").label}</span><em>house seen {fmtDateShort(d.s.vd)}</em></div> : stageMeta(d.s.dfs || "analyzing").label)],
       ["Projected profit", (d) => profit(d.s, true), "num"],
@@ -1551,6 +1557,7 @@ function DealTable({ filter, deals, today, onOpen }) {
       dead: (d) => (
         <span className="dl-line">
           {d.s.dr || "No reason given"}
+          {d.s.lpr ? ` (${[fmt(d.s.lpr), lostGap(d.s.lpr, d.s.lbo)].filter(Boolean).join(", ")})` : ""}
           {d.s.dd ? `, ${fmtDate(d.s.dd)}` : ""}. Was in {stageMeta(d.s.dfs || "analyzing").label.toLowerCase()}.
         </span>
       ),
@@ -1676,10 +1683,12 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
     projected
       ? ["Forecast profit", fmt(projected.profit), projected.profit > 0 ? T.green : T.red, `${projected.name ? `${fcScen(projected.name)}, ` : ""}plan ${fmt(planNp)}`, to]
       : ["Forecast profit", "—", T.txt, "add the ARV", to];
+  const lost = dead ? lostNow(mgmt, true) : null;
   if (dead)
     return [
       ["Status", "Dead", T.red, mgmt.dead ? mgmt.dead.reason : "", "stage:dead"],
-      ["Since", fmtDate(mgmt.dead && mgmt.dead.date), T.txtDim, "", "activity"],
+      // v169: the date is under the stage bar too, so the price that beat us takes its place
+      lost && lost.price ? ["Went for", fmt(lost.price), T.txt, lostGap(lost.price, lost.best), "stage:dead"] : ["Since", fmtDate(mgmt.dead && mgmt.dead.date), T.txtDim, "", "activity"],
       ["Was in", stageMeta(curKey).label, stageMeta(curKey).color, "", "stage:" + curKey],
       ["Projected profit", deal.incomplete ? "—" : fmt(m.netProfit), T.txtDim, "", "underwrite"],
     ];
@@ -1691,7 +1700,7 @@ function stageKpis({ stage, mgmt, m, deal, mao, uwBaseline, actuals, actualSale,
     const visit = !v.set
       ? ["Walkthrough", "—", T.amber, "no date yet", "stage:walk"]
       : ["Walkthrough", fmtDateShort(v.date), v.past || v.days <= 2 ? T.amber : T.txt, v.past ? "waiting for a decision" : `${v.days <= 6 ? `${relDays(v.days)}, ` : ""}${v.time ? fmtClock(v.time) : "no hour yet"}`, "stage:walk"];
-    const seen = (v.past || !v.set) && lo && offerOut(lo.amount, lo.status);
+    const seen = (v.past || !v.set) && lo;
     return [
       ...(stage === "walk" ? [seen ? offer : visit] : []),
       ["Deal grade", deal.grade === "REJECT" ? "Reject" : deal.grade, deal.grade === "REJECT" ? T.red : T.txt, !deal.incomplete ? `risk level ${deal.riskLevel} of 5` : "", "underwrite"],
@@ -1761,6 +1770,36 @@ function uwMissing(di) {
   return [num(d.arv) > 0 ? "" : "ARV", num(d.purchase) > 0 ? "" : "purchase price", num(d.repair) > 0 ? "" : "rehab", num(d.holdMonths) > 0 ? "" : "hold time"].filter(Boolean);
 }
 const uwList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || "");
+// v169: the offers' line. An offer that was turned down isn't followed up on: it's a new one, or the end
+function OfferNext({ mgmt, acc, stage, onOpenStage, onStage }) {
+  const lo = mgmt.offers[mgmt.offers.length - 1];
+  const out = !!lo && offerOut(lo.amount, lo.status);
+  const lost = lostNow(mgmt);
+  const was = lo && !out ? String(lo.status).toLowerCase() : "";
+  const text = acc ? "Offer accepted: mark the deal under contract" : lost ? "Check if the sale to the other buyer went through" : was ? "Make a new offer, or mark the deal dead" : lo ? "Follow up on the last offer" : "Make an offer";
+  const small = acc ? "" : lost ? `The seller took a higher offer${lost.price ? `: ${[fmt(lost.price), lostGap(lost.price, lost.best)].filter(Boolean).join(", ")}` : ""}` : was ? `Our last one, ${fmt(num(lo.amount))}, was ${was}` : "";
+  return (
+    <div className="nx-row" data-nx="offer">
+      <span className="nx-l">
+        {text}
+        {small && <small>{small}</small>}
+      </span>
+      {!acc && onStage && out && openOffers(mgmt.offers).length > 0 && (
+        <button className="link-btn" onClick={() => onStage("rejected")}>
+          It was rejected
+        </button>
+      )}
+      {!acc && onStage && was && (
+        <button className="link-btn" onClick={() => onStage("dead")}>
+          Mark dead
+        </button>
+      )}
+      <button className="link-btn" onClick={() => onOpenStage(stage)}>
+        Offers
+      </button>
+    </div>
+  );
+}
 function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact, dealInputs, deal, address, onStage }) {
   const today = todayISO();
   const need = uwMissing(dealInputs);
@@ -1805,12 +1844,7 @@ function NextUp({ stage, mgmt, tasks, onToggle, onGo, onOpenStage, onOpenContact
               </button>
             </div>
           )}
-          <div className="nx-row" data-nx="offer">
-            <span className="nx-l">{acc ? "Offer accepted: mark the deal under contract" : (mgmt.offers || []).length ? "Follow up on the last offer" : "Make an offer"}</span>
-            <button className="link-btn" onClick={() => onOpenStage(stage)}>
-              Offers
-            </button>
-          </div>
+          <OfferNext mgmt={mgmt} acc={acc} stage={stage} onOpenStage={onOpenStage} onStage={onStage} />
         </div>
       ) : stage === "dead" ? (
         <div className="nx-empty">This deal is dead. Its tasks stay as they were.</div>
@@ -1973,7 +2007,12 @@ function ProjectOverview({ address, stage, context, mgmt, setMgmt, m, deal, mao,
           {dead ? (
             <span className="ovs-dead">
               Dead since {fmtDate(mgmt.dead && mgmt.dead.date)}
-              {mgmt.dead && mgmt.dead.reason ? `: ${mgmt.dead.reason}` : ""}.{" "}
+              {mgmt.dead && mgmt.dead.reason ? `: ${mgmt.dead.reason}` : ""}
+              {(() => {
+                const L = lostNow(mgmt, true);
+                return L && L.price ? `, ${[fmt(L.price), lostGap(L.price, L.best)].filter(Boolean).join(", ")}` : "";
+              })()}
+              .{" "}
               <button className="link-btn" onClick={() => onOpenStage("dead")}>
                 Details
               </button>

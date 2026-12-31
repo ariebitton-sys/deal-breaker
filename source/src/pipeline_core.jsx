@@ -161,15 +161,37 @@ const DEAL_SOURCES = ["MLS", "Wholesaler", "Off-market / direct", "Agent", "Auct
 const OFFER_STATUSES = ["Sent", "Countered", "Accepted", "Rejected", "Withdrawn"];
 // v157: the buyer under contract now: not one from before the house was listed this time
 const buyerNow = (mg) => !!(mg && mg.buyer && mg.buyer.date) && !(mg.listing && mg.listing.date && mg.buyer.date < mg.listing.date);
+// v169: a house that went to somebody else is a reason of its own, with the price it went for (mgmt.lost)
+const DEAD_TOOK = "Seller took a higher offer";
+const DEAD_NO = "Offer rejected";
 const DEAD_REASONS = [
   "Numbers don't work",
-  "Offer rejected / outbid",
+  DEAD_TOOK,
+  DEAD_NO,
   "Inspection issues",
   "Title issues",
   "Financing fell through",
   "Seller backed out",
   "Other",
 ];
+// a deal that died before v169 keeps the reason it was given ("Offer rejected / outbid")
+const deadReasons = (cur) => (cur && !DEAD_REASONS.includes(cur) ? [cur, ...DEAD_REASONS] : DEAD_REASONS);
+// ---------- v169: our offers that wait for an answer, and the offer the seller took instead ----------
+// mgmt.lost: { price, date }, the offer of somebody else that the seller took (price 0: not known).
+const openOffers = (offers) => (offers || []).filter((o) => /^(sent|countered)$/i.test(o.status || "") && num(o.amount) > 0);
+const bestOffer = (offers) => (offers || []).reduce((mx, o) => Math.max(mx, num(o.amount)), 0);
+// it says something only while it's so: on a dead deal, when that's the reason; on one that's still open, until we offer again
+function lostNow(mg, dead) {
+  const L = mg && mg.lost;
+  if (!L) return null;
+  const last = mg.offers[mg.offers.length - 1];
+  if (dead ? !mg.dead || mg.dead.reason !== DEAD_TOOK : last && offerOut(last.amount, last.status)) return null;
+  const price = num(L.price),
+    best = bestOffer(mg.offers);
+  return { price, best, gap: price > 0 && best > 0 && price > best ? price - best : 0, date: L.date || "" };
+}
+// how far we were: "$14,999 above our $115,000"
+const lostGap = (price, best) => (price > 0 && best > 0 && price > best ? `${fmt(price - best)} above our ${fmt(best)}` : "");
 const CONTACT_ROLES = [
   "Title company",
   "Lender",
@@ -359,6 +381,7 @@ const emptyMgmt = () => ({
   buyer: { date: "", price: 0, expectedClosing: "", financing: "", inspectionEnd: "" },
   sale: { date: "" },
   dead: null,
+  lost: null,
   visit: null,
   compAfter: null,
   checklists: {
@@ -403,6 +426,7 @@ function mergeMgmt(x) {
     pm: x.pm && Array.isArray(x.pm.installments) ? x.pm : { ...e.pm, ...(x.pm || {}), installments: e.pm.installments },
     utilities: x.utilities && Array.isArray(x.utilities.items) ? x.utilities : null,
     dead: x.dead || null,
+    lost: syncObj(x.lost) ? x.lost : null,
     visit: syncObj(x.visit) ? x.visit : null,
     compAfter: syncObj(x.compAfter) ? x.compAfter : null,
   };
@@ -1077,6 +1101,11 @@ function summarizeDeal(d) {
     dr: mg.dead ? mg.dead.reason : undefined,
     dd: mg.dead ? mg.dead.date : undefined,
     dfs: mg.dead ? mg.dead.fromStage : undefined,
+    // v169: the seller took somebody else's offer: 1, what it was, and our best
+    ...(() => {
+      const L = isEarly(st) || st === "dead" ? lostNow(mg, st === "dead") : null;
+      return L ? { lt1: 1, lpr: R0(L.price) || undefined, lbo: R0(L.best) || undefined } : {};
+    })(),
   };
   Object.keys(s).forEach((k) => (s[k] === undefined || s[k] === null || s[k] === "") && delete s[k]);
   return s;
@@ -1158,7 +1187,7 @@ function attentionFor(s, today) {
     if (!v.set) {
       if (s.os !== "Accepted") out.push({ lvl: "amber", text: "The walkthrough has no date" });
     } else if (v.past) {
-      if (!offerOut(s.oa, s.os)) out.push({ lvl: "amber", text: `The walkthrough was ${relDays(v.days)}: waiting for a decision` });
+      if (!offerOut(s.oa, s.os) && !s.lt1) out.push({ lvl: "amber", text: `The walkthrough was ${relDays(v.days)}: waiting for a decision` });
     } else if (v.days <= 2) {
       const miss = [v.time ? "" : "the time", s.vw ? "" : "who's going", s.va ? "" : "how to get in"].filter(Boolean);
       out.push({ lvl: "amber", text: `Walkthrough ${relDays(v.days)}${v.time ? `, ${fmtClock(v.time)}` : ""}${miss.length ? `. Missing: ${miss.join(", ")}` : ""}` });
@@ -2432,6 +2461,8 @@ const CH_FIELDS = {
   "visit.going": ["Going to the walkthrough", (v) => (v && v.length ? v.join(", ") : "nobody")],
   "visit.access": ["Getting in to the house", CH_PLAIN],
   "visit.note": ["What the walkthrough found", (v) => (v ? `“${String(v).length > 80 ? String(v).slice(0, 79) + "…" : v}”` : "empty")],
+  // v169: mgmt.lost
+  "lost.price": ["The offer the seller took", (v) => (v == null ? "none" : num(v) > 0 ? fmt(num(v)) : "price not known")],
   // v163: mgmt.compAfter, in words
   compAfter: ["Comps: the house after the rehab", (v) => v || "as it is today"],
 };
@@ -2527,6 +2558,8 @@ function dealChanges(a, b) {
   });
   const [afA, afB] = [afterSay(ma.compAfter), afterSay(mb.compAfter)];
   if (afA !== afB) out.push({ k: "compAfter", text: `${CH_FIELDS.compAfter[0]}: ${CH_FIELDS.compAfter[1](afA)} → ${CH_FIELDS.compAfter[1](afB)}`, from: afA, to: afB, show: "compAfter" });
+  const [loA, loB] = [ma, mb].map((x) => (x.lost ? num(x.lost.price) : null));
+  if (loA !== loB) out.push({ k: "lost.price", text: `${CH_FIELDS["lost.price"][0]}: ${CH_FIELDS["lost.price"][1](loA)} → ${CH_FIELDS["lost.price"][1](loB)}`, from: loA, to: loB, show: "lost.price" });
   Object.keys(VISIT_CH).forEach((k) => {
     const x = VISIT_CH[k](ma.visit),
       y = VISIT_CH[k](mb.visit);
@@ -2581,7 +2614,8 @@ const LOG_STAGE_TELLS = [
   [/^Closed on /, ["stage", "m:closing", "rehab"], ["purchase_price"]],
   [/^Listed at /, ["stage", "m:listing", "m:buyer", "rehab"], []],
   [/^Sold on /, ["stage", "actualSale", "m:sale"], ["sale"]],
-  [/^Marked dead/, ["stage"], []],
+  [/^Marked dead/, ["stage", "m:offers", "lost.price"], []],
+  [/^The seller (took|rejected) /, ["m:offers", "lost.price"], []],
   [/^Moved back from /, ["stage", "actualSale", "uwBaseline", "m:sale", "m:offers", "rehab"], ["sale", "stmt"]],
   [/^Restored to /, ["stage"], []],
 ];

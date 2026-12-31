@@ -301,6 +301,16 @@ function DateNotes({ dates, keys }) {
 // the last offer of ours the seller accepted, and the buyer's offer we did
 const acceptedOffer = (offers) => (offers || []).filter((o) => o.status === "Accepted").pop() || null;
 
+// v169: the price the house went for, with how far our best offer was from it
+function TookField({ value, onChange, mgmt }) {
+  const ask = num(mgmt.found && mgmt.found.ask),
+    v = num(value),
+    best = bestOffer(mgmt.offers);
+  const hint = v > 0 ? [ask > 0 && v === ask ? "The asking price" : "", lostGap(v, best)].filter(Boolean).join(", ") : "Leave it at 0 if you don't know";
+  return <Field label="The price the seller took" value={v} onChange={onChange} prefix="$" step={1000} hint={hint} />;
+}
+const moneyList = (l) => uwList(l.map((o) => fmt(num(o.amount))));
+
 // ---------- Stage transition modal ----------
 function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   const { mgmt, purchase, arv, holdMonths, m, actuals, stage, preview, rehabFunding, intRatePurchase, inputs } = ctx;
@@ -387,7 +397,9 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
         };
       }
       case "dead":
-        return { reason: DEAD_REASONS[0], note: "" };
+        return { reason: DEAD_REASONS[0], note: "", took: num(mgmt.lost && mgmt.lost.price) || num(mgmt.found && mgmt.found.ask), no: true };
+      case "rejected":
+        return { reason: DEAD_TOOK, note: "", took: num(mgmt.lost && mgmt.lost.price) || num(mgmt.found && mgmt.found.ask), no: true, go: "dead" };
       case "back":
         return { dropSale: true, dropStmt: false, dropEnd: true, fell: false };
       default:
@@ -395,7 +407,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
     }
   });
   const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
-  const meta = stageMeta(kind === "back" || kind === "restore" || kind === "dead" ? stage : kind);
+  const meta = stageMeta(kind === "back" || kind === "restore" || kind === "dead" || kind === "rejected" ? stage : kind);
   // sold: interest actually accrued from purchase closing to the sale
   const heldFrom = mgmt.closing.date || mgmt.contract.expectedClosing || mgmt.contract.date;
   const heldMonths = kind === "sold" ? monthsBetween(heldFrom, f.saleDate) : null;
@@ -616,8 +628,41 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
     body = (
       <React.Fragment>
         <SelectIn label="Reason" value={f.reason} onChange={set("reason")} options={DEAD_REASONS} />
+        {f.reason === DEAD_TOOK && <TookField value={f.took} onChange={set("took")} mgmt={mgmt} />}
+        {[DEAD_TOOK, DEAD_NO].includes(f.reason) && openOffers(mgmt.offers).length > 0 && (
+          <CheckRow checked={f.no} onChange={set("no")}>
+            Mark {openOffers(mgmt.offers).length === 1 ? "our offer" : "our offers"} of {moneyList(openOffers(mgmt.offers))} as rejected
+          </CheckRow>
+        )}
         <TextIn label="Note (optional)" value={f.note} onChange={set("note")} placeholder="What happened?" />
         <Note>Nothing is deleted. The deal moves to the Dead archive and can be restored at any time.</Note>
+      </React.Fragment>
+    );
+  } else if (kind === "rejected") {
+    // v169: the seller's answer, the price that beat us and what happens to the deal, in one go
+    const o = openOffers(mgmt.offers);
+    title = o.length > 1 ? "Our offers were rejected" : "Our offer was rejected";
+    cta = f.go === "dead" ? "Save and mark dead" : "Save";
+    body = (
+      <React.Fragment>
+        <SelectIn
+          label="What happened"
+          value={f.reason}
+          onChange={(v) => setF((p) => ({ ...p, reason: v }))}
+          options={[[DEAD_TOOK, "The seller took a higher offer"], [DEAD_NO, "The seller said no to ours"]]}
+        />
+        {f.reason === DEAD_TOOK && <TookField value={f.took} onChange={set("took")} mgmt={mgmt} />}
+        <SelectIn
+          label="What happens to the deal"
+          value={f.go}
+          onChange={set("go")}
+          options={[["dead", "It's dead"], ["on", f.reason === DEAD_TOOK ? "Keep it open, in case theirs falls through" : "Keep it open, to offer again"]]}
+        />
+        <TextIn label="Note (optional)" value={f.note} onChange={set("note")} placeholder="What did they say?" />
+        <Note>
+          {o.length === 1 ? "Our offer" : "Our offers"} of {moneyList(o)} {o.length === 1 ? "is" : "are"} marked rejected.
+          {f.go === "dead" ? " Nothing is deleted: the deal moves to Dead deals, and can be restored at any time." : ""}
+        </Note>
       </React.Fragment>
     );
   } else if (kind === "back") {
@@ -666,7 +711,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
   }
   return (
     <Modal
-      kicker={kind === "dead" || kind === "back" || kind === "restore" ? "Deal stage" : `Stage ${stageIdx(kind) + 1} of ${STAGES.length}`}
+      kicker={kind === "dead" || kind === "rejected" || kind === "back" || kind === "restore" ? "Deal stage" : `Stage ${stageIdx(kind) + 1} of ${STAGES.length}`}
       title={title}
       onClose={onClose}
       width={kind === "sold" ? 560 : 500}
@@ -679,7 +724,7 @@ function TransitionModal({ kind, ctx, onConfirm, onClose }) {
             disabled={!valid}
             onClick={() => onConfirm({ ...f, rehabIntAmt, purchIntAmt, kappaIntAmt })}
             style={{
-              ...bs(valid ? (kind === "dead" ? T.red : T.go) : T.glass, valid ? "#fff" : T.txtMute),
+              ...bs(valid ? (kind === "dead" || (kind === "rejected" && f.go === "dead") ? T.red : T.go) : T.glass, valid ? "#fff" : T.txtMute),
               border: "none",
               cursor: valid ? "pointer" : "not-allowed",
             }}
