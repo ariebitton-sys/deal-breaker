@@ -231,15 +231,17 @@ def pin_of(a):
 def read_sales():
     sales, fresh = {}, []
     for y in range(TODAY.year, TODAY.year - 4, -1):
+        # a new year's file can be missing for its first weeks (the state's site then answers with a page, not a zip);
+        # the year before must be there
+        may_miss = y == TODAY.year and TODAY.month <= 2 or y < TODAY.year - 1
         try:
             b = fetch(SDF % y, timeout=900)
-        except urllib.error.HTTPError as e:
-            # a new year's file can be missing for its first weeks; the year before must be there
-            if y == TODAY.year and TODAY.month <= 2 or y < TODAY.year - 1:
-                log("sales file", y, "not there:", e.code)
+            z = zipfile.ZipFile(io.BytesIO(b))
+        except (urllib.error.HTTPError, zipfile.BadZipFile) as e:
+            if may_miss:
+                log("sales file", y, "not there:", getattr(e, "code", "not a zip"))
                 continue
             raise
-        z = zipfile.ZipFile(io.BytesIO(b))
         fresh.append(max(i.date_time[:3] for i in z.infolist()))
         lots = collections.defaultdict(list)
         for r in rows(z, "SALEPARCEL"):
